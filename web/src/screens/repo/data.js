@@ -41,21 +41,22 @@ function clean(params) {
 // than three booleans: a screen drawing "loading" and "failed" at once is a
 // screen that read two of them.
 export function useAsk(run, deps, ready = true) {
-    const [state, setState] = useState({ kind: ready ? "loading" : "idle" });
-    const reload = useCallback(() => setState({ kind: "loading" }), []);
+    const [state, setState] = useState({ kind: ready ? "loading" : "idle", gen: 0 });
+    const [tick, setTick] = useState(0);
+    const reload = useCallback(() => setTick((n) => n + 1), []);
 
     useEffect(() => {
         if (!ready) return undefined;
         let alive = true;
-        setState((was) => (was.kind === "ready" ? was : { kind: "loading" }));
+        setState((was) => (was.kind === "ready" && !(was.data && was.data.stale) ? was : { kind: "loading", gen: was.gen }));
         run()
-            .then((data) => alive && setState({ kind: "ready", data }))
-            .catch((e) => alive && setState({ kind: "failed", error: String(e.message || e) }));
+            .then((data) => alive && setState((was) => ({ kind: "ready", data, gen: was.gen + 1 })))
+            .catch((e) => alive && setState((was) => ({ kind: "failed", error: String(e.message || e), gen: was.gen + 1 })));
         return () => {
             alive = false;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [...deps, ready]);
+    }, [...deps, ready, tick]);
 
     return [state, reload];
 }

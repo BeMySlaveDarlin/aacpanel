@@ -70,7 +70,7 @@ def _run(cwd, *args, limit=MAX_DIFF):
     # messages arrive translated, and a reply parsed by its words comes apart.
     # The panel also speaks one language of its own, and a refusal in another
     # one on its screen is a refusal from somewhere else.
-    env = dict(os.environ, LC_ALL="C", LANG="C", GIT_PAGER="cat")
+    env = dict(os.environ, LC_ALL="C", LANG="C", GIT_PAGER="cat", GIT_OPTIONAL_LOCKS="0")
     try:
         done = subprocess.run(
             ("git", "-C", cwd, "--no-pager", *args),
@@ -285,40 +285,58 @@ def _merge_base(cwd, base, head):
     return _text(out).strip()
 
 
-def _oids(cwd):
-    """Returns the object id of every tracked file, the working tree included.
-
-    A file changed in place keeps its path and its size; the id is what says it
-    is a different file now. It is what the revision below is made of.
-    """
-    out, _ = _run(cwd, "ls-files", "-s", "-z", limit=8 * 1024 * 1024)
-    ids = {}
-    for row in _text(out).split("\0"):
-        if not row:
-            continue
-        meta, _, path = row.partition("\t")
-        parts = meta.split()
-        if len(parts) >= 2 and path:
-            ids[path] = parts[1]
-    return ids
+def _worktree_stamp(digest, full):
+    """Adds working-tree stat metadata to digest so edits to dirty files move rev."""
+    digest.update(b"\0")
+    try:
+        st = os.lstat(full)
+    except OSError:
+        digest.update(b"missing")
+        return
+    digest.update(f"{st.st_mode}:{st.st_size}:{st.st_mtime_ns}:{st.st_ctime_ns}:{st.st_ino}".encode())
 
 
-def revision(cwd, base, head):
+def revision(cwd):
     """Returns a short name for the state a window was read at.
 
-    It holds the head, the merge base and the ids of the tracked files. Two
-    reads with the same revision saw the same repository; a window asked for
-    under an old one is refused rather than stitched onto a newer list.
+    One read-only status call covers HEAD, the branch, the index, and
+    working-tree changes independently of any comparison base, so changes,
+    blob, diff, and blame agree even when the user picked another base.
     """
+    out, cut = _run(
+        cwd,
+        "status", "--no-renames", "--porcelain=v2", "-z", "-uall", "--branch",
+        limit=8 * 1024 * 1024,
+    )
     digest = hashlib.sha256()
-    digest.update(head.encode())
-    digest.update(b"\0")
-    digest.update(_merge_base(cwd, base, head).encode())
-    for path, oid in sorted(_oids(cwd).items()):
-        digest.update(b"\0")
-        digest.update(path.encode())
-        digest.update(b" ")
-        digest.update(oid.encode())
+    digest.update(out)
+    if cut:
+        digest.update(b"\1")
+    records = out.split(b"\0")
+    i = 0
+    while i < len(records):
+        rec = records[i]
+        i += 1
+        if not rec:
+            continue
+        rel = None
+        if rec.startswith(b"1 "):
+            parts = rec.split(b" ", 8)
+            if len(parts) == 9 and len(parts[1]) >= 2 and parts[1][1:2] != b".":
+                rel = parts[8]
+        elif rec.startswith(b"2 "):
+            parts = rec.split(b" ", 9)
+            i += 1
+            if len(parts) == 10 and len(parts[1]) >= 2 and parts[1][1:2] != b".":
+                rel = parts[9]
+        elif rec.startswith(b"u "):
+            parts = rec.split(b" ", 10)
+            if len(parts) == 11:
+                rel = parts[10]
+        elif rec.startswith(b"? "):
+            rel = rec[2:]
+        if rel:
+            _worktree_stamp(digest, os.path.join(cwd, os.fsdecode(rel)))
     return digest.hexdigest()[:16]
 
 
@@ -416,7 +434,7 @@ def changes(cwd, base_named=""):
         "base": base,
         "baseFrom": how,
         "head": head,
-        "rev": revision(top, base, head),
+        "rev": revision(top),
         "files": rows[:MAX_FILES],
         "total": len(rows),
         "cut": cut,
@@ -573,23 +591,17 @@ def _entries(top, where, entries):
             "cut": len(rows) > MAX_ENTRIES}
 
 
-def _oid(real):
+def _oid_bytes(raw):
     """Returns the id git gives a file of this content, counted without git.
 
     The id of the blob travels with it: it is what a coloured copy is kept
-    under in the service, and it changes with the content and nothing else. A
-    name, a size and a timestamp all stay the same across an edit that changes
-    every line. Counted here in the form git uses, a file reads under the same
-    key whether a repository keeps it or not.
+    under in the service, and it changes with the content and nothing else.
+    Counting from the bytes already read avoids opening the file twice and
+    keeps the id and content from drifting across a concurrent edit.
     """
     digest = hashlib.sha1()
-    try:
-        with open(real, "rb") as f:
-            digest.update(b"blob %d\0" % os.fstat(f.fileno()).st_size)
-            for chunk in iter(lambda: f.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return ""
+    digest.update(b"blob %d\0" % len(raw))
+    digest.update(raw)
     return digest.hexdigest()
 
 
@@ -607,18 +619,19 @@ def blob(cwd, path, rev="", first=1, lines=MAX_LINES):
     # read from it, so there is nothing a window could have fallen behind.
     now = ""
     if kept:
-        head = _head(top)
-        base, _ = base_of(top, _branch(top))
-        now = revision(top, base, head)
+        now = revision(top)
         if rev and rev != now:
             return {"stale": True, "rev": now}
 
-    oid = _oid(real)
-    size = os.path.getsize(real)
-    if size > MAX_BLOB:
-        return {"rev": now, "path": path, "size": size, "oid": oid, "tooBig": True}
     with open(real, "rb") as f:
-        raw = f.read(MAX_BLOB)
+        size = os.fstat(f.fileno()).st_size
+        if size > MAX_BLOB:
+            return {"rev": now, "path": path, "size": size, "tooBig": True}
+        raw = f.read(MAX_BLOB + 1)
+    if len(raw) > MAX_BLOB:
+        return {"rev": now, "path": path, "size": max(size, len(raw)), "tooBig": True}
+    size = len(raw)
+    oid = _oid_bytes(raw)
     if b"\0" in raw[:8000]:
         return {"rev": now, "path": path, "oid": oid, "size": size, "binary": True}
 
@@ -652,7 +665,7 @@ def diff(cwd, path, base_named="", rev="", layer=""):
     _file(top, path)
     head = _head(top)
     base, how = base_of(top, _branch(top), base_named)
-    now = revision(top, base, head)
+    now = revision(top)
     if rev and rev != now:
         return {"stale": True, "rev": now}
 
@@ -724,9 +737,7 @@ def blame(cwd, path, rev="", first=1, lines=MAX_LINES):
     real = _file(top, path)
     if not os.path.isfile(real):
         raise RepoError("there is no such file in the working tree")
-    head = _head(top)
-    base, _ = base_of(top, _branch(top))
-    now = revision(top, base, head)
+    now = revision(top)
     if rev and rev != now:
         return {"stale": True, "rev": now}
 

@@ -149,6 +149,69 @@ class Windows(Repo):
         self.assertTrue(stale.get("stale"), "a window from an old revision was answered as if nothing moved")
         self.assertEqual(stale["rev"], second, "the refusal does not say which revision to ask again under")
 
+
+class Revision(Repo):
+    def test_an_unstaged_edit_moves_the_revision_and_stales_windows(self):
+        first = repo.changes(self.dir)["rev"]
+        write(self.dir, "keep.txt", "one\ntwo\nthree\nunstaged\n")
+        second = repo.changes(self.dir)["rev"]
+        self.assertNotEqual(first, second, "an unstaged edit did not move the revision")
+
+        for name, call in (
+            ("blob", lambda rev: repo.blob(self.dir, "keep.txt", rev=rev)),
+            ("diff", lambda rev: repo.diff(self.dir, "keep.txt", rev=rev)),
+            ("blame", lambda rev: repo.blame(self.dir, "keep.txt", rev=rev)),
+        ):
+            with self.subTest(op=name):
+                stale = call(first)
+                self.assertTrue(stale.get("stale"), f"{name} ignored an unstaged edit")
+                self.assertEqual(stale["rev"], second)
+                fresh = call(second)
+                self.assertFalse(fresh.get("stale"), f"{name} rejected the current revision")
+                self.assertEqual(fresh["rev"], second)
+
+    def test_a_second_in_place_edit_of_a_dirty_file_moves_the_revision(self):
+        full = write(self.dir, "keep.txt", "one\ntwo\nthree\naaaa\n")
+        # Step mtime back so a fast same-size rewrite always moves stat metadata.
+        t = os.stat(full).st_mtime - 1
+        os.utime(full, (t, t))
+        first = repo.changes(self.dir)["rev"]
+        write(self.dir, "keep.txt", "one\ntwo\nthree\nbbbb\n")
+        second = repo.changes(self.dir)["rev"]
+        self.assertNotEqual(first, second, "a same-size in-place edit did not move the revision")
+
+        stale = repo.blob(self.dir, "keep.txt", rev=first)
+        self.assertTrue(stale.get("stale"))
+        self.assertEqual(stale["rev"], second)
+
+    def test_an_untracked_file_edit_moves_the_revision(self):
+        full = write(self.dir, "fresh.txt", "alpha\n")
+        t = os.stat(full).st_mtime - 1
+        os.utime(full, (t, t))
+        first = repo.changes(self.dir)["rev"]
+        write(self.dir, "fresh.txt", "bravo\n")
+        second = repo.changes(self.dir)["rev"]
+        self.assertNotEqual(first, second, "editing an untracked file in place did not move the revision")
+
+        stale = repo.blob(self.dir, "fresh.txt", rev=first)
+        self.assertTrue(stale.get("stale"))
+        self.assertEqual(stale["rev"], second)
+
+    def test_a_chosen_base_shares_the_revision_with_blob_and_blame(self):
+        git(self.dir, "branch", "other")
+        write(self.dir, "keep.txt", "one\ntwo\nthree\nfour\n")
+        git(self.dir, "commit", "-qam", "second")
+
+        rev = repo.changes(self.dir, "other")["rev"]
+        for name, out in (
+            ("blob", repo.blob(self.dir, "keep.txt", rev=rev)),
+            ("blame", repo.blame(self.dir, "keep.txt", rev=rev)),
+            ("diff", repo.diff(self.dir, "keep.txt", "other", rev=rev)),
+        ):
+            with self.subTest(op=name):
+                self.assertFalse(out.get("stale"), f"{name} disagreed with changes(base='other') on rev")
+                self.assertEqual(out["rev"], rev)
+
     def test_a_window_is_counted_in_lines(self):
         write(self.dir, "long.txt", "".join(f"line {i}\n" for i in range(1, 101)))
         out = repo.blob(self.dir, "long.txt", first=10, lines=5)
@@ -175,6 +238,92 @@ class Windows(Repo):
         out = repo.blob(self.dir, "bin.dat")
         self.assertTrue(out.get("binary"))
         self.assertNotIn("lines", out)
+
+
+class BlobSize(Repo):
+    def test_a_file_past_the_ceiling_is_refused_without_reading_it(self):
+        import builtins
+        target = write(self.dir, "huge.txt", "x" * 100)
+        was = repo.MAX_BLOB
+        repo.MAX_BLOB = 64
+        self.addCleanup(setattr, repo, "MAX_BLOB", was)
+
+        bytes_read = 0
+        real_open = builtins.open
+
+        class CountingFile:
+            def __init__(self, f):
+                self._f = f
+
+            def read(self, *args, **kwargs):
+                nonlocal bytes_read
+                data = self._f.read(*args, **kwargs)
+                bytes_read += len(data)
+                return data
+
+            def __getattr__(self, name):
+                return getattr(self._f, name)
+
+            def __enter__(self):
+                self._f.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self._f.__exit__(*args)
+
+        def fake_open(path, *args, **kwargs):
+            f = real_open(path, *args, **kwargs)
+            if os.path.realpath(path) == os.path.realpath(target):
+                return CountingFile(f)
+            return f
+
+        builtins.open = fake_open
+        self.addCleanup(setattr, builtins, "open", real_open)
+
+        out = repo.blob(self.dir, "huge.txt")
+        self.assertTrue(out.get("tooBig"))
+        self.assertEqual(out["size"], 100)
+        self.assertNotIn("oid", out)
+        self.assertNotIn("lines", out)
+        self.assertEqual(bytes_read, 0, f"oversized file read {bytes_read} bytes before refusal")
+
+    def test_a_readable_file_is_opened_and_read_once(self):
+        import builtins
+        target = os.path.join(self.dir, "keep.txt")
+        want_oid = git(self.dir, "hash-object", "keep.txt").strip()
+        opens = 0
+        real_open = builtins.open
+
+        def fake_open(path, *args, **kwargs):
+            nonlocal opens
+            if os.path.realpath(path) == os.path.realpath(target):
+                opens += 1
+            return real_open(path, *args, **kwargs)
+
+        builtins.open = fake_open
+        self.addCleanup(setattr, builtins, "open", real_open)
+
+        out = repo.blob(self.dir, "keep.txt")
+        self.assertEqual(opens, 1, f"blob opened keep.txt {opens} times instead of once")
+        self.assertEqual(out["lines"], ["one", "two", "three"])
+        self.assertEqual(out["oid"], want_oid)
+
+    def test_a_file_at_the_ceiling_is_read_and_one_byte_over_is_refused(self):
+        write(self.dir, "exact.txt", "a" * 64)
+        write(self.dir, "over.txt", "a" * 65)
+        was = repo.MAX_BLOB
+        repo.MAX_BLOB = 64
+        self.addCleanup(setattr, repo, "MAX_BLOB", was)
+
+        exact = repo.blob(self.dir, "exact.txt")
+        self.assertFalse(exact.get("tooBig"))
+        self.assertEqual(exact["size"], 64)
+        self.assertEqual(exact["lines"], ["a" * 64])
+
+        over = repo.blob(self.dir, "over.txt")
+        self.assertTrue(over.get("tooBig"))
+        self.assertEqual(over["size"], 65)
+        self.assertNotIn("oid", over)
 
 
 class Tree(Repo):

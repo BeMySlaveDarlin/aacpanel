@@ -1,0 +1,243 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<!-- Windows wait for the branch list before sending their first request,
+     carry its revision, re-read even when the refreshed list returns the same
+     revision, reset the retry budget after fresh content, cap repeated stale
+     replies at one automatic retry with Reload, and fall back without rev when
+     the list request fails. -->
+<div class="shell no-nav" style="height:100vh;display:flex;flex-direction:column">
+  <div id="root" style="flex:1;min-height:0;overflow:auto"></div>
+</div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { useEffect } from "preact/hooks";
+import { FilesButton, RepoView, useRepo } from "/src/screens/repo/view.js";
+import { all, quiet, sel, showChanged, text, until } from "/check/fixtures/repo-scene.js";
+import { ToastHost } from "/src/ui/toasts.js";
+
+const TREE = {
+    root: "/srv/proj", path: "", total: 2, cut: false,
+    entries: [{ name: "a.go", dir: false }, { name: "b.go", dir: false }],
+};
+const changesBody = (rev, total = 1) => ({
+    root: "/srv/proj", branch: "work", base: "main", baseFrom: "project",
+    head: "abc1234", rev,
+    files: [{ path: "a.go", layer: "worktree", add: total, delete: 0, status: "M" }],
+    total, cut: false,
+});
+const diffBody = (rev, lineText) => ({
+    rev, path: "a.go", base: "main", baseFrom: "project",
+    files: [{
+        path: "a.go", oldOid: "111", newOid: "222",
+        hunks: [{
+            header: "@@ -1,1 +1,1 @@", layer: "worktree",
+            lines: [{ kind: "add", new: 1, text: lineText, spans: null }],
+        }],
+    }],
+});
+const fileBody = (rev, path, lineText) => ({
+    rev, path, oid: "222", size: lineText.length, first: 1, total: 1, more: false,
+    lines: [lineText], spans: [null],
+});
+const blameBody = (rev, path) => ({
+    rev, path, first: 1, total: 1,
+    blame: [""], commits: {},
+});
+
+function EarlyScene({ cwd, name, openPath = "" }) {
+    const repo = useRepo({ cwd, name });
+    window.__reloadRepoChanges = repo.reloadChanges;
+    useEffect(() => {
+        repo.setOpen(true);
+        if (openPath) repo.openFile(openPath);
+    }, []);
+    return h("div", { style: "display:flex;flex:1;min-height:0;flex-direction:column" },
+        h("header", { class: "phead" }, h("h2", null, name), h(FilesButton, { repo })),
+        h(RepoView, { repo, feed: h("div", { class: "chatfeed" }, "Conversation feed") },
+            h("div", { class: "composerbox" }, "Conversation composer")));
+}
+
+let phase = "early";
+let revNow = "rev1";
+let staleCount = 0;
+let holdChanges = null;
+let releaseChanges = null;
+holdChanges = new Promise((resolve) => { releaseChanges = resolve; });
+window.__calls = [];
+
+window.fetch = async (url) => {
+    const at = String(url);
+    const u = new URL(at, location.href);
+    const rev = u.searchParams.get("rev") || "";
+    window.__calls.push({ path: u.pathname, rev, query: u.search });
+    if (u.pathname === "/api/repo/changes") {
+        if (phase === "early" && holdChanges) {
+            await holdChanges;
+            holdChanges = null;
+        }
+        if (phase === "failChanges") {
+            return { ok: false, status: 500, text: async () => "list failed", json: async () => ({ error: "list failed" }) };
+        }
+        if (phase === "twice1" && staleCount > 0) revNow = "rev2";
+        if (phase === "twice2" && staleCount > 0) revNow = "rev4";
+        if (phase === "always" && staleCount > 0) revNow = `rev-${staleCount + 1}`;
+        const body = changesBody(revNow, revNow === "rev2" ? 2 : 1);
+        return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+    }
+    let body = { error: "unknown" };
+    if (u.pathname === "/api/repo/tree") {
+        body = TREE;
+    } else if (u.pathname === "/api/repo/diff") {
+        body = diffBody(rev, "const v = 1");
+    } else if (u.pathname === "/api/repo/file") {
+        if (phase === "twice1" && rev === "rev1") {
+            staleCount++;
+            body = { stale: true, rev: "rev2" };
+        } else if (phase === "twice2" && rev === "rev3") {
+            staleCount++;
+            body = { stale: true, rev: "rev4" };
+        } else if (phase === "sameRev" && staleCount === 0) {
+            staleCount++;
+            body = { stale: true, rev: "rev-temp" };
+        } else if (phase === "always") {
+            staleCount++;
+            body = { stale: true, rev: `rev-next-${staleCount}` };
+        } else if (phase === "sameRev") {
+            body = fileBody(rev, u.searchParams.get("path"), "same rev4 fresh");
+        } else if (phase === "twice1" || phase === "twice2") {
+            body = fileBody(rev, u.searchParams.get("path"), `fresh ${rev}`);
+        } else if (phase === "failChanges") {
+            body = fileBody(rev, u.searchParams.get("path"), "fallback no rev");
+        } else {
+            body = fileBody(rev, u.searchParams.get("path"), "initial rev1");
+        }
+    } else if (u.pathname === "/api/repo/blame") {
+        body = blameBody(rev, u.searchParams.get("path"));
+    }
+    return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };
+};
+
+const count = (path) => window.__calls.filter((c) => c.path === path).length;
+const revs = (path) => window.__calls.filter((c) => c.path === path).map((c) => c.rev);
+const buttonByText = (label) => all("button").find((b) => text(b) === label);
+const root = document.getElementById("root");
+
+render(h(ToastHost, null, h(EarlyScene, { cwd: "/srv/proj", name: "work", openPath: "b.go" })), root);
+
+window.done = (async () => {
+    // 1. Opening a file before changes arrives sends no window request until rev is ready.
+    await quiet();
+    const earlyFileCalls = count("/api/repo/file");
+    releaseChanges();
+    await until(() => all(".cdsrc").some((el) => text(el).includes("initial rev1")), "initial b.go lines");
+    await quiet();
+    const initialFileRevs = revs("/api/repo/file");
+    const earlyChangesCalls = count("/api/repo/changes");
+
+    window.__calls = [];
+    sel(".cdtofeed").click();
+    await until(".cdtree", "tree after early open");
+    await showChanged();
+    sel(".cdchangedfile").click();
+    await until(".cdln", "diff view");
+    await quiet();
+    buttonByText("File").click();
+    await until(() => all(".cdsrc").some((el) => text(el).includes("initial rev1")), "a.go file view");
+    await quiet();
+    buttonByText("Who wrote").click();
+    await until(".cdblame", "blame view");
+    await quiet();
+    const earlyAndUnchanged = {
+        earlyFileCalls,
+        earlyChangesCalls,
+        initialFileRevs,
+        changes: count("/api/repo/changes"),
+        diffRevs: revs("/api/repo/diff"),
+        fileRevs: revs("/api/repo/file"),
+        blameRevs: revs("/api/repo/blame"),
+    };
+
+    // 2. Retry budget resets after fresh content: two separate stale events in the same FileBody both recover.
+    phase = "twice1";
+    staleCount = 0;
+    window.__calls = [];
+    sel(".cdtofeed").click();
+    await until(".cdlisttab", "tabs before twice");
+    sel('.cdlisttab[data-tab="files"]').click();
+    await until('.cdnode[data-path="b.go"]', "b.go in tree before twice");
+    sel('.cdnode[data-path="b.go"]').click();
+    await until(() => all(".cdsrc").some((el) => text(el).includes("fresh rev2")), "first stale recovery");
+    await quiet();
+    const firstRecovery = {
+        changes: count("/api/repo/changes"),
+        fileRevs: revs("/api/repo/file"),
+        text: text(sel(".cdsrc")),
+    };
+
+    phase = "twice2";
+    revNow = "rev3";
+    staleCount = 0;
+    window.__calls = [];
+    // Trigger a new changes poll while FileBody stays mounted so the second
+    // stale event hits the exact same component instance (proving retries reset).
+    window.__reloadRepoChanges();
+    await until(() => all(".cdsrc").some((el) => text(el).includes("fresh rev4")), "second stale recovery");
+    await quiet();
+    const secondRecovery = {
+        changes: count("/api/repo/changes"),
+        fileRevs: revs("/api/repo/file"),
+        text: text(sel(".cdsrc")),
+        reloadButton: Boolean(buttonByText("Reload")),
+    };
+
+    // 3. Same rev returned after stale still re-reads the window instead of hanging.
+    phase = "sameRev";
+    revNow = "rev4";
+    staleCount = 0;
+    window.__calls = [];
+    sel(".cdtofeed").click();
+    await until('.cdnode[data-path="b.go"]', "b.go in tree before sameRev");
+    sel('.cdnode[data-path="b.go"]').click();
+    await until(() => all(".cdsrc").some((el) => text(el).includes("same rev4 fresh")), "same-rev recovery");
+    await quiet();
+    const sameRevAfterStale = {
+        changes: count("/api/repo/changes"),
+        fileRevs: revs("/api/repo/file"),
+        text: text(sel(".cdsrc")),
+    };
+
+    // 4. Continuous staleness on b.go (file mode): stops after one automatic retry and offers Reload.
+    phase = "always";
+    revNow = "rev5";
+    staleCount = 0;
+    window.__calls = [];
+    sel(".cdtofeed").click();
+    await until('.cdnode[data-path="b.go"]', "b.go in tree before exhausted stale");
+    sel('.cdnode[data-path="b.go"]').click();
+    await until(() => Boolean(buttonByText("Reload")), "reload button after repeated stale");
+    await quiet();
+    const exhausted = {
+        changes: count("/api/repo/changes"),
+        fileCalls: count("/api/repo/file"),
+        reloadButton: Boolean(buttonByText("Reload")),
+        notice: text(sel(".cdfileview")),
+    };
+
+    // 5. Failed changes request still lets the file open without rev.
+    phase = "failChanges";
+    window.__calls = [];
+    render(h(ToastHost, null, h(EarlyScene, { key: "failed", cwd: "/srv/broken", name: "broken", openPath: "b.go" })), root);
+    await until(() => all(".cdsrc").some((el) => text(el).includes("fallback no rev")), "fallback file after failed changes");
+    await quiet();
+    const changesFailed = {
+        changes: count("/api/repo/changes"),
+        fileRevs: revs("/api/repo/file"),
+        text: text(sel(".cdsrc")),
+    };
+
+    return { earlyAndUnchanged, firstRecovery, secondRecovery, sameRevAfterStale, exhausted, changesFailed };
+})();
+</script>

@@ -39,9 +39,11 @@ export function useRepo({ cwd, name, onFile }) {
     const [picked, setPicked] = useState(null);
     const [jump, setJump] = useState(null);
     const mainRef = useRef(null);
-    const [changes] = useAsk(() => changesOf(cwd, base), [cwd, base, open], Boolean(cwd));
+    const [changes, reloadChanges] = useAsk(() => changesOf(cwd, base), [cwd, base, open], Boolean(cwd));
     const data = changes.kind === "ready" ? changes.data : null;
     const plain = Boolean(data && data.noRepo);
+    const rev = data && !plain ? data.rev || "" : "";
+    const revReady = changes.kind === "ready" || changes.kind === "failed";
     const review = useReview(cwd, data && !plain ? name : "", base);
     const [adrift, setAdrift] = useState({});
     const onStale = useCallback((path, ids) => {
@@ -95,7 +97,7 @@ export function useRepo({ cwd, name, onFile }) {
     }, [wide, cwd]);
 
     return { cwd, name, wide, open, setOpen, file, setFile, side, setSide, base, setBase,
-        wrap, setWrap, focus, mainRef, changes, data, plain, review, noting, jump, stale, onStale, openFile, openAt };
+        wrap, setWrap, focus, mainRef, changes, reloadChanges, data, plain, rev, revReady, review, noting, jump, stale, onStale, openFile, openAt };
 }
 
 export function FilesButton({ repo }) {
@@ -128,9 +130,9 @@ export function RepoView({ repo, feed, children, onSend, onConversation }) {
                     <div class="cdfeedslot" hidden=${fileShown}>${feed}</div>
                     ${fileShown && html`
                         <div class=${`cdfileview${repo.wrap ? " wrap" : ""}`} hidden=${!wide && notesShown}>
-                            <${FileBody} key=${file} cwd=${cwd} path=${file} base=${repo.base} wide=${wide}
+                            <${FileBody} key=${file} cwd=${cwd} path=${file} base=${repo.base} rev=${repo.rev} revReady=${repo.revReady} changesGen=${repo.changes.gen} wide=${wide}
                                 branch=${Boolean(data) && !plain} changed=${changed} noting=${noting}
-                                notes=${noting.notes} onStale=${repo.onStale} jump=${repo.jump}
+                                notes=${noting.notes} onStale=${repo.onStale} onStaleRev=${repo.reloadChanges} jump=${repo.jump}
                                 onConversation=${onConversation} onFeed=${() => repo.setFile("")}
                                 onNotes=${() => { repo.setOpen(true); repo.setSide("notes"); }}
                                 wrap=${repo.wrap} onWrap=${() => repo.setWrap((w) => !w)} />
@@ -351,17 +353,29 @@ function TreeDirectory({ repo, path, depth, where, onWhere, counts, expanded, on
 
 // FileBody is one file, whole: the window a screen reads it by, with the next
 // one a tap away rather than a scroll that never ends.
-function FileBody({ cwd, path, base, wide, branch, changed, noting, jump, notes, onStale, onConversation, onFeed, onNotes, wrap, onWrap }) {
+function FileBody({ cwd, path, base, rev, revReady, changesGen, wide, branch, changed, noting, jump, notes, onStale, onStaleRev, onConversation, onFeed, onNotes, wrap, onWrap }) {
     const [first, setFirst] = useState(() => windowFor(jump && jump.line));
     const [mode, setMode] = useState(() => changed && !jump ? "diff" : "file");
     // Side by side is offered only where there is room for two columns. On a
     // phone it is two half-width columns of code, which is neither side read.
     const [split, setSplit] = useState(false);
-    const [file] = useAsk(() => fileOf(cwd, path, "", first, WINDOW), [cwd, path, first], mode !== "diff");
+    const [retryTick, setRetryTick] = useState(0);
+    const retries = useRef(0);
+    const waiting = useRef(null);
+    const handledStale = useRef(null);
+    const [staleExhausted, setStaleExhausted] = useState(false);
+    const [file] = useAsk(() => fileOf(cwd, path, rev, first, WINDOW), [cwd, path, rev, first, retryTick], revReady && mode !== "diff");
     // Who wrote the file is read by the same window as the file: the lines
     // and the commits beside them are the same lines.
-    const [who] = useAsk(() => blameOf(cwd, path, "", first, WINDOW), [cwd, path, first], mode === "blame");
-    const [diff] = useAsk(() => diffOf(cwd, path, base, ""), [cwd, path, base], mode === "diff");
+    const [who] = useAsk(() => blameOf(cwd, path, rev, first, WINDOW), [cwd, path, rev, first, retryTick], revReady && mode === "blame");
+    const [diff] = useAsk(() => diffOf(cwd, path, base, rev), [cwd, path, base, rev, retryTick], revReady && mode === "diff");
+
+    useEffect(() => {
+        retries.current = 0;
+        waiting.current = null;
+        handledStale.current = null;
+        setStaleExhausted(false);
+    }, [cwd, path, base, first, mode]);
 
     // A note opened from the list lands on the window that holds its line
     // rather than on the first page of the file.
@@ -374,19 +388,74 @@ function FileBody({ cwd, path, base, wide, branch, changed, noting, jump, notes,
 
     const data = file.kind === "ready" ? file.data : null;
     const cut = diff.kind === "ready" ? diff.data : null;
+    const fileStale = Boolean(data && data.stale);
+    const whoStale = Boolean(who.kind === "ready" && who.data && who.data.stale);
+    const diffStale = Boolean(cut && cut.stale);
+    const staleResp = (mode !== "diff" && fileStale && data)
+        || (mode === "blame" && whoStale && who.data)
+        || (mode === "diff" && diffStale && cut)
+        || null;
+    const freshReady = (mode === "file" && file.kind === "ready" && !fileStale)
+        || (mode === "diff" && diff.kind === "ready" && !diffStale)
+        || (mode === "blame" && file.kind === "ready" && !fileStale && who.kind === "ready" && !whoStale);
     const marks = noting || {};
+
+    // Re-read the window once the refreshed branch list arrives even when its
+    // revision came back unchanged (for example after a transient untracked file).
+    useEffect(() => {
+        if (!waiting.current || changesGen === waiting.current.gen) return;
+        const wasRev = waiting.current.rev;
+        waiting.current = null;
+        if (rev === wasRev) setRetryTick((n) => n + 1);
+    }, [changesGen, rev]);
+
+    // Refresh the branch list once when a window reports that the working tree
+    // moved past rev; capping at one retry avoids a loop under continuous edits.
+    useEffect(() => {
+        if (!staleResp || !rev || !onStaleRev) return;
+        if (waiting.current || handledStale.current === staleResp) return;
+        handledStale.current = staleResp;
+        if (retries.current >= 1) {
+            setStaleExhausted(true);
+            return;
+        }
+        retries.current += 1;
+        waiting.current = { gen: changesGen, rev };
+        onStaleRev();
+    }, [staleResp, rev, changesGen, onStaleRev]);
+
+    // Restore the retry budget after the window renders fresh content so a
+    // later edit can recover without falling straight to Reload.
+    useEffect(() => {
+        if (freshReady && !waiting.current) {
+            retries.current = 0;
+            setStaleExhausted(false);
+        }
+    }, [freshReady, file.gen, who.gen, diff.gen]);
+
+    const retryStale = () => {
+        retries.current = 0;
+        handledStale.current = null;
+        setStaleExhausted(false);
+        waiting.current = { gen: changesGen, rev };
+        if (onStaleRev) onStaleRev();
+    };
+    const staleNotice = staleExhausted && html`
+        <p class="hint">This file changed while it was being read.</p>
+        <button class="cdopen" type="button" onClick=${retryStale}>Reload</button>
+    `;
 
     // Which notes of this file found no line in the window in front of us. It
     // is said once the window is read rather than guessed from the numbers: a
     // note is outdated because the file no longer says what it said, and only
     // the file can answer that.
     useEffect(() => {
-        if (!onStale || !data || !data.lines) return;
+        if (!onStale || !data || fileStale || !data.lines) return;
         const rows = data.lines.map((text, i) => ({ kind: "ctx", new: data.first + i, text }));
         const here = (notes || []).filter((n) => n.path === path
             && n.line >= data.first && n.line < data.first + data.lines.length);
         onStale(path, place(here, path, rows).stale);
-    }, [onStale, notes, path, data]);
+    }, [onStale, notes, path, data, fileStale]);
 
     return html`
         <div class="cdstrip cdfilebar">
@@ -415,11 +484,12 @@ function FileBody({ cwd, path, base, wide, branch, changed, noting, jump, notes,
         </div>
 
         ${mode === "file" && html`
-            ${file.kind === "loading" && html`<p class="hint">Reading the file…</p>`}
+            ${(!revReady || file.kind === "loading" || (fileStale && !staleExhausted)) && html`<p class="hint">Reading the file…</p>`}
+            ${fileStale && staleExhausted && staleNotice}
             ${file.kind === "failed" && html`<p class="hint crit">${file.error}</p>`}
-            ${data && data.binary && html`<p class="hint">This file is binary — there is nothing to read here.</p>`}
-            ${data && data.tooBig && html`<p class="hint">This file is ${Math.round(data.size / 1024)} KB, past what the panel reads in one piece.</p>`}
-            ${data && data.lines && html`
+            ${data && !fileStale && data.binary && html`<p class="hint">This file is binary — there is nothing to read here.</p>`}
+            ${data && !fileStale && data.tooBig && html`<p class="hint">This file is ${Math.round(data.size / 1024)} KB, past what the panel reads in one piece.</p>`}
+            ${data && !fileStale && data.lines && html`
                 <${FileLines} path=${path} first=${data.first} lines=${data.lines} spans=${data.spans}
                               notes=${marks.notes} picked=${marks.picked}
                               onPick=${marks.onPick} composer=${marks.composer}
@@ -440,11 +510,12 @@ function FileBody({ cwd, path, base, wide, branch, changed, noting, jump, notes,
         `}
 
         ${mode === "blame" && html`
-            ${(file.kind === "loading" || who.kind === "loading") && html`<p class="hint">Reading who wrote the file…</p>`}
+            ${(!revReady || file.kind === "loading" || who.kind === "loading" || ((fileStale || whoStale) && !staleExhausted)) && html`<p class="hint">Reading who wrote the file…</p>`}
+            ${(fileStale || whoStale) && staleExhausted && staleNotice}
             ${file.kind === "failed" && html`<p class="hint crit">${file.error}</p>`}
             ${who.kind === "failed" && html`<p class="hint crit">${who.error}</p>`}
-            ${data && (data.binary || data.tooBig) && html`<p class="hint">There are no lines to name the writers of.</p>`}
-            ${data && data.lines && who.kind === "ready" && html`
+            ${data && !fileStale && (data.binary || data.tooBig) && html`<p class="hint">There are no lines to name the writers of.</p>`}
+            ${data && !fileStale && !whoStale && data.lines && who.kind === "ready" && html`
                 <${BlameLines} cwd=${cwd} first=${data.first} lines=${data.lines} spans=${data.spans}
                                blame=${who.data.blame || []} commits=${who.data.commits || {}}
                                onConversation=${onConversation}
@@ -465,10 +536,11 @@ function FileBody({ cwd, path, base, wide, branch, changed, noting, jump, notes,
         `}
 
         ${mode === "diff" && html`
-            ${diff.kind === "loading" && html`<p class="hint">Reading the diff…</p>`}
+            ${(!revReady || diff.kind === "loading" || (diffStale && !staleExhausted)) && html`<p class="hint">Reading the diff…</p>`}
+            ${diffStale && staleExhausted && staleNotice}
             ${diff.kind === "failed" && html`<p class="hint crit">${diff.error}</p>`}
-            ${cut && !(cut.files || []).length && html`<p class="hint">This file has not changed against <b>${cut.base}</b>.</p>`}
-            ${cut && (cut.files || []).map((f) =>
+            ${cut && !diffStale && !(cut.files || []).length && html`<p class="hint">This file has not changed against <b>${cut.base}</b>.</p>`}
+            ${cut && !diffStale && (cut.files || []).map((f) =>
                 f.hunks.map((h, i) => (wide && split
                     ? html`
                         <${SplitHunk} key=${`${f.path}-${i}`} hunk=${h} path=${f.path}

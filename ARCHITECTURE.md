@@ -100,11 +100,11 @@ list with a way back to Files; there is one file in view and no row of open
 file tabs. The side chat docks to the central column, so it leaves the files
 column free even when the feed is showing code.
 
-**A revision travels with every window.** It holds the head, the merge base and
-the ids of the tracked files. A repository under a working session moves between
-two requests, and a window answered from the new state while the list came from
-the old one is a diff nobody can trust: it comes back stale, with the revision
-to ask again under.
+**A revision travels with every window.** It holds the head, the branch, the
+index state and the working-tree changes, independent of the comparison base.
+A repository under a working session moves between two requests, and a window
+answered from the new state while the list came from the old one is a diff
+nobody can trust: it comes back stale, with the revision to ask again under.
 
 **Where a branch came from is named, not guessed.** Git keeps no record of it.
 The order is the project's own setting, then the upstream of the branch, then
