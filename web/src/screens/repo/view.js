@@ -39,7 +39,15 @@ export function useRepo({ cwd, name, onFile }) {
     const [picked, setPicked] = useState(null);
     const [jump, setJump] = useState(null);
     const mainRef = useRef(null);
-    const [changes, reloadChanges] = useAsk(() => changesOf(cwd, base), [cwd, base, open], Boolean(cwd));
+    const [changes, reloadChanges] = useAsk(() => changesOf(cwd, base), [cwd, base], Boolean(cwd));
+    const changesKind = useRef(changes.kind);
+    changesKind.current = changes.kind;
+    const wasOpen = useRef(open);
+    useEffect(() => {
+        const opened = open && !wasOpen.current;
+        wasOpen.current = open;
+        if (opened && cwd && changesKind.current !== "loading") reloadChanges();
+    }, [open, cwd, reloadChanges]);
     const data = changes.kind === "ready" ? changes.data : null;
     const plain = Boolean(data && data.noRepo);
     const rev = data && !plain ? data.rev || "" : "";
@@ -307,7 +315,7 @@ function TreePane({ repo }) {
 }
 
 function TreeDirectory({ repo, path, depth, where, onWhere, counts, expanded, onDirectory }) {
-    const [state] = useAsk(() => treeOf(repo.cwd, path), [repo.cwd, path, repo.open]);
+    const [state] = useAsk(() => treeOf(repo.cwd, path), [repo.cwd, path], repo.open);
     const data = state.kind === "ready" ? state.data : null;
     return html`
         ${depth === 0 && where && html`

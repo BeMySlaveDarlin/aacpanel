@@ -1,0 +1,359 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<script>
+// Install fetch, EventSource, clock, visibility, and navigation doubles before
+// api.js captures window.fetch and window.EventSource on import.
+window.fetch = (...args) => window.fakeHost(...args);
+
+const realNow = Date.now.bind(Date);
+let skew = 0;
+Date.now = () => realNow() + skew;
+window.__advance = (ms) => { skew += ms; };
+
+const polls = new Map();
+const rawSetInterval = window.setInterval.bind(window);
+const rawClearInterval = window.clearInterval.bind(window);
+let nextTimer = -1;
+window.setInterval = (fn, ms, ...args) => {
+    if (Number(ms) === 15000) {
+        const id = nextTimer--;
+        polls.set(id, () => fn(...args));
+        return id;
+    }
+    return rawSetInterval(fn, ms, ...args);
+};
+window.clearInterval = (id) => {
+    if (polls.delete(id)) return;
+    rawClearInterval(id);
+};
+window.__firePoll = () => {
+    for (const fn of [...polls.values()]) fn();
+};
+
+let hidden = false;
+Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+window.__setHidden = (value) => {
+    hidden = Boolean(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+};
+
+window.__loginUrl = "";
+if (window.navigation && window.navigation.addEventListener) {
+    window.navigation.addEventListener("navigate", (e) => {
+        const dest = new URL(e.destination.url);
+        if (dest.pathname === "/login") {
+            e.preventDefault();
+            window.__loginUrl = dest.pathname + dest.search;
+        }
+    });
+}
+
+const sources = [];
+window.__sources = sources;
+window.EventSource = class FakeEventSource {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSED = 2;
+    constructor(url) {
+        this.url = url;
+        this.readyState = FakeEventSource.OPEN;
+        this.listeners = new Map();
+        this.onerror = null;
+        sources.push(this);
+    }
+    addEventListener(type, fn) {
+        const list = this.listeners.get(type) || [];
+        list.push(fn);
+        this.listeners.set(type, list);
+    }
+    emitTree(raw) {
+        for (const fn of this.listeners.get("tree") || []) fn({ data: raw });
+    }
+    emitError(state = FakeEventSource.OPEN) {
+        this.readyState = state;
+        if (this.onerror) this.onerror(new Event("error"));
+    }
+    close() {
+        this.readyState = FakeEventSource.CLOSED;
+    }
+};
+</script>
+<div id="root"></div>
+<script type="module">
+// Verifies that scheduled GET /api/tree polls are skipped while /api/stream
+// delivers valid frames (including identical ones), resume when the stream
+// goes silent or delivers corrupt data, keep 401/offline/stale handling via
+// /api/host, and that DesktopShell defers probes, top history, and profiles.
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const TREE = {
+    running: 1,
+    total: 1,
+    stacks: [{
+        name: "app",
+        running: 1,
+        total: 1,
+        hasStats: false,
+        containers: [{ id: "c1", name: "web", state: "running", status: "Up 2m", cpu: 0.4, mem: 1048576 }],
+    }],
+};
+const TREE_JSON = JSON.stringify(TREE);
+const json = (body, headers = {}) => new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json", ...headers },
+});
+const panelRefusal = (text) => new Response(text + "\n", {
+    status: 502,
+    headers: { "Content-Type": "text/plain; charset=utf-8", "X-Aacpanel": "p1" },
+});
+const proxyRefusal = () => new Response("<html>502 Bad Gateway</html>", {
+    status: 502,
+    headers: { "Content-Type": "text/html" },
+});
+
+const asked = [];
+let treeMode = "ok";
+let hostMode = "ok";
+window.fakeHost = counted(async (url) => {
+    const u = new URL(String(url), location.href);
+    asked.push(u.pathname);
+    if (u.pathname === "/api/tree") {
+        if (treeMode === "panel502") return panelRefusal("docker is unavailable");
+        return json(TREE, { "X-Aacpanel": "p1" });
+    }
+    if (u.pathname === "/api/host") {
+        if (hostMode === "401") {
+            return new Response(JSON.stringify({ error: "expired", reason: "expired" }), {
+                status: 401,
+                headers: { "Content-Type": "application/json", "X-Aacpanel": "p1" },
+            });
+        }
+        if (hostMode === "proxy502") return proxyRefusal();
+        const body = { at: Math.floor(Date.now() / 1000), hostName: "helios", profileMap: [], sessions: [] };
+        if (hostMode === "stale") {
+            return json(body, {
+                "X-Aacpanel": "p1",
+                "X-From-Cache": "1",
+                "X-Cached-At": new Date(Date.now() - 60000).toUTCString(),
+            });
+        }
+        return json(body, { "X-Aacpanel": "p1" });
+    }
+    if (u.pathname === "/api/endpoints") return json({ panel: "p1", here: "public", endpoints: [] });
+    if (u.pathname === "/api/profiles") return json({ profiles: [] });
+    if (u.pathname === "/api/probes") return json({ probes: [] });
+    if (u.pathname === "/api/history/top") return json({ sortBy: "max", resolution: "a minute", rows: [] });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: [] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/term") return json({ available: false });
+    if (u.pathname === "/api/sessions/archive") return json({ rows: [], total: 0, limit: 24, offset: 0 });
+    return new Response("", { status: 404 });
+});
+
+const count = (path) => asked.filter((p) => p === path).length;
+const reset = () => { asked.length = 0; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, label, ms = 3000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await sleep(4);
+    if (!ok()) throw new Error(`timed out waiting for ${label}`);
+};
+const latestStream = () => window.__sources[window.__sources.length - 1];
+const readChip = () => {
+    const el = document.querySelector(".conn");
+    return {
+        text: el ? (el.querySelector(".cword")?.textContent || "").trim() : "",
+        tone: el ? (el.dataset.tone || "") : "",
+        dot: el ? (el.querySelector(".cdot")?.dataset.dot || "") : "",
+    };
+};
+const readTrouble = () => {
+    const card = [...document.querySelectorAll(".trouble")]
+        .find((el) => el.querySelector("h2")?.textContent === "the container tree");
+    return card ? (card.querySelector(".sub")?.textContent || "").trim() : "";
+};
+
+const wide = matchMedia("(min-width:1100px)").matches;
+localStorage.clear();
+if (wide) {
+    localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: null }));
+} else {
+    localStorage.setItem("aacpanel.tab", "host");
+    localStorage.setItem("aacpanel.host.page", "containers");
+}
+
+const root = document.getElementById("root");
+render(h(ToastHost, null, h(GateHost, null, h(App, {}))), root);
+
+async function runPhone() {
+    await until(() => count("/api/tree") >= 1 && count("/api/host") >= 1 && latestStream(), "initial phone load");
+    await quiet();
+    const startTrees = count("/api/tree");
+    const startHosts = count("/api/host");
+
+    // The first frame of a connection is a replay and stands in for no poll.
+    reset();
+    latestStream().emitTree(TREE_JSON);
+    await quiet();
+    window.__firePoll();
+    await quiet();
+    const replayTrees = count("/api/tree");
+
+    // 1. Live SSE (including an identical frame) skips scheduled /api/tree polls.
+    reset();
+    latestStream().emitTree(TREE_JSON);
+    await quiet();
+    window.__advance(15000);
+    window.__firePoll();
+    await quiet();
+    window.__advance(15000);
+    latestStream().emitTree(TREE_JSON);
+    window.__firePoll();
+    await quiet();
+    window.__advance(15000);
+    window.__firePoll();
+    await quiet();
+    const liveTrees = count("/api/tree");
+    const liveHosts = count("/api/host");
+
+    // 2. Corrupt frame does not refresh stream timestamp; once silent past 40s
+    // with readyState still OPEN, GET /api/tree resumes and surfaces Docker down.
+    reset();
+    treeMode = "panel502";
+    window.__advance(30000);
+    latestStream().emitTree("not-json{");
+    window.__firePoll();
+    await until(() => readTrouble() === "docker is unavailable", "docker trouble card");
+    await quiet();
+    const silentTrees = count("/api/tree");
+    const silentTrouble = readTrouble();
+    const silentChip = readChip();
+
+    // 3. Valid tree clears trouble; stale and proxy offline /api/host answers
+    // update the shared connection chip even when /api/tree is skipped.
+    latestStream().emitError();
+    latestStream().emitTree(TREE_JSON);
+    await quiet();
+    const replayTrouble = readTrouble();
+    treeMode = "ok";
+    latestStream().emitTree(TREE_JSON);
+    await until(() => readTrouble() === "", "trouble cleared by stream frame");
+    await quiet();
+
+    reset();
+    hostMode = "stale";
+    window.__advance(15000);
+    window.__firePoll();
+    await until(() => readChip().text.startsWith("Snapshot"), "stale chip from host");
+    await quiet();
+    const staleTrees = count("/api/tree");
+    const staleChip = readChip();
+
+    reset();
+    hostMode = "proxy502";
+    window.__advance(15000);
+    window.__firePoll();
+    await until(() => readChip().text.startsWith("No connection"), "offline chip from host");
+    await quiet();
+    const offlineTrees = count("/api/tree");
+    const offlineChip = readChip();
+
+    // 4. Returning to the tab forces both /api/tree and /api/host even when SSE is fresh.
+    reset();
+    hostMode = "ok";
+    latestStream().emitTree(TREE_JSON);
+    window.__setHidden(true);
+    window.__setHidden(false);
+    await until(() => count("/api/tree") >= 1 && count("/api/host") >= 1, "visibility refresh");
+    await quiet();
+    const visTrees = count("/api/tree");
+    const visHosts = count("/api/host");
+
+    // 5. 401 from /api/host sends the visitor to /login even while /api/tree is skipped.
+    reset();
+    hostMode = "401";
+    latestStream().emitTree(TREE_JSON);
+    window.__advance(15000);
+    window.__firePoll();
+    await until(() => window.__loginUrl.startsWith("/login?next="), "login redirect on host 401");
+    await quiet();
+    const authTrees = count("/api/tree");
+    const loginUrl = window.__loginUrl;
+
+    return {
+        startTrees, startHosts,
+        liveTrees, liveHosts,
+        silentTrees, silentTrouble, silentChip, replayTrees, replayTrouble,
+        staleTrees, staleChip,
+        offlineTrees, offlineChip,
+        visTrees, visHosts,
+        authTrees, loginUrl,
+    };
+}
+
+async function runDesktop() {
+    await until(() => document.querySelector(".dkrail") && count("/api/tree") >= 1 && latestStream(), "initial desktop load");
+    await quiet();
+    const initProbes = count("/api/probes");
+    const initTop = count("/api/history/top");
+    const initProfiles = count("/api/profiles");
+
+    // Silent SSE while OPEN falls back to GET /api/tree and raises the silent alert.
+    reset();
+    latestStream().emitTree(TREE_JSON);
+    latestStream().emitTree(TREE_JSON);
+    await quiet();
+    window.__advance(15000);
+    window.__firePoll();
+    await quiet();
+    const liveTrees = count("/api/tree");
+
+    reset();
+    treeMode = "panel502";
+    window.__advance(41000);
+    window.__firePoll();
+    await until(() => document.querySelector(".dkalert.silent"), "desktop docker silent alert");
+    await quiet();
+    const silentTrees = count("/api/tree");
+    const silentTip = document.querySelector(".dkalert.silent")?.dataset.tip || "";
+
+    // Machine section loads probes and both top history queries lazily.
+    reset();
+    const machineBtn = [...document.querySelectorAll(".dkrail .dksections button")]
+        .find((b) => b.getAttribute("aria-label") === "Machine");
+    machineBtn.click();
+    await until(() => count("/api/probes") >= 1 && count("/api/history/top") >= 2, "lazy machine requests");
+    await quiet();
+    const machineProbes = count("/api/probes");
+    const machineTop = count("/api/history/top");
+
+    // Opening the Sessions archive panel loads /api/profiles lazily.
+    reset();
+    const sessionsBtn = [...document.querySelectorAll(".dkrail .dksections button")]
+        .find((b) => b.getAttribute("aria-label") === "Sessions");
+    sessionsBtn.click();
+    await until(() => document.querySelector('.dkstripe button[aria-label="Session archive"]'), "archive button");
+    document.querySelector('.dkstripe button[aria-label="Session archive"]').click();
+    await until(() => count("/api/profiles") >= 1, "lazy profiles request");
+    await quiet();
+    const archiveProfiles = count("/api/profiles");
+
+    return {
+        initProbes, initTop, initProfiles,
+        liveTrees, silentTrees, silentTip,
+        machineProbes, machineTop,
+        archiveProfiles,
+    };
+}
+
+window.done = (async () => (wide ? runDesktop() : runPhone()))();
+</script>

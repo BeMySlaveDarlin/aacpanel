@@ -102,11 +102,11 @@ options.__r = (vnode) => {
 const exec = { available: true };
 const live = { status: "idle", pct: 12.4, tokens: 124000, limit: 1000000, tokensIn: 124000, tokensOut: 8000, lastRequestAt: new Date(Date.now() - 120000).toISOString() };
 // snap is a snapshot of the host as the application takes one: the session
-// comes as a new object saying the same.
+// comes as a new object saying the same, its open requests among what waits.
 let snap = null;
 function Page() {
     const [now, setNow] = useState(live);
-    snap = () => setNow((was) => ({ ...was, waiting: [...(was.waiting || [])] }));
+    snap = () => setNow((was) => ({ ...was, waiting: acts.map(({ id, title }) => ({ kind: "request", id, title })) }));
     return html`<${Chat} name="acme" id="s1" live=${now} exec=${exec} onBack=${() => {}} onUsage=${() => {}} />`;
 }
 if (!reload) render(h(ToastHost, null, h(GateHost, null, h(Page))), document.getElementById("root"));

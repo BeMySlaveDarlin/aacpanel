@@ -23,10 +23,25 @@ import { useWindowTimer, windowMoments } from "./commandwindow.js";
 
 const REFRESH_MS = 15000;
 
+// The hub broadcasts a tree frame at least every 30 s; past this window
+// without a valid frame an OPEN stream is treated as silent (e.g. Docker down).
+const STREAM_FRESH_MS = 40000;
+
 const HISTORY_POINTS = 240;
 
 const PICK_MS = 5 * 60 * 1000;
 
+
+function linkOf(res) {
+    if (res.status === "fulfilled") {
+        return { kind: res.value.stale ? "stale" : "live", at: res.value.at, route: true };
+    }
+    const err = res.reason;
+    // The panel itself refusing the request (X-Aacpanel) means the link is up
+    // and only the backend behind it failed. A proxy refusal or no response is the link.
+    const answered = Boolean(err && err.fromPanel);
+    return { kind: answered ? "live" : "offline", at: null, route: Boolean(err && (answered || !err.status)) };
+}
 
 function toLogin(err) {
     const params = new URLSearchParams({ next: location.pathname + location.search });
@@ -137,39 +152,38 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
     const openRoute = useCallback(() => setRouteOpen(true), []);
     const closeRoute = useCallback(() => setRouteOpen(false), []);
 
-    const refresh = useCallback(async () => {
-        const [treeResult, hostResult] = await Promise.allSettled([loadTree(), loadHost()]);
+    // When the stream last delivered a valid frame, including identical ones.
+    // An OPEN EventSource stays silent when Docker stalls, so freshness is
+    // measured from received frames rather than readyState.
+    const streamAt = useRef(0);
+    const streamFresh = () => streamAt.current > 0 && Date.now() - streamAt.current < STREAM_FRESH_MS;
 
-        if (treeResult.status === "fulfilled") {
-            setTree(treeResult.value.tree);
-            setTreeError(null);
-            lastTree.current = treeResult.value.at;
-            setConn({ kind: treeResult.value.stale ? "stale" : "live", at: treeResult.value.at });
-            if (!routed.current) {
-                routed.current = true;
-                repick().then((changed) => changed && refresh());
-            }
-        } else {
-            const err = treeResult.reason;
-            if (err && err.unauthorized) {
-                toLogin(err);
-                return;
-            }
-            setTreeError(err ? err.message : "the tree is unavailable");
-            // The panel itself refusing the tree is docker silent behind it:
-            // the link is up, and the screen of the containers says what
-            // broke. A refusal from a proxy in front of the panel, or no
-            // answer at all, is the link.
-            const answered = Boolean(err && err.fromPanel);
-            setConn((prev) => ({ ...prev, kind: answered ? "live" : "offline", at: lastTree.current || prev.at }));
-            if (!routed.current && err && (answered || !err.status)) {
-                routed.current = true;
-                repick().then((changed) => changed && refresh());
+    const load = useCallback(async ({ withTree = true } = {}) => {
+        const [treeResult, hostResult] = withTree
+            ? await Promise.allSettled([loadTree(), loadHost()])
+            : [null, (await Promise.allSettled([loadHost()]))[0]];
+
+        const results = treeResult ? [treeResult, hostResult] : [hostResult];
+        const auth = results.find((r) => r.status === "rejected" && r.reason && r.reason.unauthorized);
+        if (auth) {
+            toLogin(auth.reason);
+            return;
+        }
+
+        if (treeResult) {
+            if (treeResult.status === "fulfilled") {
+                setTree(treeResult.value.tree);
+                setTreeError(null);
+                lastTree.current = treeResult.value.at;
+            } else {
+                const err = treeResult.reason;
+                setTreeError(err ? err.message : "the tree is unavailable");
             }
         }
 
         if (hostResult.status === "fulfilled") {
             const { snapshot: fresh, ageSec: age } = hostResult.value;
+            if (!lastTree.current) lastTree.current = hostResult.value.at;
             setSnapshot(fresh);
             setAgeSec(age);
             setHostHistory((prev) => trim([...prev, point(fresh)]));
@@ -184,7 +198,25 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
             setAgeSec(null);
             setHostError(hostResult.reason ? hostResult.reason.message : "the agent snapshot is unavailable");
         }
-    }, []);
+
+        // Worst status across asked endpoints wins: a proxy 502 on /api/tree
+        // marks the link offline even if /api/host answered, while a panel
+        // refusal (X-Aacpanel) keeps the link live.
+        const links = results.map(linkOf);
+        const kind = links.some((l) => l.kind === "offline")
+            ? "offline"
+            : links.some((l) => l.kind === "stale")
+            ? "stale"
+            : "live";
+        const at = (links.find((l) => l.kind === kind && l.at) || links.find((l) => l.at) || {}).at;
+        setConn((prev) => ({ ...prev, kind, at: at || lastTree.current || prev.at }));
+
+        if (!routed.current && links.every((l) => l.route)) {
+            routed.current = true;
+            repick().then((changed) => changed && load({ withTree: true }));
+        }
+    }, [repick]);
+    const refresh = useCallback(() => load({ withTree: true }), [load]);
 
     const asking = useRef("");
     useEffect(() => {
@@ -219,7 +251,7 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
     useEffect(() => {
         refresh();
         const timer = setInterval(() => {
-            if (document.visibilityState === "visible") refresh();
+            if (document.visibilityState === "visible") load({ withTree: !streamFresh() });
         }, REFRESH_MS);
         const onVisible = () => document.visibilityState === "visible" && refresh();
         document.addEventListener("visibilitychange", onVisible);
@@ -229,15 +261,21 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
             document.removeEventListener("visibilitychange", onVisible);
             window.removeEventListener("online", refresh);
         };
-    }, [refresh]);
+    }, [load, refresh]);
 
-    const onTree = useCallback((fresh) => {
+    const onTreeFrame = useCallback(() => {
+        streamAt.current = Date.now();
         lastTree.current = new Date();
-        setTree(fresh);
         setTreeError(null);
         setConn((prev) => (prev.kind === "live" ? prev : { kind: "live", at: lastTree.current }));
     }, []);
-    useTreeStream(onTree);
+    const onTreeError = useCallback(() => {
+        streamAt.current = 0;
+    }, []);
+    const onTree = useCallback((fresh) => {
+        setTree(fresh);
+    }, []);
+    useTreeStream(onTree, onTreeError, onTreeFrame);
 
     const exec = useExec();
 

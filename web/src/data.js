@@ -63,9 +63,11 @@ export async function loadHost() {
     if (!response.ok) throw failure(response, await response.text());
 
     const snapshot = await response.json();
+    const cachedAt = response.headers.get("X-Cached-At");
     return {
         snapshot,
         stale: response.headers.get("X-From-Cache") === "1",
+        at: cachedAt ? new Date(cachedAt) : new Date(),
         ageSec: snapshot.at ? Math.max(0, Date.now() / 1000 - snapshot.at) : null,
     };
 }

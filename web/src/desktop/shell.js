@@ -104,6 +104,7 @@ function keepPlace(section, from, chat) {
 function useJSON(url) {
     const [state, setState] = useState({ data: null, error: "" });
     useEffect(() => {
+        if (!url) return undefined;
         let alive = true;
         fetch(url, { credentials: "same-origin" })
             .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
@@ -291,10 +292,17 @@ export function DesktopShell({
     const tipRef = useRef(null);
     useEffect(() => attachTips(shellRef.current, tipRef.current), []);
 
-    const profilesReq = useJSON("/api/profiles");
-    const probesReq = useJSON("/api/probes");
-    const topCpu = useJSON("/api/history/top?period=1h&metric=cpu&limit=12").data;
-    const topMem = useJSON("/api/history/top?period=1h&metric=mem&limit=12").data;
+    const [wantProfiles, setWantProfiles] = useState(false);
+    const [wantMachine, setWantMachine] = useState(() => start.section === "machine");
+    useEffect(() => { if (panel === "archive") setWantProfiles(true); }, [panel]);
+    useEffect(() => { if (section === "machine") setWantMachine(true); }, [section]);
+
+    const needProfiles = wantProfiles || panel === "archive";
+    const needMachine = wantMachine || section === "machine";
+    const profilesReq = useJSON(needProfiles ? "/api/profiles" : "");
+    const probesReq = useJSON(needMachine ? "/api/probes" : "");
+    const topCpu = useJSON(needMachine ? "/api/history/top?period=1h&metric=cpu&limit=12" : "").data;
+    const topMem = useJSON(needMachine ? "/api/history/top?period=1h&metric=mem&limit=12" : "").data;
     const profiles = profilesReq.data;
     const probes = (probesReq.data && probesReq.data.probes) || null;
 

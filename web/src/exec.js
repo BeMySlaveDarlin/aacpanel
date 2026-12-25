@@ -62,34 +62,51 @@ export function whyNot(exec, kind) {
     return "";
 }
 
-export function useTreeStream(onTree, onError) {
+export function useTreeStream(onTree, onError, onFrame) {
     useEffect(() => {
         let source = null;
         let alive = true;
         let retry = null;
         // A frame word for word the one before it is the same tree again —
         // the stream starts over with its last one when it reconnects — and
-        // taking it would draw the whole panel again for nothing.
+        // taking it would draw the whole panel again for nothing. It still
+        // proves the stream is alive.
         let last = "";
+        // The first frame of a connection is the last tree the panel had,
+        // however old: with docker silent it proves nothing, and the next
+        // frame comes at once when docker answers.
+        let replay = true;
 
         const connect = () => {
             if (!alive) return;
+            replay = true;
             source = new EventSource("/api/stream");
 
             source.addEventListener("tree", (event) => {
-                if (event.data === last) return;
-                last = event.data;
+                const fresh = !replay;
+                replay = false;
+                if (event.data === last) {
+                    if (fresh && onFrame) onFrame();
+                    return;
+                }
+                let parsed;
                 try {
-                    onTree(JSON.parse(event.data));
+                    parsed = JSON.parse(event.data);
                 } catch (err) {
                     console.error("aacpanel: the tree frame did not parse", err);
+                    return;
                 }
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+                last = event.data;
+                if (fresh && onFrame) onFrame();
+                onTree(parsed);
             });
 
             source.onerror = () => {
+                replay = true;
+                if (onError) onError();
                 if (source.readyState !== EventSource.CLOSED) return;
                 source.close();
-                if (onError) onError();
                 if (alive) retry = setTimeout(connect, 5000);
             };
         };
@@ -100,5 +117,5 @@ export function useTreeStream(onTree, onError) {
             if (retry) clearTimeout(retry);
             if (source) source.close();
         };
-    }, [onTree, onError]);
+    }, [onTree, onError, onFrame]);
 }

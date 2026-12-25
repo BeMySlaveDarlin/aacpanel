@@ -133,6 +133,12 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const actRunning = Object.values(acts).some(commandRunning) || sheetRunning;
     const waitingItems = useWaiting(live, true, true);
     useEffect(() => clearWaitingTargets(waitingItems, feedRef.current), [waitingItems]);
+    // The waiting rows name no step of a chain, so a step done on another
+    // device shows only in the acts themselves: they are read again with every
+    // snapshot while something is open, and not at all when nothing is. An
+    // open question of the session has no waiting row and is known by itself.
+    const openWaiting = live?.waiting?.length || Object.values(acts).some(actOpen) ? live?.waiting : null;
+    const openClaims = live?.claims?.length || live?.claims?.in?.length || live?.claims?.out?.length ? live.claims : null;
     const actCards = [...state.items, ...(away ? shown : [])].filter((item) => ["request", "secret", "ask"].includes(item.role) || item.claim || item.re).map((item) => item.id || item.claim || item.re).join("|");
     useEffect(() => {
         if (!id) return;
@@ -145,7 +151,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             for (const row of list) if (!actOpen(row)) settleWaiting(live, row.kind === "do" ? "request" : row.kind, row.id);
         }).catch((err) => { if (active) { setActError(String(err.message || err)); setActsReady(true); } });
         return () => { active = false; };
-    }, [id, actCards, live && live.waiting, live && live.claims, actRefresh]);
+    }, [id, actCards, openWaiting, openClaims, actRefresh]);
     useEffect(() => {
         if (!actRunning) return;
         const timer = setInterval(() => refreshActs((n) => n + 1), 2000);

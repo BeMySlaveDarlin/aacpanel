@@ -306,7 +306,7 @@ function scheduleContourRetry(profileId) {
     const timer = setTimeout(() => {
         contourRetryTimer.delete(profileId);
         if (!isDocumentHidden() && !chipSourceOverride && (contourWatchers.get(profileId) || 0) > 0) {
-            loadContourInstances(profileId, true);
+            loadContourInstances(profileId, { refresh: true });
         }
     }, delay);
     contourRetryTimer.set(profileId, timer);
@@ -376,7 +376,10 @@ function invalidateInstanceViews(instanceId) {
         if (key.startsWith(prefix)) viewCache.delete(key);
     }
     for (const key of viewInFlight.keys()) {
-        if (key.startsWith(prefix)) viewGen.set(key, (viewGen.get(key) || 0) + 1);
+        if (key.startsWith(prefix)) {
+            viewGen.set(key, (viewGen.get(key) || 0) + 1);
+            viewInFlight.delete(key);
+        }
     }
 }
 
@@ -426,10 +429,12 @@ export function setChipSource(fn) {
     bump();
 }
 
-export async function loadContourInstances(contour, force = false) {
+export async function loadContourInstances(contour, opts = false) {
     const profileId = Number(contour) || 0;
     if (profileId <= 0) return [];
-    if (!force && contourCache.has(profileId)) return contourCache.get(profileId);
+    const force = opts === true || Boolean(opts && opts.force);
+    const refresh = force || Boolean(opts && opts.refresh);
+    if (!refresh && contourCache.has(profileId)) return contourCache.get(profileId);
     if (!force && contourInFlight.has(profileId)) return contourInFlight.get(profileId);
 
     const gen = (contourGen.get(profileId) || 0) + 1;
@@ -450,10 +455,13 @@ export async function loadContourInstances(contour, force = false) {
             if (gen !== contourGen.get(profileId)) return contourCache.get(profileId) || [];
             const rawList = body && Array.isArray(body.instances) ? body.instances : [];
             const merged = rawList.map(preserveFresherChip);
-            for (const inst of merged) storeInstance(inst);
-            contourCache.set(profileId, merged);
+            const prev = contourCache.get(profileId);
+            const changed = !contourCache.has(profileId) || stableStringify(prev) !== stableStringify(merged);
             contourFailCount.delete(profileId);
             clearContourRetry(profileId);
+            if (!changed) return prev;
+            for (const inst of merged) storeInstance(inst);
+            contourCache.set(profileId, merged);
             bump();
             return merged;
         } catch {
@@ -542,7 +550,9 @@ export function useContourChips(contour, name = "", { passive = false } = {}) {
         };
         const reloadList = () => {
             if (!alive || isDocumentHidden() || chipSourceOverride) return;
-            loadContourInstances(profileId, true);
+            loadContourInstances(profileId, { refresh: true }).then(() => {
+                if (alive) syncChips();
+            });
         };
         const onRev = () => {
             syncChips();
@@ -1263,7 +1273,8 @@ export async function loadPluginView(instanceId, viewId, args = {}, { force = fa
     const promise = fetchPluginView(instanceId, viewId, parsedArgs).then((res) => {
         const cur = viewInFlight.get(key);
         if (cur && cur.gen === gen) viewInFlight.delete(key);
-        if (res.ok && viewGen.get(key) === gen) {
+        if (viewGen.get(key) !== gen) return { ...res, superseded: true };
+        if (res.ok) {
             setCachedView(key, {
                 kind: res.kind,
                 viewId: res.viewId,
@@ -1273,7 +1284,7 @@ export async function loadPluginView(instanceId, viewId, args = {}, { force = fa
                 fetchedAt: res.fetchedAt,
                 storedAt: Date.now(),
             });
-        } else if (!res.ok && (res.errorCode === "needs_secret" || res.errorCode === "needs_update")) {
+        } else if (res.errorCode === "needs_secret" || res.errorCode === "needs_update") {
             viewCache.delete(key);
         }
         return res;
@@ -1294,6 +1305,7 @@ export async function applyPluginViewArgs(instanceId, viewId, baseArgs = {}, nex
     const baseKey = viewCacheKey(instanceId, viewId, baseArgs || {});
     const gen = (viewGen.get(baseKey) || 0) + 1;
     viewGen.set(baseKey, gen);
+    viewInFlight.delete(baseKey);
     const res = await fetchPluginView(instanceId, viewId, nextArgs || {});
     if (res.ok && viewGen.get(baseKey) === gen) {
         setCachedView(baseKey, {
@@ -1383,10 +1395,10 @@ export function usePluginView(instance, view, args = {}, opts = {}) {
         }
 
         loadPluginView(instanceId, view, parsedArgs, {
-            force: forced || Boolean(cached),
+            force: forced,
             freshMs: effectiveFreshMs,
         }).then((res) => {
-            if (!alive) return;
+            if (!alive || res.superseded) return;
             if (!res.ok) {
                 if (res.errorCode === "needs_secret" || res.errorCode === "needs_update") {
                     setState({

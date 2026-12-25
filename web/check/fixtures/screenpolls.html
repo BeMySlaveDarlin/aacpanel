@@ -1,0 +1,412 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div class="shell no-nav" style="height:100vh;display:flex;flex-direction:column">
+  <div id="root" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script>
+const realNow = Date.now.bind(Date);
+let skew = 0;
+Date.now = () => realNow() + skew;
+window.__advance = (ms) => { skew += ms; };
+
+let hidden = false;
+Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+window.__setHidden = (value) => {
+    hidden = Boolean(value);
+    document.dispatchEvent(new Event("visibilitychange"));
+};
+
+const chainIntervals = new Map();
+const chipTimers = [];
+const rawSetInterval = window.setInterval.bind(window);
+const rawClearInterval = window.clearInterval.bind(window);
+let nextId = -1;
+window.setInterval = (fn, ms, ...args) => {
+    if (Number(ms) === 2000) {
+        const id = nextId--;
+        chainIntervals.set(id, () => fn(...args));
+        return id;
+    }
+    return rawSetInterval(fn, ms, ...args);
+};
+window.clearInterval = (id) => {
+    if (chainIntervals.delete(id)) return;
+    rawClearInterval(id);
+};
+window.__fireChainTimer = () => {
+    for (const fn of [...chainIntervals.values()]) fn();
+};
+window.__chipTimers = chipTimers;
+</script>
+<script type="module">
+// Request-count checks for Conversation /api/acts, closed Files /api/repo/tree,
+// concurrent plugin contour instance reloads, and N5 stale plugin view dedup.
+import { h, render } from "preact";
+import { useRef } from "preact/hooks";
+import { ClaudeChat } from "/src/screens/chat/claude.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import {
+    applyPluginViewArgs,
+    loadContourInstances,
+    prefetchPluginView,
+    resetPluginCache,
+    useContourChips,
+    useContourInstances,
+    usePluginView,
+    viewFreshMs,
+} from "/src/data/plugins.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+// Wrap setTimeout after quiet.js installs its short-timer hook so long chip
+// timers are recorded without interfering with quiet().
+const quietSetTimeout = window.setTimeout;
+window.setTimeout = (fn, ms, ...args) => {
+    const delay = Number(ms);
+    if (delay >= 60000) window.__chipTimers.push(delay);
+    return quietSetTimeout(fn, ms, ...args);
+};
+
+window.EventSource = class {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSED = 2;
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const json = (body) => new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "p1" },
+});
+const flush = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+const until = async (ok, label, ms = 3000) => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
+    if (!ok()) throw new Error(`timed out waiting for ${label}`);
+};
+const gate = () => {
+    let release;
+    const promise = new Promise((resolve) => { release = resolve; });
+    return { promise, release };
+};
+
+const counts = {};
+const bumpCount = (key) => { counts[key] = (counts[key] || 0) + 1; };
+const countOf = (key) => counts[key] || 0;
+const resetCounts = () => { for (const k of Object.keys(counts)) delete counts[k]; };
+
+let actsBody = { acts: [] };
+let instGate = null;
+let instPayload = [{
+    id: "inst-gh-4",
+    pluginId: "github",
+    pluginName: "GitHub",
+    profileId: 4,
+    contourName: "Acme",
+    hasChip: true,
+    chipRefreshMin: 5,
+    status: { state: "ok", message: "", missingSecrets: [] },
+    chip: {
+        tone: "ok",
+        segments: [{ icon: "pr", value: "2", tone: "ok", view: "prs" }],
+        updatedAt: new Date(Date.now()).toISOString(),
+    },
+    views: [{ id: "runs", title: "Runs", kind: "list", tab: true, refresh: { everyMin: 1 } }],
+}];
+let runsGate = null;
+let runsTitle = "Run 1";
+
+window.fetch = counted(async (url, init = {}) => {
+    const u = new URL(String(url), location.href);
+    if (u.pathname === "/api/acts") {
+        bumpCount("acts");
+        return json(actsBody);
+    }
+    if (u.pathname === "/api/repo/changes") {
+        bumpCount("changes");
+        return json({
+            root: "/srv/proj", branch: "work", base: "main", baseFrom: "project",
+            head: "abc1234", rev: "rev1",
+            files: [
+                { path: "pkg/a.go", layer: "worktree", add: 3, delete: 1, status: "M" },
+                { path: "pkg/b.go", layer: "committed", add: 2, delete: 0, status: "M" },
+            ],
+            total: 2, cut: false,
+        });
+    }
+    if (u.pathname === "/api/repo/tree") {
+        bumpCount("tree");
+        return json({
+            root: "/srv/proj", path: "", total: 1, cut: false,
+            entries: [{ name: "pkg", dir: true }],
+        });
+    }
+    if (u.pathname === "/api/chat") {
+        return json({ items: [{ pos: 1, role: "ai", text: "Hello" }], first: 1, last: 1, total: 1, moreBefore: false, state: null });
+    }
+    if (u.pathname === "/api/briefs") return json({ briefs: [] });
+    if (u.pathname === "/api/artifacts") return json({ artifacts: [] });
+    if (u.pathname === "/api/reviews") return json({ reviews: [] });
+    if (u.pathname === "/api/term") return json({ available: false });
+    if (u.pathname === "/api/plugins/instances") {
+        bumpCount("instances");
+        if (instGate) await instGate.promise;
+        return json({ instances: instPayload });
+    }
+    if (u.pathname === "/api/plugins/instances/inst-gh-4/views/runs") {
+        bumpCount("runs");
+        const body = init && init.body ? JSON.parse(init.body) : {};
+        const filtered = Boolean(body.args && body.args.branch);
+        if (!filtered && runsGate) await runsGate.promise;
+        const title = filtered ? "Filtered Run" : runsTitle;
+        return json({
+            kind: "list",
+            viewId: "runs",
+            data: { items: [{ id: filtered ? "f1" : "r1", title }] },
+            actionSchemas: {},
+            status: { state: "ok", message: "", missingSecrets: [] },
+            fetchedAt: new Date(Date.now()).toISOString(),
+        });
+    }
+    return json({});
+});
+
+const root = document.getElementById("root");
+const exec = { available: true, kinds: ["session.send"] };
+const wait = { of: () => null, opening: () => [] };
+const makeLive = (waiting, claims) => ({
+    session: "work",
+    sessionId: "talk1",
+    status: "idle",
+    transport: "stream",
+    cwd: "/srv/proj",
+    profile: "personal",
+    waiting,
+    claims,
+});
+const drawChat = (live) => render(h(ToastHost, null, h(GateHost, null, h(ClaudeChat, {
+    name: "work",
+    id: "talk1",
+    live,
+    exec,
+    snapshot: { sessions: [live] },
+    onBack() {},
+    onUsage() {},
+    wait,
+}))), root);
+
+async function runChatAndRepo() {
+    resetCounts();
+    const sameWaiting = [{ kind: "request", id: "r1", title: "Check", at: "2026-12-26T00:00:00Z" }];
+    const sameClaims = { in: [], out: [{ id: "c1", title: "Claim", due: "2026-12-26T01:00:00Z" }] };
+    drawChat(makeLive(sameWaiting, sameClaims));
+    await until(() => document.querySelector(".cdfilesbutton"), "chat mounted");
+    await quiet();
+
+    const initActs = countOf("acts");
+    const initChanges = countOf("changes");
+    const initTree = countOf("tree");
+    const badgeText = document.querySelector(".cdfilesbutton").textContent.trim();
+
+    // Scene A: while something is open every snapshot re-reads the acts, since a
+    // step done on another device changes nothing in the waiting rows.
+    drawChat(makeLive(sameWaiting.map((w) => ({ ...w })), sameClaims));
+    await quiet();
+    const afterOpenSnapshotActs = countOf("acts");
+
+    // The last open row gone re-reads them once more; then nothing is open and
+    // fresh snapshots ask for nothing.
+    for (let i = 0; i < 4; i++) {
+        drawChat(makeLive([], { in: [], out: [] }));
+        await quiet();
+    }
+    const afterClosedSnapshotsActs = countOf("acts");
+
+    // A running chain keeps polling every 2 s.
+    actsBody = {
+        acts: [{
+            id: "chain1",
+            kind: "do",
+            state: "open",
+            title: "Run checks",
+            step: 1,
+            created: "2026-12-26T00:00:00Z",
+            body: { steps: [{ who: "you", text: "Go", command: "make check" }] },
+            outputs: [{ state: "running", started: "2026-12-26T00:00:01Z" }],
+        }],
+    };
+    drawChat(makeLive(sameWaiting, sameClaims));
+    await quiet();
+    const beforeChainTickActs = countOf("acts");
+    window.__fireChainTimer();
+    await quiet();
+    const afterChainTickActs = countOf("acts");
+    actsBody = { acts: [] };
+
+    // Scene B: opening Files loads /api/repo/tree once; closing does not refetch tree or changes.
+    const changesBeforeOpen = countOf("changes");
+    document.querySelector(".cdfilesbutton").click();
+    await until(() => document.querySelector('.cdnode[data-path="pkg"]'), "tree opened");
+    await quiet();
+    const openTree = countOf("tree");
+    const openChanges = countOf("changes") - changesBeforeOpen;
+
+    document.querySelector('button[aria-label="close Files"]').click();
+    await quiet();
+    const closeTree = countOf("tree");
+    const closeChanges = countOf("changes") - changesBeforeOpen - openChanges;
+
+    render(null, root);
+    return {
+        initActs, afterOpenSnapshotActs, afterClosedSnapshotsActs, beforeChainTickActs, afterChainTickActs,
+        initChanges, initTree, badgeText, openTree, openChanges, closeTree, closeChanges,
+    };
+}
+
+async function runPlugins() {
+    resetPluginCache();
+    resetCounts();
+    window.__chipTimers.length = 0;
+
+    let passiveRenders = 0;
+    function Watcher() {
+        useContourChips(4, "Acme");
+        return h("span", null, "w");
+    }
+    function Passive() {
+        useContourInstances(4);
+        passiveRenders += 1;
+        return h("span", null, String(passiveRenders));
+    }
+
+    // Scene C: two simultaneous reloadList callers share one GET; unchanged reload
+    // skips bump() yet still schedules the chip refresh timer; force bypasses in-flight.
+    instGate = gate();
+    render(h("div", null, h(Watcher), h(Watcher), h(Passive)), root);
+    await flush();
+    await flush();
+    const concurrentMountInstances = countOf("instances");
+    instGate.release();
+    instGate = null;
+    await quiet();
+    const timersAfterMount = window.__chipTimers.length;
+
+    const passiveBeforeSameReload = passiveRenders;
+    const timersBeforeSameReload = window.__chipTimers.length;
+    instGate = gate();
+    window.__setHidden(true);
+    window.__setHidden(false);
+    await flush();
+    await flush();
+    const sameVisInstances = countOf("instances");
+    instGate.release();
+    instGate = null;
+    await quiet();
+    const passiveDeltaOnSameReload = passiveRenders - passiveBeforeSameReload;
+    const timersAddedOnSameReload = window.__chipTimers.length - timersBeforeSameReload;
+
+    // force=true must bypass an active in-flight request.
+    instGate = gate();
+    const beforeForced = countOf("instances");
+    const refreshPromise = loadContourInstances(4, { refresh: true });
+    await flush();
+    const forcedPromise = loadContourInstances(4, true);
+    await flush();
+    const forcedDelta = countOf("instances") - beforeForced;
+    instGate.release();
+    instGate = null;
+    await Promise.all([refreshPromise, forcedPromise]);
+    await quiet();
+
+    render(null, root);
+
+    // Scene D: N5 stale view reuses in-flight prefetch; manual refresh and
+    // applyPluginViewArgs supersede stale generations cleanly.
+    resetCounts();
+    let latestView = null;
+    const viewDef = { id: "runs", title: "Runs", kind: "list", tab: true, refresh: { everyMin: 1 } };
+    function ViewBox({ tick = 0 }) {
+        const view = usePluginView("inst-gh-4", "runs", {}, { viewDef });
+        latestView = view;
+        const ref = useRef(tick);
+        ref.current = tick;
+        return h("div", { id: "view", "data-refreshing": String(view.refreshing) },
+            view.data?.items?.[0]?.title || view.status);
+    }
+
+    runsTitle = "Run 1";
+    await prefetchPluginView("inst-gh-4", "runs", {}, { freshMs: viewFreshMs(viewDef) });
+    const afterInitialPrefetch = countOf("runs");
+
+    window.__advance(120000);
+    runsTitle = "Run 2";
+    runsGate = gate();
+    const stalePrefetch = prefetchPluginView("inst-gh-4", "runs", {}, { freshMs: viewFreshMs(viewDef) });
+    await flush();
+    render(h(ViewBox), root);
+    await flush();
+    await flush();
+    const duringStalePrefetchRuns = countOf("runs");
+    const sawRefreshing = Boolean(latestView && latestView.refreshing);
+    const immediateTitle = latestView?.data?.items?.[0]?.title || "";
+    runsGate.release();
+    runsGate = null;
+    await stalePrefetch;
+    await quiet();
+    const afterStalePrefetchTitle = latestView?.data?.items?.[0]?.title || "";
+
+    // Manual refresh forces a new request and supersedes an older in-flight prefetch.
+    runsTitle = "Run 3";
+    runsGate = gate();
+    const oldGate = runsGate;
+    const beforeManual = countOf("runs");
+    latestView.refresh();
+    await flush();
+    await flush();
+    const afterManual = countOf("runs");
+    oldGate.release();
+    runsGate = null;
+    await quiet();
+    const afterManualTitle = latestView?.data?.items?.[0]?.title || "";
+
+    // applyPluginViewArgs supersedes an in-flight prefetch joined by ViewBox
+    // so the stale response never overwrites the filtered view state.
+    render(null, root);
+    window.__advance(120000);
+    runsTitle = "Stale Prefetch";
+    const staleApplyGate = gate();
+    runsGate = staleApplyGate;
+    const supersededPrefetch = prefetchPluginView("inst-gh-4", "runs", {}, { freshMs: viewFreshMs(viewDef) });
+    await flush();
+    render(h(ViewBox, { tick: 1 }), root);
+    await flush();
+    await applyPluginViewArgs("inst-gh-4", "runs", {}, { branch: "main" });
+    staleApplyGate.release();
+    runsGate = null;
+    await supersededPrefetch;
+    await quiet();
+    const afterApplyTitle = latestView?.data?.items?.[0]?.title || "";
+
+    render(null, root);
+    return {
+        concurrentMountInstances, timersAfterMount,
+        sameVisInstances, forcedDelta,
+        passiveDeltaOnSameReload, timersAddedOnSameReload,
+        afterInitialPrefetch, duringStalePrefetchRuns, sawRefreshing,
+        immediateTitle, afterStalePrefetchTitle,
+        manualAddedRuns: afterManual - beforeManual,
+        afterManualTitle, afterApplyTitle,
+    };
+}
+
+window.done = (async () => ({
+    chatRepo: await runChatAndRepo(),
+    plugins: await runPlugins(),
+}))();
+</script>
