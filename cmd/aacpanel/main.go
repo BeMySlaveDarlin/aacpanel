@@ -64,11 +64,14 @@ type Server struct {
 	endpoints endpoints
 	// guards is poked when the map changes, so the host learns the context
 	// guard of every place; nil where there is no map.
-	guards         chan struct{}
-	briefGuideMu   sync.Mutex
-	panelPrefsMu   sync.Mutex
-	taskImportMu   sync.Mutex
-	pauseMu        sync.Mutex
+	guards       chan struct{}
+	briefGuideMu sync.Mutex
+	panelPrefsMu sync.Mutex
+	taskImportMu sync.Mutex
+	pauseMu      sync.Mutex
+	// cycleActs names what a preparation cycle has the host do now, for a
+	// cancel that could not wait for it; nil between two steps.
+	cycleActs      atomic.Pointer[cycleAct]
 	raiseMu        sync.Mutex
 	shutdownMu     sync.Mutex
 	shutdown       *shutdownRun

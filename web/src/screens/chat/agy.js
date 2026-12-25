@@ -22,11 +22,12 @@ import { McpSheet } from "./mcp.js";
 import { RenameSheet, takenNames } from "./rename.js";
 import { RoleSheet } from "./role.js";
 import { IntentSheet } from "./intent.js";
-import { ConvertLine, Move, PlaceLine, SessionLines, ToolRow, WindowLine } from "./sessiontools.js";
+import { ConvertLine, Move, OrCancel, PlaceLine, SessionLines, ToolRow, WindowLine } from "./sessiontools.js";
 import { sidesOf, useMove, useSwitchWay } from "./switch.js";
 import { useWindow } from "./window.js";
 import { useViewPick } from "./viewpick.js";
 import { outsideNote } from "../sessions/kin.js";
+import { cancelOf } from "../sessions/prepare.js";
 import { useTermAvailable } from "./term.js";
 
 const OWN_LOOKS = {
@@ -157,6 +158,7 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
     const restartWhy = asleep || agyRestartWhy(live) || restarting || closing
         || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
+    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", "close"]) };
     const moveTo = !asleep && way && way.pending && card
         ? (live.transport === "stream" ? "console" : "stream")
         : sides.moves;
@@ -190,14 +192,22 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
                 <${ToolRow} icon=${Icon.stopsquare} stop label="Stop the turn" off=${stopWhy}
                             note=${AGY_STOP}
                             onPress=${() => { onDone(); run("session.stop", name, {}, agyStopOptions(live, work)); }} />
-                <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${AGY_RESET}
-                            onPress=${() => { onDone(); run("session.reset", name, {}); }} />
-                <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${AGY_RESTART}
-                            onPress=${() => { onDone(); run("session.restart", name, {}); }} />
-                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
-                                closing=${closing} restarting=${restarting} onDone=${onDone} />
-                <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}
-                            onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                <${OrCancel} at="reset" ...${slot}>
+                    <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${AGY_RESET}
+                                onPress=${() => { onDone(); run("session.reset", name, {}); }} />
+                <//>
+                <${OrCancel} at="restart" ...${slot}>
+                    <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${AGY_RESTART}
+                                onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+                <//>
+                <${OrCancel} at="convert" ...${slot}>
+                    <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                    closing=${closing} restarting=${restarting} onDone=${onDone} />
+                <//>
+                <${OrCancel} at="close" ...${slot}>
+                    <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}
+                                onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                <//>
             </ul>
         </section>
     `;

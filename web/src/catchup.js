@@ -79,6 +79,17 @@ function expired(task, now) {
 }
 
 export function settled(task, names, at = 0, ids = {}, pins = {}, sessions = []) {
+    // The service lays the phase of a preparation over whatever snapshot it
+    // has, so neither wait of one asks for a newer read of the host. A cancel
+    // waits for the phase to go. A preparation waits for it to come: from then
+    // on the row says how it stands and offers its cancel, which a wait kept
+    // any longer would hold back; one taken with no phase to show for it — over
+    // or cancelled meanwhile — ends with the next snapshot after the answer.
+    if (task.kind === "cancel" || task.params?.prepare) {
+        const row = sessions.find((s) => s.session === task.target);
+        if (!row) return true;
+        return task.kind === "cancel" ? !row.restartPhase : Boolean(row.restartPhase) || (!task.flying && at > task.seen);
+    }
     if (at && task.seen && at <= task.seen) return false;
     if (task.kind === "close") return !names.includes(task.target);
     if (task.kind === "pin") {
@@ -140,7 +151,8 @@ export function useCatchUp(snapshot, refresh) {
                 const task = prev[key];
                 if (!task || !task.flying) return prev;
                 const next = { ...prev };
-                if (ok) next[key] = { ...task, flying: false, answered: Date.now(), ...(named ? { named } : {}) };
+                if (ok) next[key] = { ...task, flying: false, answered: Date.now(), ...(named ? { named } : {}),
+                    ...(task.params.prepare ? { seen: latest.current.at } : {}) };
                 else delete next[key];
                 return next;
             });

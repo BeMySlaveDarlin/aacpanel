@@ -286,33 +286,40 @@ func nextRestart(c store.RestartCycle, s restartSession, snapshotAt, now time.Ti
 	return nextCycleStep(c, spec, s, snapshotAt, now)
 }
 
-// restartPhase is where a cycle stands for the cards: saving while the
-// session has the command and the panel waits for it to get ready, forcing
-// once it was reminded, with the moment the panel restarts it whatever it is
-// doing — a restart that failed is tried again a grace after the attempt. A
-// cycle before its command or after its restart has no phase.
+// restartPhase is where a cycle stands for the cards: queued until the session
+// can take the command, saving while it has the command and the panel waits for
+// it to get ready, forcing once it was reminded, with the moment the panel
+// restarts it whatever it is doing — a restart that failed is tried again a
+// grace after the attempt. Since is when the phase was asked for: when the
+// person or the cap asked for a queued cycle, when the session was asked after
+// that. A cycle after its restart has no phase.
 type restartPhase struct {
 	Phase   string `json:"phase"`
+	Since   string `json:"since"`
 	ForceAt string `json:"forceAt,omitempty"`
 	Finish  string `json:"finish,omitempty"`
 }
 
 func restartPhaseOf(c store.RestartCycle) *restartPhase {
-	if c.Done || !c.Commanded || (c.Finish == store.PrepareConvert && c.RecoveredSession != "") {
+	if c.Done || (c.Finish == store.PrepareConvert && c.RecoveredSession != "") {
 		return nil
 	}
 	finish := ""
 	if c.Finish == store.PrepareClose || c.Finish == store.PrepareFinalize || c.Finish == store.PrepareReset || c.Finish == store.PrepareConvert {
 		finish = c.Finish
 	}
+	since := c.CommandAt.UTC().Format(time.RFC3339)
+	if !c.Commanded {
+		return &restartPhase{Phase: "queued", Since: since, Finish: finish}
+	}
 	if c.RemindedAt == nil || c.Finish == store.PrepareFinalize {
-		return &restartPhase{Phase: "saving", Finish: finish}
+		return &restartPhase{Phase: "saving", Since: since, Finish: finish}
 	}
 	at := c.RemindedAt.Add(restartGrace)
 	if c.AttemptedAt != nil && c.AttemptedAt.Add(restartGrace).After(at) {
 		at = c.AttemptedAt.Add(restartGrace)
 	}
-	return &restartPhase{Phase: "forcing", ForceAt: at.UTC().Format(time.RFC3339), Finish: finish}
+	return &restartPhase{Phase: "forcing", Since: since, ForceAt: at.UTC().Format(time.RFC3339), Finish: finish}
 }
 
 func (s *Server) runRestarts(ctx context.Context) {
@@ -651,9 +658,10 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 // after its cycle finished: a resume brought back what the cycle replaced or
 // closed. It enters the cycle again like any other conversation, rather than
 // running to its window and asking the person for a restart. A finalized
-// conversation keeps its own rule.
+// conversation keeps its own rule, and one whose restart at the cap the person
+// cancelled does not enter by itself again.
 func resumedAfter(c store.RestartCycle, now time.Time) bool {
-	if !c.Done || c.Finish == store.PrepareFinalize {
+	if !c.Done || c.Declined() || c.Finish == store.PrepareFinalize {
 		return false
 	}
 	last := c.CommandAt
@@ -719,6 +727,9 @@ func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step r
 }
 
 func (s *Server) restartDelivery(ctx context.Context, req action.Request, params map[string]any, err error) (action.Response, error) {
+	conversation, _ := params["conversation"].(string)
+	s.cycleActs.Store(&cycleAct{conversation: conversation, kind: req.Kind})
+	defer s.cycleActs.Store(nil)
 	ctx, cancel := context.WithTimeout(ctx, action.Timeout(req.Kind, execTimeout))
 	defer cancel()
 	id, logErr := s.db.LogAttempt(ctx, store.Action{Kind: string(req.Kind), Target: req.Target,
@@ -815,6 +826,18 @@ func (s *Server) sessionReady(w http.ResponseWriter, r *http.Request, target str
 		}
 		writeJSON(w, map[string]any{"ok": true, "detail": "Readiness accepted; end the turn and wait.", "logged": logged})
 		return
+	}
+	cycles, err := s.db.RestartCycles(r.Context())
+	if err != nil {
+		historyError(w, err)
+		return
+	}
+	for _, c := range cycles {
+		if c.Conversation == ready.Conversation && c.CancelledAt != nil {
+			http.Error(w, "the person has cancelled the "+preparationName(c)+" this session was preparing for: "+
+				"it goes on with the context it has; do not call session_ready again and go on with the work", http.StatusConflict)
+			return
+		}
 	}
 	http.Error(w, fmt.Sprintf("the panel has not asked conversation %s to prepare; use session_restart for a restart the person asked for", ready.Conversation), http.StatusConflict)
 }

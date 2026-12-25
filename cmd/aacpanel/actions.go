@@ -116,6 +116,10 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		s.pauseProject(w, r, body.Params)
 		return
 	}
+	if body.Kind == string(action.SessionPrepareCancel) {
+		s.cancelPreparation(w, r, body.Target, body.Params)
+		return
+	}
 	if body.Kind == string(action.HostShutdown) {
 		s.hostShutdown(w, r, body.Params)
 		return
@@ -2273,7 +2277,7 @@ func (s *Server) apiExecStatus(w http.ResponseWriter, r *http.Request) {
 	if s.db != nil && s.host != nil {
 		for _, kind := range kinds {
 			if kind == action.SessionSend {
-				kinds = append(kinds, action.ProjectPause, action.SessionFinalize)
+				kinds = append(kinds, action.ProjectPause, action.SessionFinalize, action.SessionPrepareCancel)
 				break
 			}
 		}

@@ -141,7 +141,7 @@ func after(body, key string) string {
 		return ""
 	}
 	rest := body[i+len(key):]
-	if j := regexp.MustCompile(`(?m)^\s{4}"[a-z]+\.[a-z]+":`).FindStringIndex(rest); j != nil {
+	if j := regexp.MustCompile(`(?m)^\s{4}"[a-z]+(?:\.[a-zA-Z]+)+":`).FindStringIndex(rest); j != nil {
 		return rest[:j[0]]
 	}
 	return rest
@@ -277,7 +277,7 @@ func actionBlock(src, name string) string {
 		return ""
 	}
 	rest := src[start+len(name)+8:]
-	if next := regexp.MustCompile(`(?m)^    "[a-z]+\.[a-zA-Z]+":`).FindStringIndex(rest); next != nil {
+	if next := regexp.MustCompile(`(?m)^    "[a-z]+(?:\.[a-zA-Z]+)+":`).FindStringIndex(rest); next != nil {
 		return rest[:next[0]]
 	}
 	return rest

@@ -12,6 +12,7 @@ import { endsOf, restartSession } from "../sessions/controls.js";
 import { sessionPauseWhy } from "../sessions/pause.js";
 import { usePauseDial } from "../sessions/pausedial.js";
 import { openedBy } from "../sessions/kin.js";
+import { cancelOf, cancelSector } from "../sessions/prepare.js";
 
 const ICONS = [Icon.ask, Icon.play, Icon.checklist, Icon.info, Icon.moon];
 const REPORT = "Write your report and close this session: to your parent if a session opened you, otherwise to the person in the conversation.";
@@ -58,6 +59,7 @@ export function QuickCommands({ name, live, exec, lift, press, spot, keyboard, o
     const project = live.project?.id ? live.project : null;
     const pause = usePauseDial({ project, session, exec, onClose });
     const ends = endsOf({ s: session, exec, pin: { why: "" }, busy: live.restarting });
+    const cancel = cancelOf(session, exec, ["restart"]);
     const phrase = (text, i) => ({ key: `quick-${i}`, icon: ICONS[i], word: text,
         lines: text === "AskUserQuestion" ? ["AskUser", "Question"] : null, title: `“${text}”`,
         note: "goes as your message", off: phraseWhy, pick: () => send(text) });
@@ -69,8 +71,9 @@ export function QuickCommands({ name, live, exec, lift, press, spot, keyboard, o
         ...slots.filter((_, i) => i % 2 === 0),
     ];
     const crown = pause.crown ? { ...pause.crown, reverse: true } : { items: [
-        { key: "restart", icon: Icon.refresh, word: "Restart", title: "Restart", tap: true,
-            off: live.outside ? sendWhy : ends.restartWhy, note: ends.restartNote, pick: () => restartSession(run, session) },
+        cancel ? { ...cancelSector(run, session, cancel), tap: true }
+            : { key: "restart", icon: Icon.refresh, word: "Restart", title: "Restart", tap: true,
+                off: live.outside ? sendWhy : ends.restartWhy, note: ends.restartNote, pick: () => restartSession(run, session) },
         { key: "report", icon: Icon.exit, word: "Report & close", title: "Report & close", tap: true, danger: true,
             off: sendWhy, note: openedBy(live) ? "Write the report to the parent and close this session" : "Write the report in the conversation and close this session",
             pick: () => send(REPORT) },

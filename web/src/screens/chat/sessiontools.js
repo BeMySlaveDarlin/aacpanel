@@ -24,6 +24,7 @@ import { roleWhy } from "./role.js";
 import { PARENT_LABEL, PARENT_NOTE, parentWhy } from "./parent.js";
 import { moveSession, stops } from "./switch.js";
 import { openedBy, outsideNote } from "../sessions/kin.js";
+import { cancelOf, cancelPreparation } from "../sessions/prepare.js";
 import { windowOf } from "./window.js";
 import { DesktopSessionPanel } from "./sessiondesk.js";
 
@@ -152,6 +153,8 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides = {}, w
     const moveSides = !live.sleeping && way && way.pending && card
         ? { ...sides, moves: moveTo, why: way.reason }
         : sides;
+    const ends = card ? ["restart", !live.home && "close"] : [live.home ? "restart" : "close"];
+    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "convert", ...ends]) };
     return html`
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
@@ -178,12 +181,16 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides = {}, w
         </section>
         <section class="toolsec toolend">
             <ul class="mcplist toollist">
-                <${ResetLine} name=${name} live=${live} exec=${exec} closing=${closing} restarting=${restarting}
-                              run=${run} onDone=${onDone} />
-                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
-                                closing=${closing} restarting=${restarting} onDone=${onDone} />
+                <${OrCancel} at="reset" ...${slot}>
+                    <${ResetLine} name=${name} live=${live} exec=${exec} closing=${closing} restarting=${restarting}
+                                  run=${run} onDone=${onDone} />
+                <//>
+                <${OrCancel} at="convert" ...${slot}>
+                    <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                    closing=${closing} restarting=${restarting} onDone=${onDone} />
+                <//>
                 <${EndLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot} work=${work} lost=${lost}
-                            closing=${closing} restarting=${restarting} card=${card} run=${run} onDone=${onDone} />
+                            closing=${closing} restarting=${restarting} card=${card} slot=${slot} run=${run} onDone=${onDone} />
             </ul>
         </section>
     `;
@@ -407,6 +414,15 @@ export function SessionLines({ name, live, exec, snapshot, cwd, keep = null, onD
                                       onPress=${() => press(it)} />`);
 }
 
+// OrCancel draws a line that ends or replaces the session, or the cancel in
+// its place while what it does is being prepared.
+export function OrCancel({ at, cancel, name, live, onDone, children }) {
+    const run = useAction();
+    if (!cancel || cancel.at !== at) return children;
+    return html`<${ToolRow} icon=${cancel.icon} label=${cancel.label} note=${cancel.note} off=${cancel.off}
+                            onPress=${() => { onDone(); cancelPreparation(run, { ...live, session: name }); }} />`;
+}
+
 // ResetLine clears the session's context with a handoff inside the same process.
 function ResetLine({ name, live, exec, closing = "", restarting = "", run, onDone }) {
     const why = (live.sleeping ? "sleeping" : "")
@@ -457,7 +473,7 @@ export function ConvertLine({ name, live, exec, snapshot, closing = "", restarti
 // closes and leaves its conversation to the history. On a card or graph node
 // there is no composer stop button and any managed session can restart from
 // scratch, while the home session never offers close.
-function EndLine({ name, live, exec, snapshot, work, lost = "", closing = "", restarting = "", card = null, run, onDone }) {
+function EndLine({ name, live, exec, snapshot, work, lost = "", closing = "", restarting = "", card = null, slot, run, onDone }) {
     const stopped = lost || stops(work);
     const asleep = live.sleeping ? "sleeping" : "";
     const restartNote = "the conversation ends and a new one starts with an empty context";
@@ -474,13 +490,17 @@ function EndLine({ name, live, exec, snapshot, work, lost = "", closing = "", re
                             note="interrupt the answer and drop the queue" off=${stopWhy}
                             onPress=${() => { onDone(); run("session.stop", name, {}); }} />
             `}
-            <${ToolRow} icon=${Icon.refresh} stop label="Restart the session"
-                        note=${stopped ? `stops ${stopped} · ${restartNote}` : restartNote} off=${restartWhy}
-                        onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+            <${OrCancel} at="restart" ...${slot}>
+                <${ToolRow} icon=${Icon.refresh} stop label="Restart the session"
+                            note=${stopped ? `stops ${stopped} · ${restartNote}` : restartNote} off=${restartWhy}
+                            onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+            <//>
             ${!live.home && html`
-                <${ToolRow} icon=${Icon.stop} stop label="Close the session"
-                            note=${stopped ? `stops ${stopped} · ${closeNote}` : closeNote} off=${closeWhy}
-                            onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                <${OrCancel} at="close" ...${slot}>
+                    <${ToolRow} icon=${Icon.stop} stop label="Close the session"
+                                note=${stopped ? `stops ${stopped} · ${closeNote}` : closeNote} off=${closeWhy}
+                                onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                <//>
             `}
         `;
     }
@@ -488,10 +508,12 @@ function EndLine({ name, live, exec, snapshot, work, lost = "", closing = "", re
     const why = (live.home ? asleep : "") || closing || restarting || (knows(exec, kind) ? "" : whyNot(exec, kind));
     const note = live.home ? restartNote : closeNote;
     return html`
-        <${ToolRow} icon=${live.home ? Icon.refresh : Icon.stop} stop
-                    label=${live.home ? "Restart the session" : "Close the session"}
-                    note=${stopped ? `stops ${stopped} · ${note}` : note} off=${why}
-                    onPress=${() => { onDone(); run(kind, name, kind === "session.close" ? closeParams(live, snapshot) : {}); }} />
+        <${OrCancel} at=${live.home ? "restart" : "close"} ...${slot}>
+            <${ToolRow} icon=${live.home ? Icon.refresh : Icon.stop} stop
+                        label=${live.home ? "Restart the session" : "Close the session"}
+                        note=${stopped ? `stops ${stopped} · ${note}` : note} off=${why}
+                        onPress=${() => { onDone(); run(kind, name, kind === "session.close" ? closeParams(live, snapshot) : {}); }} />
+        <//>
     `;
 }
 

@@ -180,16 +180,19 @@ func TestGateKeepsSendPrivate(t *testing.T) {
 var instantActions = map[string]bool{
 	"session.bgattach": true,
 	// The pause sheet names the scope and time before its own Pause or Resume press.
-	"project.pause":  true,
-	"alert.ack":      true,
-	"session.send":   true,
-	"act.run":        true,
-	"act.stop":       true,
-	"act.withdraw":   true,
-	"session.answer": true,
-	"session.stop":   true,
-	"session.file":   true,
-	"session.permit": true,
+	"project.pause": true,
+	// Calling off a preparation breaks nothing: the session goes on as it was,
+	// and the button it stands in place of asks for the preparation again.
+	"session.prepare.cancel": true,
+	"alert.ack":              true,
+	"session.send":           true,
+	"act.run":                true,
+	"act.stop":               true,
+	"act.withdraw":           true,
+	"session.answer":         true,
+	"session.stop":           true,
+	"session.file":           true,
+	"session.permit":         true,
 	// A chain is cancelled on its card: the press opens the reason and the
 	// button that sends it, so a sheet of the gate would ask the same twice.
 	"act.cancel": true,
@@ -284,36 +287,37 @@ var instantActions = map[string]bool{
 }
 
 var instantExecActions = map[string]bool{
-	"session.bgattach":   true,
-	"project.pause":      true,
-	"session.send":       true,
-	"act.run":            true,
-	"act.stop":           true,
-	"act.cancel":         true,
-	"act.withdraw":       true,
-	"session.shell":      true,
-	"session.answer":     true,
-	"session.stop":       true,
-	"session.background": true,
-	"session.permit":     true,
-	"session.file":       true,
-	"session.escape":     true,
-	"session.unqueue":    true,
-	"session.set":        true,
-	"session.mcp":        true,
-	"session.rename":     true,
-	"session.role":       true,
-	"session.intent":     true,
-	"session.pin":        true,
-	"session.parent":     true,
-	"session.remote":     true,
-	"secret.put":         true,
-	"term.start":         true,
-	"term.close":         true,
-	"tmux.close":         true,
-	"term.rename":        true,
-	"term.console":       true,
-	"plugin.action":      true,
+	"session.bgattach":       true,
+	"project.pause":          true,
+	"session.prepare.cancel": true,
+	"session.send":           true,
+	"act.run":                true,
+	"act.stop":               true,
+	"act.cancel":             true,
+	"act.withdraw":           true,
+	"session.shell":          true,
+	"session.answer":         true,
+	"session.stop":           true,
+	"session.background":     true,
+	"session.permit":         true,
+	"session.file":           true,
+	"session.escape":         true,
+	"session.unqueue":        true,
+	"session.set":            true,
+	"session.mcp":            true,
+	"session.rename":         true,
+	"session.role":           true,
+	"session.intent":         true,
+	"session.pin":            true,
+	"session.parent":         true,
+	"session.remote":         true,
+	"secret.put":             true,
+	"term.start":             true,
+	"term.close":             true,
+	"tmux.close":             true,
+	"term.rename":            true,
+	"term.console":           true,
+	"plugin.action":          true,
 }
 
 func TestInstantActionsStayHarmless(t *testing.T) {
@@ -322,7 +326,7 @@ func TestInstantActionsStayHarmless(t *testing.T) {
 		t.Fatalf("%s not found", registryFile)
 	}
 
-	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+\.[a-zA-Z]+)":`).FindAllStringSubmatch(registry, -1)
+	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(registry, -1)
 	for _, m := range ids {
 		id := m[1]
 		block := after(registry, `"`+id+`":`)
@@ -364,7 +368,7 @@ func TestScreensImportOnlyPublicGateAPI(t *testing.T) {
 	}
 }
 
-var entailed = regexp.MustCompile(`entails:\s*"([a-z]+\.[a-zA-Z]+)"`)
+var entailed = regexp.MustCompile(`entails:\s*"([a-z]+(?:\.[a-zA-Z]+)+)"`)
 
 // askedOffScreen are the actions no screen presses, by who asks for them
 // over the local listener instead, and the person meets them in the journal
@@ -478,13 +482,14 @@ func TestSessionKillNeedsSecondConfirm(t *testing.T) {
 
 func TestEveryActionButtonChecksHostKnowsIt(t *testing.T) {
 	files := srcFiles(t)
-	call := regexp.MustCompile(`run\("([a-z]+\.[a-zA-Z]+)"`)
-	check := regexp.MustCompile(`knows\(exec, "([a-z]+\.[a-zA-Z]+)"\)`)
+	call := regexp.MustCompile(`run\("([a-z]+(?:\.[a-zA-Z]+)+)"`)
+	check := regexp.MustCompile(`knows\(exec, "([a-z]+(?:\.[a-zA-Z]+)+)"\)`)
 
 	// A project pause, a host shutdown, a step of a request chain, and a chain
-	// cancelled or a claim withdrawn by the person are coordinated and journaled by the service.
+	// or a preparation cancelled or a claim withdrawn by the person are
+	// coordinated and journaled by the service.
 	onHost := map[string]bool{string(action.ProjectPause): true, string(action.HostShutdown): true, string(action.SessionFinalize): true,
-		string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true,
+		string(action.SessionPrepareCancel): true, string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true,
 		"plugin.action": true}
 	for _, k := range action.Kinds {
 		onHost[string(k)] = true
@@ -537,10 +542,10 @@ func TestEveryExecActionReachableFromUI(t *testing.T) {
 	}
 
 	// An escalation is named outright or by a function of the target.
-	escalate := regexp.MustCompile(`escalate:[^\n]*?"([a-z]+\.[a-zA-Z]+)"`)
+	escalate := regexp.MustCompile(`escalate:[^\n]*?"([a-z]+(?:\.[a-zA-Z]+)+)"`)
 	viaEscalate := map[string]string{}
 	viaService := map[string]string{}
-	for _, m := range regexp.MustCompile(`(?m)^\s{4}"([a-z]+\.[a-zA-Z]+)":`).FindAllStringSubmatch(actionsBlock(t, registry), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(actionsBlock(t, registry), -1) {
 		own := after(registry, `"`+m[1]+`":`)
 		if next := escalate.FindStringSubmatch(own); next != nil && mentioned(m[1]) {
 			viaEscalate[next[1]] = m[1]
@@ -707,15 +712,16 @@ func TestJournalClaimOnlyForJournaledActions(t *testing.T) {
 	body := actionsBlock(t, registry)
 
 	// A project pause, a host shutdown, a step of a request chain, and a chain
-	// cancelled or a claim withdrawn by the person are coordinated and journaled by the service.
+	// or a preparation cancelled or a claim withdrawn by the person are
+	// coordinated and journaled by the service.
 	onHost := map[string]bool{string(action.ProjectPause): true, string(action.HostShutdown): true, string(action.SessionFinalize): true,
-		string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true,
+		string(action.SessionPrepareCancel): true, string(action.ActRun): true, string(action.ActStop): true, string(action.ActCancel): true, string(action.ActWithdraw): true,
 		"plugin.action": true}
 	for _, k := range action.Kinds {
 		onHost[string(k)] = true
 	}
 
-	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+\.[a-zA-Z]+)":`).FindAllStringSubmatch(body, -1)
+	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(body, -1)
 	if len(ids) == 0 {
 		t.Fatal("not a single action found in the registry — the test guards the wrong place")
 	}
@@ -758,7 +764,7 @@ func TestFieldConflictActionsMatchFormsScreen(t *testing.T) {
 		t.Fatal("src/screens/profiles/forms.js not found")
 	}
 
-	titles := regexp.MustCompile(`(?m)^\s{4}"([a-z]+\.[a-zA-Z]+)":\s*\[`).FindAllStringSubmatch(forms, -1)
+	titles := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":\s*\[`).FindAllStringSubmatch(forms, -1)
 	hasForm := map[string]bool{}
 	for _, m := range titles {
 		hasForm[m[1]] = true
@@ -785,7 +791,7 @@ func TestFieldConflictActionsMatchFormsScreen(t *testing.T) {
 		}
 	}
 
-	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+\.[a-zA-Z]+)":`).FindAllStringSubmatch(body, -1)
+	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(body, -1)
 	for _, m := range ids {
 		id := m[1]
 		block := withoutComments(after(registry, `"`+id+`":`))
@@ -814,7 +820,7 @@ func TestJournalFlagMatchesOwnAddress(t *testing.T) {
 		t.Fatalf("%s not found", registryFile)
 	}
 
-	for _, m := range regexp.MustCompile(`(?m)^    "([a-z]+\.[a-zA-Z]+)":`).FindAllStringSubmatch(src, -1) {
+	for _, m := range regexp.MustCompile(`(?m)^    "([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(src, -1) {
 		name := m[1]
 		block := actionBlock(src, name)
 		ownAddress := regexp.MustCompile(`(?m)^\s+send:`).MatchString(block)

@@ -367,6 +367,36 @@ on later ticks until the old session is gone. Non-fatal post-start errors (such
 as recording the opener) complete carry-over with a warning so conversion never
 leaves zero sessions.
 
+**The person can call a preparation off.** A cycle has no deadline of its own
+before the reminder: a session busy with a turn, standing on a question or
+paused holds it for as long as it stays so. Its row carries the cycle in
+`restartPhase` — `queued` until the session can take the command, `saving`,
+then `forcing`, with `since`, when the phase was asked for — and the button
+that asked for it turns into its cancel in the same place; a preparation with
+no button there, a wrap-up among them, is cancelled in place of the restart.
+A question or a permission the session stands on keeps its place in the state
+line over the phase, since the session cannot save before it is answered.
+
+The service action `session.prepare.cancel` finds the active cycle by its
+conversation, live or not, or by the name of its session. One statement marks
+the cycle done, dates it in `cancelled_at` and drops its row of
+`session_converts`; readiness that comes later is answered as cancelled. The
+cancel takes `pauseMu` between two steps of the cycle. The tick holds it while
+the host restarts or converts a session, so the cancel waits ten seconds and
+then refuses, naming a step on its own conversation as too late. A conversion
+whose replacement is already open cannot be undone: the cancel stops the
+attempts to close the old session, and both stay.
+
+A session that had the command is told, in the same envelope, that it goes on
+with its context. The message is left out where it would do harm: over an open
+question or permission, into a paused session it would wake, into a turn in
+tmux where it would be typed on the screen, and on a stale snapshot. The cancel
+holds without it, and its answer says the session was not told. A restart at
+the cap cancelled so does not start on that conversation by itself again, and
+the restart policy says so to the prompt stamp; the price is a session that
+grows to its window until the person restarts it. Cancelling a preparation the
+person asked for leaves the cap to its own rule.
+
 **A project pause belongs to the panel.** The `project.pause` service action
 resolves a project, its map group or one session. Project and group scopes
 include the sessions those sessions had the panel open one step down,
@@ -2787,7 +2817,7 @@ The list of actions is closed.
 | terminals | `term.start`, `term.peek`, `term.close`, `term.rename`, `term.console`, `tmux.close` |
 | secrets | `secret.put`, `secret.drop` |
 
-`act.run`, `act.stop`, `act.cancel`, `act.withdraw`, `session.ready`, `session.finalize`, `project.pause` and `host.shutdown` belong to the service alone: they coordinate work or record state in the
+`act.run`, `act.stop`, `act.cancel`, `act.withdraw`, `session.ready`, `session.finalize`, `session.prepare.cancel`, `project.pause` and `host.shutdown` belong to the service alone: they coordinate work or record state in the
 database, appear in the journal and grant the executor no new action.
 
 What is deliberately not on the list: removing containers, images and volumes,

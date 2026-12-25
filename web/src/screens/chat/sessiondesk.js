@@ -29,6 +29,7 @@ import { agyStopOptions } from "./work.js";
 import { windowOf } from "./window.js";
 import { openedBy, outsideNote } from "../sessions/kin.js";
 import { pinGroup } from "../sessions/controls.js";
+import { cancelOf, cancelPreparation } from "../sessions/prepare.js";
 import { sessionPauseWhy } from "../sessions/pause.js";
 import { pinOf } from "../sessions/pin.js";
 import {
@@ -116,6 +117,8 @@ export function DesktopSessionPanel(props) {
     const closeWhy = closing || restarting || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close"));
     const closeNote = codex ? CODEX_CLOSE : agy ? AGY_CLOSE : withStops(CLAUDE_CLOSE);
 
+    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", !live.home && "close"]) };
+
     const pausePress = (card && card.onPause) || onPause;
     const project = live.project && live.project.id ? live.project : null;
     const pauseWhy = sessionPauseWhy(live, project, exec);
@@ -159,16 +162,18 @@ export function DesktopSessionPanel(props) {
 
             <div class="dkp-bar" role="group" aria-label="Session lifecycle">
                 <div class="dkp-bar-left">
-                    <button type="button" class="dkp-act primary"
-                            aria-label="Restart the session"
-                            title=${`Restart the session — ${restartWhy || restartNote}`}
-                            data-why=${restartWhy || undefined}
-                            data-note=${restartNote}
-                            disabled=${Boolean(restartWhy)}
-                            onClick=${() => { onDone(); run("session.restart", name, {}); }}>
-                        <span class="dkp-ico">${Icon.refresh()}</span>
-                        <span>Restart</span>
-                    </button>
+                    <${DeskOrCancel} at="restart" ...${slot}>
+                        <button type="button" class="dkp-act primary"
+                                aria-label="Restart the session"
+                                title=${`Restart the session — ${restartWhy || restartNote}`}
+                                data-why=${restartWhy || undefined}
+                                data-note=${restartNote}
+                                disabled=${Boolean(restartWhy)}
+                                onClick=${() => { onDone(); run("session.restart", name, {}); }}>
+                            <span class="dkp-ico">${Icon.refresh()}</span>
+                            <span>Restart</span>
+                        </button>
+                    <//>
                     ${pausePress && html`
                         <button type="button" class="dkp-act"
                                 aria-label=${pauseLabel}
@@ -195,36 +200,44 @@ export function DesktopSessionPanel(props) {
                     `}
                 </div>
                 <div class="dkp-bar-right">
-                    <button type="button" class="dkp-act warn"
-                            aria-label="Reset context"
-                            title=${`Reset context — ${resetWhy || resetNote}`}
-                            data-why=${resetWhy || undefined}
-                            data-note=${resetNote}
-                            disabled=${Boolean(resetWhy)}
-                            onClick=${() => { onDone(); run("session.reset", name, {}); }}>
-                        <span class="dkp-ico">${Icon.resume()}</span>
-                        <span>Reset</span>
-                    </button>
-                    ${!live.home && html`
-                        <button type="button" class="dkp-act danger"
-                                aria-label="Close the session"
-                                title=${`Close the session — ${closeWhy || closeNote}`}
-                                data-why=${closeWhy || undefined}
-                                data-note=${closeNote}
-                                disabled=${Boolean(closeWhy)}
-                                onClick=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }}>
-                            <span class="dkp-ico">${Icon.stop()}</span>
-                            <span>Close</span>
+                    <${DeskOrCancel} at="reset" ...${slot}>
+                        <button type="button" class="dkp-act warn"
+                                aria-label="Reset context"
+                                title=${`Reset context — ${resetWhy || resetNote}`}
+                                data-why=${resetWhy || undefined}
+                                data-note=${resetNote}
+                                disabled=${Boolean(resetWhy)}
+                                onClick=${() => { onDone(); run("session.reset", name, {}); }}>
+                            <span class="dkp-ico">${Icon.resume()}</span>
+                            <span>Reset</span>
                         </button>
+                    <//>
+                    ${!live.home && html`
+                        <${DeskOrCancel} at="close" ...${slot}>
+                            <button type="button" class="dkp-act danger"
+                                    aria-label="Close the session"
+                                    title=${`Close the session — ${closeWhy || closeNote}`}
+                                    data-why=${closeWhy || undefined}
+                                    data-note=${closeNote}
+                                    disabled=${Boolean(closeWhy)}
+                                    onClick=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }}>
+                                <span class="dkp-ico">${Icon.stop()}</span>
+                                <span>Close</span>
+                            </button>
+                        <//>
                     `}
                 </div>
             </div>
 
+            ${slot.cancel && html`<span class="toolnote">${slot.cancel.name} · ${slot.cancel.off || slot.cancel.note}</span>`}
+
             <div class="dkp-cols">
                 <section class="dkp-col">
                     <div class="cmdsechead"><span>Engine & host</span></div>
-                    <${DeskConvert} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
-                                    closing=${closing} restarting=${restarting} onDone=${onDone} />
+                    <${DeskOrCancel} at="convert" ...${slot}>
+                        <${DeskConvert} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                        closing=${closing} restarting=${restarting} onDone=${onDone} />
+                    <//>
 
                     <div class="dkp-sub">
                         <ul class="mcplist dkp-list">
@@ -475,6 +488,25 @@ function CardBar({ live, exec, card, onDone }) {
                 </button>
             `}
         </div>
+    `;
+}
+
+// DeskOrCancel draws a control that ends or replaces the session, or the
+// cancel in its place while what it does is being prepared.
+function DeskOrCancel({ at, cancel, name, live, onDone, children }) {
+    const run = useAction();
+    if (!cancel || cancel.at !== at) return children;
+    return html`
+        <button type="button" class="dkp-act primary"
+                aria-label=${cancel.label}
+                title=${`${cancel.label} — ${cancel.off || cancel.note}`}
+                data-why=${cancel.off || undefined}
+                data-note=${cancel.note}
+                disabled=${Boolean(cancel.off)}
+                onClick=${() => { onDone(); cancelPreparation(run, { ...live, session: name }); }}>
+            <span class="dkp-ico">${cancel.icon()}</span>
+            <span>${cancel.label}</span>
+        </button>
     `;
 }
 

@@ -46,8 +46,12 @@ const (
 	SessionReady Kind = "session.ready"
 	// SessionFinalize saves a conversation through the service's readiness cycle.
 	SessionFinalize Kind = "session.finalize"
-	SessionKill     Kind = "session.kill"
-	SessionSend     Kind = "session.send"
+	// SessionPrepareCancel calls off what the service prepares a session for —
+	// a restart, a reset, a close, a wrap up or a conversion — while the panel
+	// has not carried it out. The service answers it, never the executor.
+	SessionPrepareCancel Kind = "session.prepare.cancel"
+	SessionKill          Kind = "session.kill"
+	SessionSend          Kind = "session.send"
 	// SessionLetter sends a letter from one live session to another: to the
 	// message socket of the recipient's claude, from the session that runs the
 	// conversation the request names. It is a kind of its own rather than a

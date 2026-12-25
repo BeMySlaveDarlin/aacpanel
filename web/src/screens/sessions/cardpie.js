@@ -185,7 +185,7 @@ function CardPie({ s, profile, card, press, snapshot, exec, wait, onTerm, onClos
         { ...end.stop, tap: true },
     ];
 
-    const items = s.sleeping ? first.map((item) => item && !["close", "pause"].includes(item.key)
+    const items = s.sleeping ? first.map((item) => item && !["close", "pause", "cancel"].includes(item.key)
         ? { ...item, off: "sleeping", items: item.items?.map((sub) => ({ ...sub, off: "sleeping" })) } : item) : first;
     return html`<${Pie} label=${`session ${shownName(s)}`} name=${shownName(s)} items=${items} lift=${card} press=${press}
                         focusFirst=${!press} crown=${pause.crown} bar=${pause.bar} layer=${pause.layer} onClose=${onClose} />`;

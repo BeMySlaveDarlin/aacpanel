@@ -708,6 +708,15 @@ export const ACTIONS = {
         done: (target) => `Session ${target} is wrapping up`,
         ok: "Wrap up",
     },
+    // A cancel breaks nothing off: the session goes on as it was, and the
+    // button it stood in place of asks for the preparation again. What the
+    // session was told of it is the host's answer (told says it on the screen).
+    "session.prepare.cancel": {
+        instant: true,
+        watch: "cancel",
+        told: true,
+        done: (target) => `Preparation of ${target} cancelled`,
+    },
     "project.pause": {
         instant: true,
         effect: "Send a pause or resume instruction to the live sessions of the selected project or group.",
@@ -1673,6 +1682,7 @@ const NAMES = {
     "stack.down": "Bring down stack",
     "session.close": "Close session",
     "session.finalize": "Wrap up session",
+    "session.prepare.cancel": "Cancel a preparation",
     "session.restart": "Restart session",
     "session.reset": "Reset session context",
     "session.convert": "Convert session",

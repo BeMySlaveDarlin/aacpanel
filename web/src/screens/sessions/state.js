@@ -120,6 +120,24 @@ function limitOf(s, limits) {
     return { over: false, window: s.limitHit.window || "", until: ends.length ? Math.max(...ends) * 1000 : 0 };
 }
 
+// The word of a preparation the service has not asked the session for yet.
+const QUEUED = { close: "close queued", finalize: "wrap-up queued", reset: "reset queued", convert: "conversion queued" };
+
+// asksOf says whom a session stands waiting on: the person ("answer"), the
+// parent its question is held at ("parent"), or nobody.
+function asksOf(s) {
+    if (s.parentQuestion && s.parentQuestion.parent) return "parent";
+    return s.ask || s.permission || s.waitingFor || s.status === "waiting" ? "answer" : "";
+}
+
+// holdOf says what keeps a session from what the service prepares it for: a
+// question it stands on, its pause, its running turn, or nothing.
+export function holdOf(row) {
+    const s = shown(row);
+    if (s.sleeping || s.pauseAlarm) return "pause";
+    return asksOf(s) || (s.status === "busy" && !s.turnOver ? "turn" : "");
+}
+
 // stateOf says how a live session stands. limits are the subscription limits
 // of the snapshot; viewed is true while the person has the conversation open
 // here, which settles its call and its unseen end. A question or a
@@ -149,16 +167,25 @@ export function stateOf(row, limits = null, { viewed = false } = {}) {
         const until = s.pauseAlarm?.name === PAUSE_NO_END ? 0 : Date.parse(s.pauseAlarm?.next || "") || 0;
         return make("paused", "paused", "sleeping", { subject: until ? pauseEnd(until) : "" });
     }
-    const phase = s.restartPhase;
+    // A session that stands on a question can neither take the command to save
+    // nor carry it out until the person answers: the question is what they have
+    // to see, not the preparation it holds up.
+    const phase = asksOf(s) ? null : s.restartPhase;
+    if (phase && phase.phase === "queued") {
+        const hold = holdOf(s);
+        return make("busy", "queued", QUEUED[phase.finish] || "restart queued", {
+            note: hold ? `after the ${hold}` : "", since: phase.since || s.statusUpdatedAt || "",
+        });
+    }
     if (phase && phase.phase === "saving") {
         const word = phase.finish === "close" ? "saving before close"
             : phase.finish === "finalize" ? "wrapping up"
             : phase.finish === "reset" ? "saving for reset"
             : phase.finish === "convert" ? "saving to convert"
             : "saving for restart";
-        return make("busy", "saving", word, { until: Date.parse(phase.forceAt || "") || 0 });
+        return make("busy", "saving", word, { since: phase.since || s.statusUpdatedAt || "", until: Date.parse(phase.forceAt || "") || 0 });
     }
-    if (s.restarting || (phase && phase.phase === "forcing")) {
+    if ((s.restarting && !asksOf(s)) || (phase && phase.phase === "forcing")) {
         const word = phase?.finish === "close" ? "closing"
             : phase?.finish === "reset" ? "resetting"
             : phase?.finish === "convert" ? "converting"
@@ -247,7 +274,7 @@ export function stateOf(row, limits = null, { viewed = false } = {}) {
 }
 
 // inText says how soon a moment comes, for a line: "in 3m", "now".
-function inText(ms) {
+export function inText(ms) {
     const left = leftText(ms);
     return left === "now" ? "now" : `in ${left}`;
 }

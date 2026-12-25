@@ -207,6 +207,9 @@ func TestSessionActionsDeclareWhatToWaitFor(t *testing.T) {
 		// A wrap up leaves the session open where it stood: the saving phase
 		// shows in its state line, not as a wait of the list.
 		"session.finalize": "",
+		// A cancelled preparation leaves the session where it stood: the wait
+		// ends as its phase goes from the row, and brings its buttons back.
+		"session.prepare.cancel": "cancel",
 		// A switch keeps the name and the conversation: the wait clears when the
 		// session under the name lives on the other side.
 		"session.bgattach": "",

@@ -138,6 +138,7 @@ export function GateHost({ children }) {
             const result = await send(id, target, params, options.keepalive);
             const onField = ACTIONS[id].fieldConflict && result.status === 409;
             if (!result.ok && !onField) toast("Not done", result.error, true);
+            if (result.ok && ACTIONS[id].told) toast(ACTIONS[id].done(target, params), result.data?.detail || undefined);
             return result;
         }
 

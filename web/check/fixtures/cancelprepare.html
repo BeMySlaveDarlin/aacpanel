@@ -1,0 +1,208 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0} #cards,#tools{width:390px}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div id="cards"></div>
+<div id="tools"></div>
+<script type="module">
+// A preparation of the service and its cancel, on every place with buttons of
+// a session: the pie of its card, the tools of the three agents, the panel of
+// the desk and the ring of quick commands. The cards stand on the real waits
+// of the panel over a fake service that lays the phase of a preparation on the
+// row, as /api/host does, without a newer read of the host.
+import { h, render } from "preact";
+import { useCallback, useState } from "preact/hooks";
+import { html } from "/src/html.js";
+import { GateHost } from "/src/actions/gate.js";
+import { setLiveSessions } from "/src/actions/registry.js";
+import { useCatchUp } from "/src/catchup.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { AgySections } from "/src/screens/chat/agy.js";
+import { CodexSections } from "/src/screens/chat/codex.js";
+import { QuickCommands } from "/src/screens/chat/quick.js";
+import { SessionSections, SessionTools } from "/src/screens/chat/sessiontools.js";
+import { CardPieHost } from "/src/screens/sessions/cardpie.js";
+import { SessionCard } from "/src/screens/sessions/sessioncard.js";
+import { closePie, item, openPie, ring, said, sector, settled, tap, until } from "/check/fixtures/pie.js";
+
+const ago = (min) => new Date(Date.now() - min * 60e3).toISOString();
+const base = { transport: "stream", status: "busy", pct: 40, holderProtocol: 9, prepareAvailable: true, statusUpdatedAt: ago(1) };
+const rows = [
+    { ...base, session: "lab", sessionId: "c-lab", cwd: "/srv/lab" },
+    { ...base, session: "asleep", sessionId: "c-asleep", cwd: "/srv/asleep", status: "idle", sleeping: true,
+      pauseAlarm: { id: "p", name: "pause-no-end", next: ago(-60) } },
+];
+const phases = { "c-asleep": { phase: "queued", since: ago(120) } };
+const sent = [];
+const collected = Date.now();
+const read = () => ({ atMs: collected, sessions: rows.map((s) => {
+    const phase = phases[s.sessionId];
+    return phase ? { ...s, restartPhase: phase, restarting: !phase.finish || undefined } : s;
+}) });
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = async (url, init) => {
+    if (String(url) !== "/api/actions") return json({ state: "none", own: {}, inherited: [] });
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    const row = rows.find((s) => s.session === body.target);
+    if (body.kind === "session.prepare.cancel") {
+        delete phases[row.sessionId];
+        return json({ ok: true, logged: true, detail: "The restart is cancelled before the session was asked to prepare." });
+    }
+    if (body.params.prepare) phases[row.sessionId] = { phase: "queued", since: ago(12), ...(body.kind === "session.close" ? { finish: "close" } : {}) };
+    return json({ ok: true, logged: true, detail: "Preparation queued" });
+};
+
+const KINDS = ["session.close", "session.restart", "session.reset", "session.convert", "session.stop", "session.pin", "session.send"];
+const exec = { available: true, kinds: [...KINDS, "session.prepare.cancel"] };
+const noop = () => {};
+const cards = document.getElementById("cards");
+const tools = document.getElementById("tools");
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const card = (name) => cards.querySelector(`.sc[data-name="${name}"]`);
+const word = (name) => text(card(name).querySelector(".scsay"));
+
+let waits = null;
+function Cards() {
+    const [snapshot, setSnapshot] = useState(read);
+    const refresh = useCallback(async () => setSnapshot(read()), []);
+    waits = useCatchUp(snapshot, refresh);
+    setLiveSessions(snapshot.sessions);
+    return html`<${CardPieHost} snapshot=${snapshot} exec=${exec} wait=${waits} onTerm=${null}>
+        ${snapshot.sessions.map((s) => html`<${SessionCard} key=${s.session} s=${s} limits=${null} wait=${waits} exec=${exec} />`)}
+    <//>`;
+}
+
+// ask presses a sector that asks for a preparation and takes its choice on
+// the sheet: the row of the way named, or the one offered.
+async function ask(key, way = "") {
+    await openPie(card("lab"));
+    const slot = item(sector(key)).slot;
+    tap(sector(key));
+    const gate = () => cards.querySelector('.sheet.on[aria-label="action confirmation"]');
+    await until(() => gate() && gate().querySelectorAll('[role="radio"]').length > 1, "the sheet of the way");
+    if (way) {
+        const row = [...gate().querySelectorAll('[role="radio"]')].find((el) => text(el).startsWith(way));
+        row.click();
+        await until(() => row.getAttribute("aria-checked") === "true", `the pick of ${way}`);
+    }
+    gate().querySelector(".btnrow .btn:last-child").click();
+    // The phase is on the screen: the press may hold the card no longer.
+    await until(() => card("lab").dataset.kind === "queued" && !waits.of(key, "lab"), `the queued ${key} with no wait over it`);
+    return { slot, word: word("lab") };
+}
+
+// around asks for a preparation of the card, calls it off and asks again.
+async function around(key, way) {
+    const out = { asked: await ask(key, way) };
+    await openPie(card("lab"));
+    const cancel = item(sector("cancel"));
+    out.cancel = { slot: cancel.slot, label: cancel.label, off: cancel.off, plate: await said("cancel"), gone: !sector(key) };
+    const before = sent.length;
+    tap(sector("cancel"));
+    await until(() => card("lab").dataset.kind !== "queued" && !["restart", "close", "cancel"].some((kind) => waits.of(kind, "lab")),
+        "the cancelled preparation with no wait left");
+    out.sheet = Boolean(cards.querySelector('.sheet.on[aria-label="action confirmation"]'));
+    out.sent = sent.slice(before);
+    out.toast = text(cards.querySelector(".toast.on"));
+    out.word = word("lab");
+    await openPie(card("lab"));
+    const back = item(sector(key));
+    out.back = { slot: back.slot, off: back.off };
+    await closePie();
+    return out;
+}
+
+// The rows of the tools, by agent: each finish takes the place of its own
+// line, or of the one that stands for it.
+const agents = {
+    claude: [{ ...base, session: "shop", sessionId: "c-shop", cwd: "/srv/shop" }, SessionSections],
+    home: [{ ...base, session: "helios", sessionId: "c-helios", cwd: "/home/u", home: true }, SessionSections],
+    codex: [{ ...base, session: "codex-1a2b3c4d", sessionId: "c-codex", cwd: "/srv/api", agent: "codex" }, CodexSections],
+    agy: [{ ...base, session: "edge", sessionId: "c-edge", cwd: "/srv/edge", agent: "agy" }, AgySections],
+};
+const FINISHES = ["", "reset", "convert", "close", "finalize"];
+function mount(live, sections, panel, host = exec) {
+    setLiveSessions([live]);
+    render(h(ToastHost, null, h(GateHost, null, h(SessionTools, { name: live.session, live, exec: host, snapshot: { sessions: [live], profileMap: [] },
+        cwd: live.cwd, pct: 40, spent: null, view: "feed", sides: { view: "feed", pair: false, moves: "", tip: "", why: "" }, win: { kind: "none" },
+        way: { to: "" }, work: null, sections, panel, onDone: noop, onWindow: noop, onLook: noop, onTerm: noop }))), tools);
+}
+const lines = () => [...tools.querySelectorAll(".toolend .toollabel")].map(text);
+const row = () => [...tools.querySelectorAll("button")].find((b) => /^Cancel the /.test(b.getAttribute("aria-label") || text(b.querySelector(".toollabel"))));
+const desk = () => ({
+    left: [...tools.querySelectorAll(".dkp-bar-left button")].map((b) => b.getAttribute("aria-label")),
+    right: [...tools.querySelectorAll(".dkp-bar-right button")].map((b) => b.getAttribute("aria-label")),
+    convert: tools.querySelector(".dkp-conv") ? "convert" : row() ? row().getAttribute("aria-label") : "",
+    note: text(tools.querySelector(".dkpanel > .toolnote")),
+});
+
+window.done = (async () => {
+    const out = {};
+    render(h(ToastHost, null, h(GateHost, null, h(Cards))), cards);
+    await until(() => card("lab") && waits, "the cards");
+    out.restart = await around("restart", "Restart as auto-restart");
+    out.close = await around("close");
+
+    // A paused session is what a preparation hangs on: of all its pie, the
+    // cancel stays in reach.
+    await openPie(card("asleep"));
+    out.asleep = { ring: ring().filter((it) => !it.off).map((it) => it.key), plate: await said("cancel") };
+    await closePie();
+
+    out.tools = {};
+    out.desk = {};
+    for (const [agent, [live, sections]] of Object.entries(agents)) {
+        out.tools[agent] = {};
+        out.desk[agent] = {};
+        for (const finish of FINISHES) {
+            const s = { ...live, restartPhase: { phase: "saving", since: ago(3), ...(finish ? { finish } : {}) } };
+            mount(s, sections, false);
+            out.tools[agent][finish || "restart"] = lines();
+            mount(s, sections, true);
+            out.desk[agent][finish || "restart"] = desk();
+        }
+    }
+
+    const said3 = (edit) => {
+        mount({ ...agents.claude[0], ...edit }, SessionSections, false);
+        return text(row() && row().querySelector(".toolnote"));
+    };
+    out.notes = {
+        saving: said3({ restartPhase: { phase: "saving", since: ago(3) } }),
+        asks: said3({ ask: { count: 1 }, status: "waiting", restartPhase: { phase: "saving", since: ago(3) } }),
+        idle: said3({ status: "idle", restartPhase: { phase: "queued", since: ago(3) } }),
+        forced: said3({ restartPhase: { phase: "forcing", since: ago(8), forceAt: ago(-2) } }),
+    };
+
+    // The press of a row and of a button of the desk is the press of the pie.
+    const pressed = async (panel) => {
+        rows.push(agents.codex[0]);
+        phases["c-codex"] = { phase: "saving", since: ago(1), finish: "reset" };
+        mount({ ...agents.codex[0], restartPhase: phases["c-codex"] }, CodexSections, panel);
+        const before = sent.length;
+        row().click();
+        await until(() => sent.length > before, "the cancel of the thread");
+        rows.pop();
+        return sent.slice(before);
+    };
+    out.rowSent = await pressed(false);
+    out.deskSent = await pressed(true);
+
+    // A service that does not know the action keeps the button and its reason.
+    const old = { available: true, kinds: KINDS };
+    mount({ ...agents.claude[0], restartPhase: { phase: "queued", since: ago(3) } }, SessionSections, false, old);
+    out.old = { disabled: row().disabled, note: text(row().querySelector(".toolnote")) };
+
+    render(null, tools);
+    const quick = { ...agents.claude[0], restartPhase: { phase: "queued", since: ago(12), finish: "finalize" } };
+    render(h(ToastHost, null, h(GateHost, null, h(QuickCommands, { name: "shop", live: quick, exec, lift: null, press: null, spot: null,
+        keyboard: true, onClose: noop, onCommands: noop, onSend: noop }))), tools);
+    await until(() => sector("cancel"), "the ring of quick commands");
+    out.quick = { label: sector("cancel").getAttribute("aria-label"), restart: Boolean(sector("restart")) };
+    render(null, tools);
+    await settled();
+    return out;
+})();
+</script>

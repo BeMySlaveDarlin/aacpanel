@@ -26,8 +26,9 @@ import { McpSheet } from "./mcp.js";
 import { RoleSheet } from "./role.js";
 import { IntentSheet } from "./intent.js";
 import { SetupSheet } from "./setup.js";
-import { ConvertLine, PlaceLine, SessionLines, ToolRow } from "./sessiontools.js";
+import { ConvertLine, OrCancel, PlaceLine, SessionLines, ToolRow } from "./sessiontools.js";
 import { outsideNote } from "../sessions/kin.js";
+import { cancelOf } from "../sessions/prepare.js";
 import { useTermAvailable } from "./term.js";
 
 // A thread is watched as a feed alone, and nothing about where it lives is
@@ -153,6 +154,7 @@ export function CodexSections({ name, live, exec, snapshot, closing = "", restar
     const restartWhy = asleep || codexRestartWhy(live) || restarting || closing
         || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
+    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", "close"]) };
     return html`
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
@@ -176,14 +178,22 @@ export function CodexSections({ name, live, exec, snapshot, closing = "", restar
                 <${ToolRow} icon=${Icon.stopsquare} stop label="Stop the turn" off=${stopWhy}
                             note=${CODEX_STOP}
                             onPress=${() => { onDone(); run("session.stop", name, {}); }} />
-                <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${CODEX_RESET}
-                            onPress=${() => { onDone(); run("session.reset", name, {}); }} />
-                <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${CODEX_RESTART}
-                            onPress=${() => { onDone(); run("session.restart", name, {}); }} />
-                <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
-                                closing=${closing} restarting=${restarting} onDone=${onDone} />
-                <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
-                            onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                <${OrCancel} at="reset" ...${slot}>
+                    <${ToolRow} icon=${Icon.resume} label="Reset context" off=${resetWhy} note=${CODEX_RESET}
+                                onPress=${() => { onDone(); run("session.reset", name, {}); }} />
+                <//>
+                <${OrCancel} at="restart" ...${slot}>
+                    <${ToolRow} icon=${Icon.refresh} stop label="Restart the session" off=${restartWhy} note=${CODEX_RESTART}
+                                onPress=${() => { onDone(); run("session.restart", name, {}); }} />
+                <//>
+                <${OrCancel} at="convert" ...${slot}>
+                    <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
+                                    closing=${closing} restarting=${restarting} onDone=${onDone} />
+                <//>
+                <${OrCancel} at="close" ...${slot}>
+                    <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
+                                onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                <//>
             </ul>
         </section>
     `;

@@ -526,9 +526,9 @@ func TestManualRestartWaitsForReadinessWithoutTheCapPG(t *testing.T) {
 	}
 }
 
-// The card says where the cycle stands: saving from the command on, forcing
-// from the reminder on with the moment of the forced restart, and nothing
-// before the command or after the restart.
+// The card says where the cycle stands and since when: queued before the
+// command, saving from the command on, forcing from the reminder on with the
+// moment of the forced restart, and nothing after the restart.
 func TestRestartPhaseReachesTheRowPG(t *testing.T) {
 	srv, _, dir := restartServer(t)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -554,14 +554,15 @@ func TestRestartPhaseReachesTheRowPG(t *testing.T) {
 	if err := srv.db.KeepRestartCycle(t.Context(), cycle); err != nil {
 		t.Fatal(err)
 	}
-	if got := phase(); got != "" {
-		t.Fatalf("a cycle before its command has the phase %s", got)
+	since := `"since":"` + now.Format(time.RFC3339) + `"`
+	if got := phase(); got != `{"phase":"queued",`+since+`}` {
+		t.Fatalf("a cycle before its command: %s", got)
 	}
 	cycle.Commanded = true
 	if err := srv.db.KeepRestartCycle(t.Context(), cycle); err != nil {
 		t.Fatal(err)
 	}
-	if got := phase(); got != `{"phase":"saving"}` {
+	if got := phase(); got != `{"phase":"saving",`+since+`}` {
 		t.Fatalf("a commanded cycle: %s", got)
 	}
 	reminded := now.Add(time.Minute)
@@ -569,7 +570,7 @@ func TestRestartPhaseReachesTheRowPG(t *testing.T) {
 	if err := srv.db.KeepRestartCycle(t.Context(), cycle); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"phase":"forcing","forceAt":"` + reminded.Add(restartGrace).Format(time.RFC3339) + `"}`
+	want := `{"phase":"forcing",` + since + `,"forceAt":"` + reminded.Add(restartGrace).Format(time.RFC3339) + `"}`
 	if got := phase(); got != want {
 		t.Fatalf("a reminded cycle: %s, want %s", got, want)
 	}
@@ -578,7 +579,7 @@ func TestRestartPhaseReachesTheRowPG(t *testing.T) {
 	if err := srv.db.KeepRestartCycle(t.Context(), cycle); err != nil {
 		t.Fatal(err)
 	}
-	want = `{"phase":"forcing","forceAt":"` + attempted.Add(restartGrace).Format(time.RFC3339) + `"}`
+	want = `{"phase":"forcing",` + since + `,"forceAt":"` + attempted.Add(restartGrace).Format(time.RFC3339) + `"}`
 	if got := phase(); got != want {
 		t.Fatalf("a cycle whose forced restart failed: %s, want %s", got, want)
 	}

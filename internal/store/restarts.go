@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -24,7 +25,14 @@ type RestartCycle struct {
 	Attempts              int
 	CWD, Parent           string
 	RecoveredSession      string
+	// CancelledAt is when the person called the preparation off; the cycle is
+	// done from then on.
+	CancelledAt *time.Time
 }
+
+// Declined tells a restart at the cap the person cancelled: it does not start
+// on that conversation again by itself, only when they prepare one.
+func (c RestartCycle) Declined() bool { return c.CancelledAt != nil && !c.Manual }
 
 const (
 	PrepareRestart  = "restart"
@@ -34,24 +42,51 @@ const (
 	PrepareConvert  = "convert"
 )
 
+const restartColumns = `conversation, session, commanded_at, commanded,
+		reminded_at, ready_at, intent, attempted_at, done, manual, finish,
+		attempts, cwd, parent, recovered_session, cancelled_at`
+
+func scanRestartCycle(row pgx.CollectableRow) (RestartCycle, error) {
+	var c RestartCycle
+	err := row.Scan(&c.Conversation, &c.Session, &c.CommandAt, &c.Commanded,
+		&c.RemindedAt, &c.ReadyAt, &c.Intent, &c.AttemptedAt, &c.Done, &c.Manual, &c.Finish,
+		&c.Attempts, &c.CWD, &c.Parent, &c.RecoveredSession, &c.CancelledAt)
+	return c, err
+}
+
 func (s *Store) RestartCycles(ctx context.Context) ([]RestartCycle, error) {
 	pool, err := s.Pool()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := pool.Query(ctx, `SELECT conversation, session, commanded_at, commanded,
-		reminded_at, ready_at, intent, attempted_at, done, manual, finish,
-		attempts, cwd, parent, recovered_session FROM session_restarts ORDER BY commanded_at, conversation`)
+	rows, err := pool.Query(ctx, `SELECT `+restartColumns+` FROM session_restarts ORDER BY commanded_at, conversation`)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (RestartCycle, error) {
-		var c RestartCycle
-		err := row.Scan(&c.Conversation, &c.Session, &c.CommandAt, &c.Commanded,
-			&c.RemindedAt, &c.ReadyAt, &c.Intent, &c.AttemptedAt, &c.Done, &c.Manual, &c.Finish,
-			&c.Attempts, &c.CWD, &c.Parent, &c.RecoveredSession)
-		return c, err
-	})
+	return pgx.CollectRows(rows, scanRestartCycle)
+}
+
+// CancelPreparation calls the active cycle of a conversation off, the target
+// of its conversion with it, and returns the cycle as it stood. False means no
+// cycle was active: nothing changed.
+func (s *Store) CancelPreparation(ctx context.Context, conversation string, now time.Time) (RestartCycle, bool, error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return RestartCycle{}, false, err
+	}
+	rows, err := pool.Query(ctx, `WITH cancelled AS (UPDATE session_restarts
+		SET done=true, cancelled_at=$2, attempted_at=NULL
+		WHERE conversation=$1 AND NOT done RETURNING `+restartColumns+`),
+		dropped AS (DELETE FROM session_converts WHERE conversation IN (SELECT conversation FROM cancelled))
+		SELECT * FROM cancelled`, conversation, now)
+	if err != nil {
+		return RestartCycle{}, false, err
+	}
+	c, err := pgx.CollectExactlyOneRow(rows, scanRestartCycle)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return RestartCycle{}, false, nil
+	}
+	return c, err == nil, err
 }
 
 func (s *Store) KeepRestartCycle(ctx context.Context, c RestartCycle) error {
@@ -74,7 +109,8 @@ func (s *Store) KeepRestartCycle(ctx context.Context, c RestartCycle) error {
 		attempted_at=$8, done=$9,
 		manual=CASE WHEN session_restarts.done AND NOT $9 THEN $10 ELSE (session_restarts.manual OR $10) END,
 		finish=CASE WHEN session_restarts.done THEN $11 ELSE session_restarts.finish END,
-		attempts=$12, cwd=$13, parent=$14, recovered_session=$15`,
+		attempts=$12, cwd=$13, parent=$14, recovered_session=$15,
+		cancelled_at=CASE WHEN $9 THEN session_restarts.cancelled_at END`,
 		c.Conversation, c.Session, c.CommandAt, c.Commanded, c.RemindedAt, c.ReadyAt, c.Intent, c.AttemptedAt, c.Done, c.Manual, c.Finish,
 		c.Attempts, c.CWD, c.Parent, c.RecoveredSession)
 	return err
@@ -83,7 +119,8 @@ func (s *Store) KeepRestartCycle(ctx context.Context, c RestartCycle) error {
 // BeginCapRestart atomically inserts a new automatic cap restart cycle only
 // when no active cycle already exists for the conversation (either no row at
 // all, or an already done row). It returns false when an active manual or
-// automatic preparation already owns the conversation.
+// automatic preparation already owns the conversation, or when the person
+// cancelled the last restart at its cap.
 func (s *Store) BeginCapRestart(ctx context.Context, c RestartCycle) (bool, error) {
 	if c.Finish == "" {
 		c.Finish = PrepareRestart
@@ -99,8 +136,8 @@ func (s *Store) BeginCapRestart(ctx context.Context, c RestartCycle) (bool, erro
 		ON CONFLICT (conversation) DO UPDATE SET
 			session=$2, commanded_at=$3, commanded=$4, reminded_at=$5, ready_at=$6,
 			intent=$7, attempted_at=$8, done=$9, manual=false, finish=$10,
-			attempts=$11, cwd=$12, parent=$13, recovered_session=$14
-		WHERE session_restarts.done`,
+			attempts=$11, cwd=$12, parent=$13, recovered_session=$14, cancelled_at=NULL
+		WHERE session_restarts.done AND (session_restarts.cancelled_at IS NULL OR session_restarts.manual)`,
 		c.Conversation, c.Session, c.CommandAt, c.Commanded, c.RemindedAt, c.ReadyAt, c.Intent, c.AttemptedAt, c.Done, c.Finish,
 		c.Attempts, c.CWD, c.Parent, c.RecoveredSession)
 	return tag.RowsAffected() > 0, err
@@ -165,7 +202,7 @@ func beginPreparation(ctx context.Context, exec sqlExecer, conversation, session
 		cwd=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.cwd END,
 		parent=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.parent END,
 		recovered_session=CASE WHEN session_restarts.done THEN '' ELSE session_restarts.recovered_session END,
-		done=false WHERE session_restarts.done OR session_restarts.finish=$4`, conversation, session, now, finish)
+		cancelled_at=NULL, done=false WHERE session_restarts.done OR session_restarts.finish=$4`, conversation, session, now, finish)
 	if err == nil && tag.RowsAffected() == 0 {
 		return fmt.Errorf("the conversation is already preparing for another action")
 	}

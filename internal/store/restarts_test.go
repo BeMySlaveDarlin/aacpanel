@@ -1,10 +1,12 @@
 package store
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"aacpanel/deploy/migrations"
+	"aacpanel/internal/schema"
 )
 
 func restartStore(t *testing.T) *Store {
@@ -266,5 +268,128 @@ func TestReadinessSurvivesTheCommandReturningAndRepeatsPG(t *testing.T) {
 	}
 	if ok, err := s.ReadyRestartCycle(t.Context(), "unasked", "", now); err != nil || ok {
 		t.Fatalf("unasked: %v %v", ok, err)
+	}
+}
+
+// A cancel is one step: the cycle ends, says when and lets the target of its
+// conversion go together, or nothing of it happens.
+func TestCancelPreparationIsWholePG(t *testing.T) {
+	s := restartStore(t)
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), "DELETE FROM session_converts"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	for _, conversation := range []string{"cancelled", "bystander"} {
+		if err := s.BeginConvert(t.Context(), conversation, "lab", schema.AgentCodex, false, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() (map[string]RestartCycle, map[string]ConvertTarget) {
+		t.Helper()
+		cycles, err := s.RestartCycles(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		byID := map[string]RestartCycle{}
+		for _, c := range cycles {
+			byID[c.Conversation] = c
+		}
+		targets, err := s.ConvertTargets(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return byID, targets
+	}
+	drop := "DROP TRIGGER IF EXISTS block_cancel ON session_converts; DROP FUNCTION IF EXISTS block_cancel_fn()"
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), drop) })
+	if _, err := pool.Exec(t.Context(), `CREATE FUNCTION block_cancel_fn() RETURNS trigger AS $$
+		BEGIN RAISE EXCEPTION 'blocked'; END; $$ LANGUAGE plpgsql;
+		CREATE TRIGGER block_cancel BEFORE DELETE ON session_converts FOR EACH ROW EXECUTE FUNCTION block_cancel_fn()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.CancelPreparation(t.Context(), "cancelled", now); err == nil || ok {
+		t.Fatalf("a cancel that kept the conversion's target passed: %v %v", ok, err)
+	}
+	if cycles, targets := state(); cycles["cancelled"].Done || cycles["cancelled"].CancelledAt != nil || len(targets) != 2 {
+		t.Fatalf("half a cancel stayed: %+v %+v", cycles["cancelled"], targets)
+	}
+	if _, err := pool.Exec(t.Context(), drop); err != nil {
+		t.Fatal(err)
+	}
+
+	at := now.Add(time.Minute)
+	c, ok, err := s.CancelPreparation(t.Context(), "cancelled", at)
+	if err != nil || !ok || c.Conversation != "cancelled" || c.Session != "lab" || c.Finish != PrepareConvert || !c.Manual {
+		t.Fatalf("cancel: %+v %v %v", c, ok, err)
+	}
+	cycles, targets := state()
+	if got := cycles["cancelled"]; !got.Done || got.CancelledAt == nil || !got.CancelledAt.Equal(at) {
+		t.Fatalf("cancelled cycle: %+v", got)
+	}
+	if _, left := targets["cancelled"]; left || len(targets) != 1 || cycles["bystander"].Done {
+		t.Fatalf("targets %+v, the other cycle %+v", targets, cycles["bystander"])
+	}
+	if _, ok, err := s.CancelPreparation(t.Context(), "cancelled", at.Add(time.Minute)); err != nil || ok {
+		t.Fatalf("a finished cycle was cancelled again: %v %v", ok, err)
+	}
+	if cycles, _ := state(); !cycles["cancelled"].CancelledAt.Equal(at) {
+		t.Fatalf("the second cancel moved the mark: %+v", cycles["cancelled"])
+	}
+	if ok, err := s.ReadyRestartCycle(t.Context(), "cancelled", "", at); err != nil || ok {
+		t.Fatalf("a cancelled cycle took readiness: %v %v", ok, err)
+	}
+}
+
+// Only a restart at the cap keeps its cancel: a preparation the person asked
+// for and cancelled leaves the cap as it was, and a new one clears the mark.
+func TestACancelledCapRestartNeedsThePersonToStartAgainPG(t *testing.T) {
+	s := restartStore(t)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	capped := RestartCycle{Conversation: "conversation", Session: "lab", CommandAt: now}
+	begin := func() bool {
+		t.Helper()
+		started, err := s.BeginCapRestart(t.Context(), capped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return started
+	}
+	cancel := func() RestartCycle {
+		t.Helper()
+		c, ok, err := s.CancelPreparation(t.Context(), capped.Conversation, now)
+		if err != nil || !ok {
+			t.Fatalf("cancel: %v %v", ok, err)
+		}
+		return c
+	}
+	if !begin() {
+		t.Fatal("the first restart at the cap did not start")
+	}
+	if c := cancel(); !c.Declined() {
+		t.Fatalf("a cancelled restart at the cap is not declined: %+v", c)
+	}
+	if begin() {
+		t.Fatal("the cap started a restart the person cancelled")
+	}
+	if err := s.BeginPreparation(t.Context(), capped.Conversation, "lab", PrepareReset, now); err != nil {
+		t.Fatalf("a new preparation after the cancel: %v", err)
+	}
+	cycles, err := s.RestartCycles(t.Context())
+	if err != nil || len(cycles) != 1 || cycles[0].Done || cycles[0].CancelledAt != nil || cycles[0].Finish != PrepareReset {
+		t.Fatalf("the new preparation: %+v %v", cycles, err)
+	}
+	if c := cancel(); c.Declined() {
+		t.Fatalf("a cancelled preparation of the person holds the cap off: %+v", c)
+	}
+	if !begin() {
+		t.Fatal("a cancelled preparation of the person held the cap off")
+	}
+	cycles, err = s.RestartCycles(t.Context())
+	if err != nil || len(cycles) != 1 || cycles[0].Manual || cycles[0].CancelledAt != nil {
+		t.Fatalf("the new restart at the cap: %+v %v", cycles, err)
 	}
 }

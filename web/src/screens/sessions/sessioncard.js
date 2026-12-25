@@ -41,7 +41,7 @@ import { sessionRuns, stateOf, timeOf } from "./state.js";
 // (a dot at work, a ring for the background, a hollow ring for a closed one).
 const GLYPHS = {
     ask: Icon.ask, question: Icon.ask, held: Icon.ask, permission: Icon.lock, request: Icon.hand, brief: Icon.plan,
-    secret: Icon.key, call: Icon.alerts, input: Icon.hourglass, compact: Icon.compact, saving: Icon.refresh,
+    secret: Icon.key, call: Icon.alerts, input: Icon.hourglass, compact: Icon.compact, saving: Icon.refresh, queued: Icon.refresh,
     restarting: Icon.refresh, limit: Icon.limit, paused: Icon.pause, done: Icon.check, agentstep: Icon.robot,
     claim: Icon.envelope, scheduled: Icon.clock,
 };

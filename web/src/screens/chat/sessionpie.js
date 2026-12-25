@@ -4,6 +4,7 @@ import { convertTargets } from "../../actions/registry.js";
 import { AGY_STOP, CODEX_STOP, isAgy, isCodex, noTurn } from "../../agent.js";
 import { closeSession, restartSession } from "../sessions/controls.js";
 import { openedBy } from "../sessions/kin.js";
+import { cancelOf, cancelSector } from "../sessions/prepare.js";
 import { sessionItems } from "./sessiontools.js";
 import { moveSession, sidesOf } from "./switch.js";
 import { agyStopOptions } from "./work.js";
@@ -55,11 +56,14 @@ export function sessionSectors({ name, live, exec, snapshot, cwd, run, toast, on
 
 const AGENT_ICONS = { claude: Icon.claude, codex: Icon.openai, agy: Icon.gemini };
 
+// sessionEndSectors are the sectors that end, replace or stop a session, by
+// the slot each stands in. While one of them is prepared its slot holds the
+// cancel; the home session has no close to hold one.
 export function sessionEndSectors({ name, live, exec, snapshot = null, run, ends }) {
     const turn = isCodex(live) || isAgy(live) ? noTurn(live) : live.status === "busy" ? "" : "No turn is running";
     const convertHostOff = knows(exec, "session.convert") ? "" : whyNot(exec, "session.convert");
     const convertInfo = convertTargets(live, snapshot, convertHostOff);
-    return {
+    const sectors = {
         close: { key: "close", icon: Icon.close, word: "Close", title: "Close the session", note: ends.closeNote,
             off: ends.closeWhy, danger: true, pick: () => closeSession(run, { ...live, session: name }) },
         restart: { key: "restart", icon: Icon.refresh, word: "Restart", title: "Restart the session", note: ends.restartNote,
@@ -81,4 +85,7 @@ export function sessionEndSectors({ name, live, exec, snapshot = null, run, ends
             off: turn || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop")), short: turn ? "no turn" : "", danger: true,
             pick: () => run("session.stop", name, {}, agyStopOptions(live)) },
     };
+    const cancel = cancelOf(live, exec, live.home ? ["restart", "convert"] : ["close", "restart", "convert"]);
+    if (cancel) sectors[cancel.at] = cancelSector(run, { ...live, session: name }, cancel);
+    return sectors;
 }
