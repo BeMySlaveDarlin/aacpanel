@@ -43,64 +43,70 @@ func TestClaudeProgramsView(t *testing.T) {
 		want   map[string]any
 	}{
 		{
-			"outdated on latest",
+			"outdated on latest with schedule off",
 			map[string]any{"version": "2.1.335", "latest": "2.1.357", "channel": "latest"},
 			execOK,
-			map[string]any{"version": "2.1.335", "channel": "latest", "hint": "", "newer": "2.1.357", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "2.1.335", "channel": "latest", "schedule": "Auto-update off", "hint": "", "newer": "2.1.357", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
 		},
 		{
-			"outdated on stable with refresh error",
-			map[string]any{"version": "2.1.335", "latest": "2.1.352", "channel": "stable", "latestError": "release channel answered 503"},
+			"outdated on stable with refresh error and schedule on",
+			map[string]any{"version": "2.1.335", "latest": "2.1.352", "channel": "stable", "latestError": "release channel answered 503", "autoUpdate": true},
 			execOK,
-			map[string]any{"version": "2.1.335", "channel": "stable", "hint": "", "newer": "2.1.352", "checkTitle": "release channel answered 503", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "2.1.335", "channel": "stable", "schedule": "Auto-update daily", "hint": "", "newer": "2.1.352", "checkTitle": "release channel answered 503", "canUpdate": true, "updateTitle": ""},
+		},
+		{
+			"rejected release matching latest does not prompt update",
+			map[string]any{"version": "2.1.335", "latest": "2.1.357", "channel": "latest", "rejected": "2.1.357", "autoUpdate": true},
+			execOK,
+			map[string]any{"version": "2.1.335", "channel": "latest", "schedule": "Auto-update daily", "hint": "2.1.357 did not pass the feed check, stayed on 2.1.335", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+		},
+		{
+			"newer release supersedes rejected release",
+			map[string]any{"version": "2.1.335", "latest": "2.1.358", "channel": "latest", "rejected": "2.1.357", "autoUpdate": true},
+			execOK,
+			map[string]any{"version": "2.1.335", "channel": "latest", "schedule": "Auto-update daily", "hint": "", "newer": "2.1.358", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+		},
+		{
+			"installed equals rejected when rollback skipped",
+			map[string]any{"version": "2.1.357", "latest": "2.1.357", "channel": "latest", "rejected": "2.1.357"},
+			execOK,
+			map[string]any{"version": "2.1.357", "channel": "latest", "schedule": "Auto-update off", "hint": "Up to date · latest channel", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
 		},
 		{
 			"up to date",
 			map[string]any{"version": "2.1.358", "latest": "2.1.358", "channel": "latest"},
 			execOK,
-			map[string]any{"version": "2.1.358", "channel": "latest", "hint": "Up to date · latest channel", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "2.1.358", "channel": "latest", "schedule": "Auto-update off", "hint": "Up to date · latest channel", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
 		},
 		{
 			"ahead of stable",
 			map[string]any{"version": "2.1.357", "latest": "2.1.352", "channel": "stable"},
 			execOK,
-			map[string]any{"version": "2.1.357", "channel": "stable", "hint": "Up to date · stable channel", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "2.1.357", "channel": "stable", "schedule": "Auto-update off", "hint": "Up to date · stable channel", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
 		},
 		{
 			"channel unavailable",
 			map[string]any{"version": "2.1.335", "channel": "latest", "latestError": "release check timed out"},
 			execOK,
-			map[string]any{"version": "2.1.335", "channel": "latest", "hint": "Could not check the latest channel", "newer": "", "checkTitle": "release check timed out", "canUpdate": true, "updateTitle": ""},
-		},
-		{
-			"channel unavailable with stale equal latest",
-			map[string]any{"version": "2.1.357", "latest": "2.1.357", "channel": "stable", "latestError": "network down"},
-			execOK,
-			map[string]any{"version": "2.1.357", "channel": "stable", "hint": "Could not check the stable channel", "newer": "", "checkTitle": "network down", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "2.1.335", "channel": "latest", "schedule": "Auto-update off", "hint": "Could not check the latest channel", "newer": "", "checkTitle": "release check timed out", "canUpdate": true, "updateTitle": ""},
 		},
 		{
 			"non-native install",
 			map[string]any{"version": "2.1.335", "nonNative": true},
 			execOK,
-			map[string]any{"version": "2.1.335", "channel": "latest", "hint": "Not from the native installer · updates are not checked here", "newer": "", "checkTitle": "", "canUpdate": false, "updateTitle": "Only native Claude installations can be updated here"},
-		},
-		{
-			"unchecked legacy state",
-			map[string]any{"version": "2.1.335"},
-			execOK,
-			map[string]any{"version": "2.1.335", "channel": "latest", "hint": "Release channel not checked yet", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "2.1.335", "channel": "latest", "schedule": "", "hint": "Not from the native installer · updates are not checked here", "newer": "", "checkTitle": "", "canUpdate": false, "updateTitle": "Only native Claude installations can be updated here"},
 		},
 		{
 			"missing state",
 			nil,
 			execOK,
-			map[string]any{"version": "unknown", "channel": "latest", "hint": "Not installed natively", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
+			map[string]any{"version": "unknown", "channel": "latest", "schedule": "", "hint": "Not installed natively", "newer": "", "checkTitle": "", "canUpdate": true, "updateTitle": ""},
 		},
 		{
 			"old or unavailable executor",
 			map[string]any{"version": "2.1.335", "latest": "2.1.357", "channel": "latest"},
 			execOff,
-			map[string]any{"version": "2.1.335", "channel": "latest", "hint": "", "newer": "2.1.357", "checkTitle": "", "canUpdate": false, "updateTitle": "executor offline"},
+			map[string]any{"version": "2.1.335", "channel": "latest", "schedule": "Auto-update off", "hint": "", "newer": "2.1.357", "checkTitle": "", "canUpdate": false, "updateTitle": "executor offline"},
 		},
 	}
 

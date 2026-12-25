@@ -122,7 +122,7 @@ func TestAPartJoinsTheQuestionsStepsAndPlan(t *testing.T) {
 	}
 
 	steps := stepIDs(g.in)
-	for prev, next := range map[string]string{"exec-unit": "stub-units", "stub-units": "compose", "approle": "stub-stack", "stub-stack": "claude"} {
+	for prev, next := range map[string]string{"claude-timer": "stub-units", "stub-units": "compose", "approle": "stub-stack", "stub-stack": "claude"} {
 		if !after(steps, prev, next) {
 			t.Errorf("the steps are %q: %s does not come right after %s", steps, next, prev)
 		}
@@ -240,7 +240,7 @@ func TestTheStepsOfThePartsKeepTheirPlaces(t *testing.T) {
 		answer("--tls-email", "u@example.org"), answer("--tls-state", "~/lego"), answer("--tls-hook", "~/dns-hook"),
 		answer("--domain", "panel.example.org"), answer("--bind", "127.0.0.1"))
 	want := []string{"hostenv", "root", "usermgr", "codex-install", "agy-install", "envfile", "exec-build", "cctm", "exec-unit",
-		"codex-timer", "gc-timer", "lan-tls", "compose", "approle", "testdb", "tailscale", "claude", "codex", "agy",
+		"claude-timer", "codex-timer", "gc-timer", "lan-tls", "compose", "approle", "testdb", "tailscale", "claude", "codex", "agy",
 		"map", "collector-restart", "check", "check-session", "enroll"}
 	if got := stepIDs(g.in); !slices.Equal(got, want) {
 		t.Errorf("the steps are\n%q\nwant\n%q", got, want)

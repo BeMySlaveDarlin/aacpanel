@@ -46,6 +46,9 @@ type Request struct {
 	// AutoRestart marks the service's context cycle: its intent opens a fresh
 	// conversation. Anyway ends unfinished work after the cycle's reminder.
 	AutoRestart bool `json:"autoRestart,omitempty"`
+	// Scheduled marks timer-driven agent updates so disabled schedules exit quietly
+	// and rejected releases are not retried automatically.
+	Scheduled bool `json:"scheduled,omitempty"`
 	// Clean suppresses both the map and the session's saved opening message.
 	Clean  bool `json:"clean,omitempty"`
 	Anyway bool `json:"anyway,omitempty"`

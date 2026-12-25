@@ -20,9 +20,11 @@ export function compareRelease(a, b) {
 
 export function claudeView(claude, exec) {
     const channel = claude?.channel === "stable" ? "stable" : "latest";
+    const schedule = claude?.version && !claude?.nonNative ? (claude.autoUpdate ? "Auto-update daily" : "Auto-update off") : "";
     const out = {
         version: claude?.version || "unknown",
         channel,
+        schedule,
         hint: claude?.version ? "Release channel not checked yet" : "Not installed natively",
         newer: "",
         checkTitle: "",
@@ -35,8 +37,13 @@ export function claudeView(claude, exec) {
         out.updateTitle = "Only native Claude installations can be updated here";
     } else {
         const cmp = claude?.latest && claude?.version ? compareRelease(claude.latest, claude.version) : null;
+        const rejCmp = claude?.rejected && claude?.version ? compareRelease(claude.rejected, claude.version) : null;
+        const rejected = rejCmp !== null && rejCmp > 0 && (!claude.latest || (cmp !== null && cmp > 0 && (compareRelease(claude.latest, claude.rejected) ?? 0) <= 0));
         const checkErr = claude?.latestError || "";
-        if (cmp !== null && cmp > 0) {
+        if (rejected) {
+            out.hint = `${claude.rejected} did not pass the feed check, stayed on ${claude.version}`;
+            out.checkTitle = checkErr;
+        } else if (cmp !== null && cmp > 0) {
             out.hint = "";
             out.newer = claude.latest;
             out.checkTitle = checkErr;
@@ -87,8 +94,9 @@ export function Programs({ programs, exec, onDone }) {
                     ${claude.newer ? html`
                         <p class="program-new">${claude.newer} is out · ${claude.channel} channel</p>
                         ${claude.checkTitle && html`<p class="hint" title=${claude.checkTitle}>Could not refresh the ${claude.channel} channel</p>`}
+                        ${claude.schedule && html`<p class="hint">${claude.schedule}</p>`}
                     ` : html`
-                        <p class="hint" title=${claude.checkTitle || undefined}>${claude.hint}</p>
+                        <p class="hint" title=${claude.checkTitle || undefined}>${claude.schedule ? `${claude.hint} · ${claude.schedule}` : claude.hint}</p>
                     `}</div>
                 <button class=${claude.newer ? "btn primary" : "btn"} type="button" disabled=${!!busy || !claude.canUpdate}
                     title=${claude.updateTitle} onClick=${() => update("claude.update")}>

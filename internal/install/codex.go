@@ -198,15 +198,7 @@ func (codexAgent) undos() map[Kind]func(*Run, Entry) error {
 
 // owns tells whether a line is of the homes' wiring or of the update timer.
 func (codexAgent) owns(e Entry) bool {
-	switch Kind(e.Kind) {
-	case Codex, CodexMCP:
-		return true
-	case Enabled:
-		return e.Target == "user "+codexTimer
-	case UserUnit:
-		return filepath.Base(e.Target) == codexService || filepath.Base(e.Target) == codexTimer
-	}
-	return false
+	return Kind(e.Kind) == Codex || Kind(e.Kind) == CodexMCP || ownsTimer(e, codexService, codexTimer)
 }
 
 func (codexAgent) removal(rm *Removal) []string {

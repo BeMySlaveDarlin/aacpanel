@@ -8,6 +8,7 @@
 │ As you                                                   │
 │   · ~/bin/aacpanel-exec, built with the installer's  new │
 │     Go                                                   │
+│   · aacpanel-claude-update.timer, daily              new │
 │   · aacpanel-codex-update.timer, every six hours     new │
 │   · aacpanel-exec.service, user unit                 new │
 │   · ~/aacpanel/.env                                  new │

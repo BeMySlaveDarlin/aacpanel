@@ -71,6 +71,7 @@ func main() {
 	}
 
 	updateCodex := flag.Bool("update-codex", false, "ask the running executor to update Codex and check its protocol")
+	updateClaude := flag.Bool("update-claude", false, "ask the running executor to run the scheduled Claude update and feed check")
 	checkClaude := flag.Bool(strings.TrimPrefix(executor.ClaudeContractFlag, "-"), false, "check the native Claude feed in a temporary project and print its JSON report; spends tokens on Haiku")
 	list := flag.Bool("list", false, "print the list of allowed actions and exit")
 	socket := flag.String("socket", defaultSocket(), "path to the unix socket")
@@ -120,17 +121,11 @@ func main() {
 	}
 
 	if *updateCodex {
-		req := action.Request{ID: fmt.Sprintf("codex-update-%d", time.Now().UnixNano()), Kind: action.CodexUpdate, Target: "host", Device: "delivery timer"}
-		resp, err := action.NewClient(*socket, actionTimeout).Do(context.Background(), req)
-		if err != nil {
-			log.Print(err)
-			os.Exit(1)
-		}
-		if !resp.OK {
-			log.Print(resp.Error)
-			os.Exit(1)
-		}
-		fmt.Println(resp.Detail)
+		runScheduledUpdate(*socket, action.CodexUpdate, "codex-update", false)
+		return
+	}
+	if *updateClaude {
+		runScheduledUpdate(*socket, action.ClaudeUpdate, "claude-update", true)
 		return
 	}
 
@@ -905,6 +900,30 @@ func (a audited) audit(req action.Request, run func() (string, string, error)) (
 		req.Kind, req.Target, req.Device, req.ID, took, loggedDetail)
 	executor.WakeSessions(req.Kind)
 	return detail, session, nil
+}
+
+// runScheduledUpdate has the running executor update an agent for a timer. A
+// schedule that is turned off answers with no words, and none are printed.
+func runScheduledUpdate(socket string, kind action.Kind, prefix string, scheduled bool) {
+	req := action.Request{
+		ID:        fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()),
+		Kind:      kind,
+		Target:    "host",
+		Device:    "delivery timer",
+		Scheduled: scheduled,
+	}
+	resp, err := action.NewClient(socket, actionTimeout).Do(context.Background(), req)
+	if err != nil {
+		log.Print(err)
+		os.Exit(1)
+	}
+	if !resp.OK {
+		log.Print(resp.Error)
+		os.Exit(1)
+	}
+	if resp.Detail != "" {
+		fmt.Println(resp.Detail)
+	}
 }
 
 // runObserver is the observer inside its unit. A stop of the unit ends the

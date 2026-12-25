@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +26,51 @@ var (
 	claudeReleaseRetry   = 5 * time.Minute
 )
 
-const claudeReleaseLimit = 4 << 10
+const (
+	claudeReleaseLimit  = 4 << 10
+	claudeAutoUpdateEnv = "AACP_CLAUDE_AUTOUPDATE"
+)
+
+func claudeAutoUpdateEnabled() bool {
+	return strings.TrimSpace(os.Getenv(claudeAutoUpdateEnv)) == "1"
+}
+
+func parseRelease(s string) ([3]int, bool) {
+	var out [3]int
+	core, _, _ := strings.Cut(strings.TrimSpace(s), "-")
+	parts := strings.Split(core, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		if part == "" {
+			return out, false
+		}
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func compareRelease(a, b string) (int, bool) {
+	pa, okA := parseRelease(a)
+	pb, okB := parseRelease(b)
+	if !okA || !okB {
+		return 0, false
+	}
+	for i := range 3 {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1, true
+			}
+			return 1, true
+		}
+	}
+	return 0, true
+}
 
 func claudeProgram() (path string, native bool) {
 	home, _ := os.UserHomeDir()
@@ -178,42 +223,134 @@ func CheckClaude(out io.Writer) error {
 	return json.NewEncoder(out).Encode(report)
 }
 
-func (e *Executor) checkClaude(ctx context.Context) (string, error) {
-	version, err := programVersion(ctx, nativeClaude())
-	if err != nil {
-		return "", err
-	}
+type checkOutcome int
+
+const (
+	checkPassed checkOutcome = iota
+	checkFailed
+	checkNotRun
+)
+
+func (e *Executor) checkClaude(ctx context.Context) (string, checkOutcome) {
 	bin, err := launcherPath()
 	if err != nil {
-		return "", err
+		return "Claude feed check: " + err.Error(), checkNotRun
 	}
 	env := cleanEnv(os.Environ())
 	cmd := exec.CommandContext(ctx, systemdRunPath(), checkArgs(env, bin, e.cores, e.memory.Session, e.tasks)...)
 	cmd.Env = env
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
-	err = cmd.Run()
-	state := readProgram("claude")
-	state.Version, state.CheckedVersion = version, version
-	state.Verdict = "failed"
-	if err != nil {
-		state.Detail = fmt.Sprintf("Claude feed check: %v: %s", err, shortenLines(errs.String()))
-	} else {
-		var report contract.Report
-		if err = json.Unmarshal(out.Bytes(), &report); err != nil {
-			state.Detail = "Claude feed check returned an invalid report: " + err.Error()
-		} else {
-			state.Detail = report.Text()
-			if len(report) > 0 && report.ExitCode() == 0 {
-				state.Verdict = "passed"
+	if err = cmd.Run(); err != nil {
+		return fmt.Sprintf("Claude feed check: %v: %s", err, shortenLines(errs.String())), checkNotRun
+	}
+	var report contract.Report
+	if err = json.Unmarshal(out.Bytes(), &report); err != nil {
+		return "Claude feed check returned an invalid report: " + err.Error(), checkNotRun
+	}
+	if len(report) == 0 {
+		return "Claude feed check returned an empty report", checkNotRun
+	}
+	detail := report.Text()
+	if report.ExitCode() == 0 {
+		return detail, checkPassed
+	}
+	if report.Blocked() {
+		return detail, checkNotRun
+	}
+	return detail, checkFailed
+}
+
+func (e *Executor) updateClaude(ctx context.Context, scheduled bool) (string, error) {
+	linkPath := nativeClaude()
+	if scheduled {
+		program, native := claudeProgram()
+		if !native {
+			return "Claude is not a native installation; skipping scheduled update.", nil
+		}
+		beforeVersion, err := programVersion(ctx, program)
+		if err != nil {
+			return "", err
+		}
+		channel := claudeReleaseChannel()
+		latest, err := fetchClaudeRelease(ctx, channel)
+		if saveErr := recordClaudeRelease(channel, latest, err, time.Now()); saveErr != nil {
+			err = errors.Join(err, saveErr)
+		}
+		if err != nil {
+			return "", err
+		}
+		if c, ok := compareRelease(latest, beforeVersion); !ok || c <= 0 {
+			return fmt.Sprintf("Claude %s is current on the %s channel.", beforeVersion, channel), nil
+		}
+		if state := readProgram("claude"); state.Rejected != "" {
+			if c, ok := compareRelease(latest, state.Rejected); ok && c <= 0 {
+				return fmt.Sprintf("Claude %s was rejected by the feed check; staying on %s.", state.Rejected, beforeVersion), nil
 			}
 		}
 	}
-	err = saveProgram("claude", state)
-	if state.Verdict == "failed" {
-		err = errors.Join(err, fmt.Errorf("Claude %s failed the feed check: %s", version, state.Detail))
+
+	prevLink, _ := os.Readlink(linkPath)
+	prevFile := prevLink
+	if prevFile != "" && !filepath.IsAbs(prevFile) {
+		prevFile = filepath.Join(filepath.Dir(linkPath), prevFile)
 	}
-	return state.Detail, err
+	prevVersion, _ := programVersion(ctx, linkPath)
+
+	// PATH can hold a contour wrapper; updates belong to the native installation.
+	cmd := exec.CommandContext(ctx, linkPath, "update")
+	cmd.Env = cleanEnv(os.Environ())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("claude update: %w: %s", err, shortenLines(string(out)))
+	}
+	afterLink, _ := os.Readlink(linkPath)
+	afterVersion, err := programVersion(ctx, linkPath)
+	if err != nil {
+		return "", err
+	}
+	switched := prevLink != "" && afterLink != "" && afterLink != prevLink
+	if scheduled && !switched && afterVersion == prevVersion {
+		return fmt.Sprintf("Claude stayed on %s; skipping feed check.", afterVersion), nil
+	}
+
+	detail, outcome := e.checkClaude(ctx)
+	state := readProgram("claude")
+	state.CheckedVersion = afterVersion
+	state.Detail = detail
+	if outcome == checkPassed {
+		state.Version = afterVersion
+		state.Verdict = "passed"
+		state.Rejected = ""
+		return detail, saveProgram("claude", state)
+	}
+
+	state.Verdict = "failed"
+	state.Version = afterVersion
+	if outcome == checkFailed && switched {
+		state.Rejected = afterVersion
+	}
+	rollbackNote := ""
+	if switched {
+		if _, statErr := os.Stat(prevFile); statErr != nil {
+			rollbackNote = fmt.Sprintf("could not roll back to %s: previous binary %s is missing", prevVersion, prevFile)
+			state.Detail = strings.TrimSpace(state.Detail + "\n" + rollbackNote)
+		} else if restoreErr := restoreCurrent(linkPath, prevLink); restoreErr != nil {
+			rollbackNote = fmt.Sprintf("rollback to %s failed: %v", prevVersion, restoreErr)
+			state.Detail = strings.TrimSpace(state.Detail + "\n" + rollbackNote)
+		} else {
+			state.Version = prevVersion
+			rollbackNote = fmt.Sprintf("restored %s", prevVersion)
+		}
+	}
+	saveErr := saveProgram("claude", state)
+	headline := fmt.Sprintf("Claude %s failed the feed check", afterVersion)
+	if outcome == checkNotRun {
+		headline = fmt.Sprintf("Claude %s feed check could not run", afterVersion)
+	}
+	if rollbackNote != "" {
+		headline += "; " + rollbackNote
+	}
+	return "", errors.Join(saveErr, fmt.Errorf("%s: %s", headline, state.Detail))
 }
 
 // checkArgs start the feed check as a session is started: in the agents'

@@ -243,7 +243,7 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 	case action.TaskSummary:
 		return e.taskSummary(ctx, req)
 	case action.CodexUpdate, action.ClaudeUpdate:
-		return e.updateAgent(ctx, req.Kind)
+		return e.updateAgent(ctx, req)
 	case action.ContainerStart, action.ContainerStop, action.ContainerRestart:
 		return e.container(ctx, req)
 	case action.StackUp:
@@ -389,7 +389,7 @@ func (e *Executor) container(ctx context.Context, req action.Request) (string, e
 
 	switch req.Kind {
 	case action.CodexUpdate, action.ClaudeUpdate:
-		return e.updateAgent(ctx, req.Kind)
+		return e.updateAgent(ctx, req)
 	case action.ContainerStart:
 		if target.Running() {
 			return "already running", nil

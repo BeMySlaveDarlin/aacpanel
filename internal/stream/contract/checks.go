@@ -24,9 +24,37 @@ func checkInitialize(s *session) Result {
 	return verdict("initialize", true, fmt.Sprintf("%d commands, %d models, mode %s", len(commands), len(models), resp.text("current_permission_mode")))
 }
 func checkTurn(s *session, config string) Report {
-	result, _ := s.turn("Reply with the single word: ready", nil)
-	if !success(result) {
-		return Report{verdict("turn", false, "no successful result: "+result.text("subtype"))}
+	result, events := s.turn("Reply with the single word: ready", nil)
+	isErr, _ := result["is_error"].(bool)
+	if isErr || !success(result) {
+		var parts []string
+		if text := strings.TrimSpace(result.text("result")); text != "" {
+			parts = append(parts, text)
+		}
+		for _, item := range result.list("errors") {
+			if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+				parts = append(parts, strings.TrimSpace(text))
+			}
+		}
+		apiErr := false
+		for _, ev := range events {
+			if ev.text("type") != "assistant" {
+				continue
+			}
+			isAPI, _ := ev["isApiErrorMessage"].(bool)
+			code := ev.text("error")
+			if isAPI || slices.Contains([]string{"rate_limit", "authentication_failed", "billing_error", "server_error", "overloaded"}, code) {
+				apiErr = true
+			}
+			if isAPI && code != "" {
+				parts = append(parts, code)
+			}
+		}
+		detail := "no successful result: " + result.text("subtype")
+		if len(parts) > 0 {
+			detail = cut(strings.Join(parts, "; "), 240)
+		}
+		return Report{Result{Check: "turn", Status: Fail, Detail: detail, Required: true, Blocked: apiErr || IsEnvFailure(detail)}}
 	}
 	path := findTranscript(config, s.sid)
 	detail := "written under the session id"
@@ -142,7 +170,7 @@ func askVerdict(got, events []object) Report {
 			picked = picked && strings.Contains(said, asObject(opts[len(opts)-1]).text("label"))
 		}
 	}
-	notes := Result{"ask.notes", Info, "a note to an option did not reach the model", false}
+	notes := Result{Check: "ask.notes", Status: Info, Detail: "a note to an option did not reach the model", Required: false}
 	if strings.Contains(said, "contract-note") {
 		notes.Status = OK
 		notes.Detail = "a note to an option reaches the model"

@@ -20,16 +20,47 @@ type Result struct {
 	Status   string `json:"status"`
 	Detail   string `json:"detail"`
 	Required bool   `json:"required"`
+	Blocked  bool   `json:"blocked,omitempty"`
 }
 
 type Report []Result
+
+var envFailureMarkers = []string{
+	"not logged in", "please run /login", "invalid api key", "authentication",
+	"unauthorized", "oauth", "hit your limit", "usage limit", "rate limit",
+	"credit balance", "overloaded", "econnrefused", "enotfound", "etimedout",
+	"unable to connect", "fetch failed", "network", "api error: 401", "api error: 429", "api error: 5",
+}
+
+// IsEnvFailure reports whether detail describes an account, limit, or network
+// failure rather than a protocol incompatibility.
+func IsEnvFailure(detail string) bool {
+	low := strings.ToLower(detail)
+	for _, marker := range envFailureMarkers {
+		if strings.Contains(low, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// Blocked reports whether a required check could not run because of startup,
+// account, limit, or network trouble rather than a contract mismatch.
+func (r Report) Blocked() bool {
+	for _, v := range r {
+		if v.Required && v.Status == Fail && (v.Blocked || v.Check == "session" || IsEnvFailure(v.Detail)) {
+			return true
+		}
+	}
+	return false
+}
 
 func verdict(name string, ok bool, detail string) Result {
 	status := Fail
 	if ok {
 		status = OK
 	}
-	return Result{name, status, detail, true}
+	return Result{Check: name, Status: status, Detail: detail, Required: true}
 }
 
 func (r Report) ExitCode() int {

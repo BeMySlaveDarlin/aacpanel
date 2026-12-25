@@ -1948,12 +1948,22 @@ answering round alone through `stop_hook_active`.
 
   The host's Agents card shows installed and newer versions, stays quiet when
   current or ahead of `stable`, reports an unreachable channel without turning
-  red, and notes non-native builds without polling or enabling `claude.update`.
-  Its button runs `~/.local/bin/claude update`, never a contour wrapper from
-  PATH, then runs the `make stream-contract` runner in a separate transient unit
-  so the executor's transcript restriction holds. Its confirmation names the
-  cost: a temporary Haiku session on the default account. The host page keeps
-  the verdict; updates outside the panel do not start this probe.
+  red, notes non-native builds without polling or enabling `claude.update`, and
+  shows whether daily scheduled updates are enabled. `aacpanel-claude-update.timer`
+  is installed by default and asks the executor once a day, which exits quietly
+  unless `AACP_CLAUDE_AUTOUPDATE=1` is set in `host.env`. Both the timer and the
+  button run `~/.local/bin/claude update`, never a contour wrapper from PATH,
+  then run the `make stream-contract` runner in a separate transient unit so the
+  executor's transcript restriction holds. Scheduled runs check the channel
+  first and skip current or previously rejected versions without spending
+  tokens. When the feed check fails, the launcher symlink rolls back atomically
+  if the previous binary still exists; a failed contract records the version as
+  rejected so the timer skips it while the button retries it, whereas a check
+  that could not run (launch, network, login or limit error) is not rejected and
+  retries on the next run. Running sessions keep their loaded binary and need
+  no restart. The confirmation names the cost: a temporary Haiku session on the
+  default account. The host page keeps the verdict; updates outside the panel do
+  not start this probe.
 - **The protocol is held to a contract across Codex releases.** A
   release may drop a field the panel decodes, rename a status or require a new
   param without a word, and the panel would meet it as a zero or a refusal.

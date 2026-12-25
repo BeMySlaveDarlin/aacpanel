@@ -41,7 +41,7 @@ func Run(opts Options, say func(string)) (Report, int) {
 	if err != nil {
 		return Report{verdict("binary", false, fmt.Sprintf("%s: %v", opts.Claude, err))}, 2
 	}
-	results := Report{{"version", Info, strings.TrimSpace(string(version)), false}}
+	results := Report{{Check: "version", Status: Info, Detail: strings.TrimSpace(string(version)), Required: false}}
 	var missing []string
 	for _, flag := range streamFlags {
 		if !strings.Contains(string(help), flag) {
@@ -57,20 +57,20 @@ func Run(opts Options, say func(string)) (Report, int) {
 	if marks := directConnect(string(help)); len(marks) > 0 {
 		detail = "the help names " + strings.Join(marks, ", ") + " — a console may now attach to a running session"
 	}
-	results = append(results, Result{"direct-connect", Info, detail, false})
+	results = append(results, Result{Check: "direct-connect", Status: Info, Detail: detail, Required: false})
 	cwd, err := os.MkdirTemp("", "stream-contract-")
 	if err != nil {
-		return append(results, verdict("session", false, err.Error())), 2
+		return append(results, Result{Check: "session", Status: Fail, Detail: err.Error(), Required: true, Blocked: true}), 2
 	}
 	if !opts.Keep {
 		defer os.RemoveAll(cwd)
 	}
 	if err = writeHooks(cwd); err != nil {
-		return append(results, verdict("session", false, err.Error())), 2
+		return append(results, Result{Check: "session", Status: Fail, Detail: err.Error(), Required: true, Blocked: true}), 2
 	}
 	s, err := startSession(opts.Claude, cwd, env, opts.Model)
 	if err != nil {
-		return append(results, verdict("session", false, err.Error())), 2
+		return append(results, Result{Check: "session", Status: Fail, Detail: err.Error(), Required: true, Blocked: true}), 2
 	}
 	if strings.Contains(string(help), `"manual"`) {
 		s.manual = "manual"
@@ -94,15 +94,27 @@ func Run(opts Options, say func(string)) (Report, int) {
 		{"slash", func() Report { return Report{checkSlash(s)} }},
 		{"background", func() Report { return checkBackground(s) }},
 	}
+	blocked := false
 	for _, step := range steps {
 		if s.gone() || s.err != nil {
 			results = append(results, verdict(step.name, false, "the session is gone"))
 			continue
 		}
 		say("… " + step.name)
-		results = append(results, step.run()...)
+		got := step.run()
+		results = append(results, got...)
+		if got.Blocked() {
+			blocked = true
+			break
+		}
 	}
 	s.close()
+	if blocked {
+		if transcript := findTranscript(config, s.sid); !opts.Keep && transcript != "" {
+			_ = os.RemoveAll(filepath.Dir(transcript))
+		}
+		return results, results.ExitCode()
+	}
 	results = checkLetterTranscripts(results, findTranscript(config, s.sid))
 	results = append(results, checkHooks(cwd))
 	say("… resume")
@@ -178,7 +190,7 @@ func waitGone(pid string) {
 func checkConsole(opts Options, cwd string, env []string, sid string) Result {
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
-		return Result{"console", Info, "no tmux on this machine: the console side of a switch was not checked", false}
+		return Result{Check: "console", Status: Info, Detail: "no tmux on this machine: the console side of a switch was not checked", Required: false}
 	}
 	name := "stream-contract-" + sid[:8]
 	// A private server inherits only the cleaned environment. Putting env -i
@@ -257,7 +269,7 @@ func checkLetterTranscripts(results Report, path string) Report {
 			results[i].Detail += "; letter text in the transcript"
 		}
 		if framing != "" {
-			results = append(results, Result{r.Check + ".framing", Info, framing, false})
+			results = append(results, Result{Check: r.Check + ".framing", Status: Info, Detail: framing, Required: false})
 		}
 	}
 	return results

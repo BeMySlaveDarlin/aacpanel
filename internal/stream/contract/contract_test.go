@@ -69,7 +69,7 @@ func TestEnvironmentAndHelp(t *testing.T) {
 	}
 }
 func TestReportFormatAndExitCode(t *testing.T) {
-	r := Report{verdict("turn", true, "ready"), {"notes", Fail, "unavailable", false}}
+	r := Report{verdict("turn", true, "ready"), {Check: "notes", Status: Fail, Detail: "unavailable", Required: false}}
 	if r.ExitCode() != 0 {
 		t.Fatal("an optional check failed the run")
 	}
@@ -316,5 +316,30 @@ func TestPermissionAnswersKeepTheRequestInput(t *testing.T) {
 	body := sent.obj("response").obj("updatedInput")
 	if sent.text("request_id") != "ask-1" || sent.text("subtype") != "success" || body.text("command") != "echo ready" || body.text("description") != "a probe" || body.obj("answers").text("Pick a size") != "Large" {
 		t.Fatal(sent)
+	}
+}
+
+func TestBlockedTurnErrorsAreDistinguishedFromProtocolFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stream  string
+		blocked bool
+	}{
+		{"rate limit assistant event", `{"type":"assistant","isApiErrorMessage":true,"error":"rate_limit","message":{"content":[]}}
+{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit"}`, true},
+		{"login prompt result", `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Not logged in. Please run /login"}`, true},
+		{"network error result", `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"Unable to connect: ECONNREFUSED"}`, true},
+		{"protocol failure", `{"type":"result","subtype":"error_during_execution","result":"unexpected control frame"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := replaySession(t, tc.stream)
+			got := checkTurn(s, t.TempDir())
+			if got.ExitCode() != 1 || got.Blocked() != tc.blocked {
+				t.Fatalf("got %+v (blocked=%v), want exit 1 and blocked=%v", got, got.Blocked(), tc.blocked)
+			}
+		})
+	}
+	if !(Report{{Check: "session", Status: Fail, Detail: "exec failed", Required: true}}).Blocked() {
+		t.Fatal("session failure was not treated as blocked")
 	}
 }

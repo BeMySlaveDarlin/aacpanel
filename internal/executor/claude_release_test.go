@@ -12,6 +12,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"aacpanel/internal/action"
+	"aacpanel/internal/stream"
 )
 
 func putNativeClaudeStub(t *testing.T, root, version string) {
@@ -302,4 +305,214 @@ func TestNonNativeClaudeSkipsChannel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setupClaudeUpdateRig(t *testing.T, prev, next string) (versionsDir, updateLog, checkLog, reportPath, checkExit string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(probeClaudeEnv, "")
+	t.Setenv(claudeAutoUpdateEnv, "1")
+	versionsDir = filepath.Join(home, ".local", "share", "claude", "versions")
+	dir := t.TempDir()
+	updateLog = filepath.Join(dir, "updates")
+	checkLog = filepath.Join(dir, "checks")
+	reportPath = filepath.Join(dir, "report.json")
+	checkExit = filepath.Join(dir, "exit")
+	putUpdateFile(t, reportPath, `[{"check":"turn","status":"ok","detail":"ready","required":true}]`, 0o600)
+	putUpdateFile(t, checkExit, "0", 0o600)
+	targetFile := filepath.Join(dir, "target")
+	putUpdateFile(t, targetFile, next, 0o600)
+	dropPrev := filepath.Join(dir, "drop-prev")
+
+	stub := func(version string) {
+		body := fmt.Sprintf(`#!/bin/sh
+if [ "$1" = --version ]; then echo '%s (Claude Code)'; exit 0; fi
+[ "$1" = update ] || exit 7
+next=$(cat %q)
+echo "$next" >> %q
+if [ -f %q ]; then rm -f %q; fi
+ln -sfn %q/"$next" %q
+`, version, targetFile, updateLog, dropPrev, filepath.Join(versionsDir, version), versionsDir, nativeClaude())
+		putUpdateFile(t, filepath.Join(versionsDir, version), body, 0o700)
+	}
+	stub(prev)
+	stub(next)
+	if err := os.MkdirAll(filepath.Dir(nativeClaude()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(versionsDir, prev), nativeClaude()); err != nil {
+		t.Fatal(err)
+	}
+	fakeSystemdRun(t)
+	launcher := filepath.Join(dir, "check-claude")
+	putUpdateFile(t, launcher, fmt.Sprintf("#!/bin/sh\necho check >> %q\ncode=$(cat %q)\n[ \"$code\" = 0 ] || exit \"$code\"\ncat %q\n", checkLog, checkExit, reportPath), 0o700)
+	t.Setenv(launcherEnv, launcher)
+	return versionsDir, updateLog, checkLog, reportPath, checkExit
+}
+
+func TestClaudeScheduledUpdate(t *testing.T) {
+	readLines := func(path string) int {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return 0
+		}
+		return len(strings.Fields(string(raw)))
+	}
+	linkTarget := func(t *testing.T) string {
+		t.Helper()
+		to, err := os.Readlink(nativeClaude())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Base(to)
+	}
+
+	t.Run("disabled exits quietly with zero calls", func(t *testing.T) {
+		_, updateLog, checkLog, _, _ := setupClaudeUpdateRig(t, "2.1.335", "2.1.358")
+		t.Setenv(claudeAutoUpdateEnv, "")
+		var hits atomic.Int32
+		useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			fmt.Fprint(w, "2.1.358")
+		})
+		detail, err := New(nil, "").Execute(context.Background(), action.Request{
+			ID: "sched-off", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true,
+		})
+		if err != nil || detail != "" || hits.Load() != 0 || readLines(updateLog) != 0 || readLines(checkLog) != 0 {
+			t.Fatalf("disabled run: detail=%q err=%v hits=%d updates=%d checks=%d", detail, err, hits.Load(), readLines(updateLog), readLines(checkLog))
+		}
+		if _, err := os.Stat(stream.ProgramPath("claude")); !os.IsNotExist(err) {
+			t.Fatalf("disabled run wrote program state: %v", err)
+		}
+	})
+
+	t.Run("current skips update and feed check", func(t *testing.T) {
+		_, updateLog, checkLog, _, _ := setupClaudeUpdateRig(t, "2.1.358", "2.1.359")
+		useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "2.1.358") })
+		detail, err := New(nil, "").Execute(context.Background(), action.Request{
+			ID: "sched-cur", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true,
+		})
+		if err != nil || !strings.Contains(detail, "is current") || readLines(updateLog) != 0 || readLines(checkLog) != 0 {
+			t.Fatalf("current run: detail=%q err=%v updates=%d checks=%d", detail, err, readLines(updateLog), readLines(checkLog))
+		}
+	})
+
+	t.Run("green update switches and clears rejected", func(t *testing.T) {
+		_, updateLog, checkLog, _, _ := setupClaudeUpdateRig(t, "2.1.335", "2.1.358")
+		_ = saveProgram("claude", programState{Version: "2.1.335", Rejected: "2.1.357"})
+		useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "2.1.358") })
+		if _, err := New(nil, "").Execute(context.Background(), action.Request{
+			ID: "sched-ok", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		state := readProgram("claude")
+		if linkTarget(t) != "2.1.358" || state.Version != "2.1.358" || state.Verdict != "passed" || state.Rejected != "" || !state.AutoUpdate {
+			t.Fatalf("green state=%+v link=%s", state, linkTarget(t))
+		}
+		if readLines(updateLog) != 1 || readLines(checkLog) != 1 {
+			t.Fatalf("updates=%d checks=%d", readLines(updateLog), readLines(checkLog))
+		}
+	})
+
+	t.Run("red check rolls back rejects skips scheduled retries button and accepts newer", func(t *testing.T) {
+		versionsDir, updateLog, checkLog, reportPath, _ := setupClaudeUpdateRig(t, "2.1.335", "2.1.358")
+		var latest atomic.Value
+		latest.Store("2.1.358")
+		useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, latest.Load().(string)) })
+		putUpdateFile(t, reportPath, `[{"check":"turn","status":"FAIL","detail":"protocol broke","required":true}]`, 0o600)
+		e := New(nil, "")
+
+		// First scheduled run fails, rolls back to 2.1.335, rejects 2.1.358.
+		_, err := e.Execute(context.Background(), action.Request{ID: "sched-red", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true})
+		if err == nil || !strings.Contains(err.Error(), "restored 2.1.335") {
+			t.Fatalf("red err = %v", err)
+		}
+		state := readProgram("claude")
+		if linkTarget(t) != "2.1.335" || state.Version != "2.1.335" || state.Rejected != "2.1.358" || state.CheckedVersion != "2.1.358" || state.Verdict != "failed" {
+			t.Fatalf("after rollback: state=%+v link=%s", state, linkTarget(t))
+		}
+
+		// Second scheduled run skips rejected 2.1.358 without running update or feed check.
+		detail, err := e.Execute(context.Background(), action.Request{ID: "sched-skip", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true})
+		if err != nil || !strings.Contains(detail, "was rejected") || readLines(updateLog) != 1 || readLines(checkLog) != 1 {
+			t.Fatalf("skip rejected: detail=%q err=%v updates=%d checks=%d", detail, err, readLines(updateLog), readLines(checkLog))
+		}
+
+		// Manual button retries rejected 2.1.358 and rolls back again when still red.
+		if _, err := e.Execute(context.Background(), req(action.ClaudeUpdate, "host")); err == nil || linkTarget(t) != "2.1.335" {
+			t.Fatalf("manual retry err=%v link=%s", err, linkTarget(t))
+		}
+		if readLines(updateLog) != 2 || readLines(checkLog) != 2 {
+			t.Fatalf("manual retry did not run: updates=%d checks=%d", readLines(updateLog), readLines(checkLog))
+		}
+
+		// Newer release 2.1.359 after rejected 2.1.358 is installed and clears Rejected.
+		dir := filepath.Dir(reportPath)
+		putUpdateFile(t, filepath.Join(versionsDir, "2.1.359"), fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = --version ]; then echo '2.1.359 (Claude Code)'; exit 0; fi\nexit 0\n"), 0o700)
+		putUpdateFile(t, filepath.Join(dir, "target"), "2.1.359", 0o600)
+		putUpdateFile(t, reportPath, `[{"check":"turn","status":"ok","detail":"ready","required":true}]`, 0o600)
+		latest.Store("2.1.359")
+		if _, err := e.Execute(context.Background(), action.Request{ID: "sched-newer", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true}); err != nil {
+			t.Fatalf("newer release failed: %v", err)
+		}
+		if state = readProgram("claude"); linkTarget(t) != "2.1.359" || state.Version != "2.1.359" || state.Rejected != "" || state.Verdict != "passed" {
+			t.Fatalf("after newer release: state=%+v link=%s", state, linkTarget(t))
+		}
+	})
+
+	t.Run("check launch and blocked failures roll back without rejecting", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, exitCode, report string
+		}{
+			{"launcher exit error", "2", `[]`},
+			{"blocked rate limit report", "0", `[{"check":"turn","status":"FAIL","detail":"You've hit your limit","required":true,"blocked":true}]`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, updateLog, checkLog, reportPath, checkExit := setupClaudeUpdateRig(t, "2.1.335", "2.1.358")
+				useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "2.1.358") })
+				putUpdateFile(t, checkExit, tc.exitCode, 0o600)
+				putUpdateFile(t, reportPath, tc.report, 0o600)
+				e := New(nil, "")
+
+				_, err := e.Execute(context.Background(), action.Request{ID: "sched-nr1", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true})
+				if err == nil || !strings.Contains(err.Error(), "could not run") || !strings.Contains(err.Error(), "restored 2.1.335") {
+					t.Fatalf("err = %v", err)
+				}
+				if state := readProgram("claude"); linkTarget(t) != "2.1.335" || state.Version != "2.1.335" || state.Rejected != "" {
+					t.Fatalf("blocked failure rejected version: state=%+v link=%s", state, linkTarget(t))
+				}
+				// Next scheduled run retries because version was not rejected.
+				putUpdateFile(t, checkExit, "0", 0o600)
+				putUpdateFile(t, reportPath, `[{"check":"turn","status":"ok","detail":"ready","required":true}]`, 0o600)
+				if _, err := e.Execute(context.Background(), action.Request{ID: "sched-nr2", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true}); err != nil {
+					t.Fatalf("retry failed: %v", err)
+				}
+				if readLines(updateLog) != 2 || readLines(checkLog) != 2 || linkTarget(t) != "2.1.358" {
+					t.Fatalf("updates=%d checks=%d link=%s", readLines(updateLog), readLines(checkLog), linkTarget(t))
+				}
+			})
+		}
+	})
+
+	t.Run("missing previous binary skips rollback and reports it", func(t *testing.T) {
+		_, _, _, reportPath, _ := setupClaudeUpdateRig(t, "2.1.335", "2.1.358")
+		useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "2.1.358") })
+		putUpdateFile(t, filepath.Join(filepath.Dir(reportPath), "drop-prev"), "1", 0o600)
+		putUpdateFile(t, reportPath, `[{"check":"turn","status":"FAIL","detail":"protocol broke","required":true}]`, 0o600)
+
+		_, err := New(nil, "").Execute(context.Background(), action.Request{ID: "sched-noprev", Kind: action.ClaudeUpdate, Target: "host", Scheduled: true})
+		if err == nil || !strings.Contains(err.Error(), "could not roll back to 2.1.335") || !strings.Contains(err.Error(), "missing") {
+			t.Fatalf("err = %v", err)
+		}
+		if linkTarget(t) != "2.1.358" {
+			t.Fatalf("symlink moved to missing target: %s", linkTarget(t))
+		}
+		if state := readProgram("claude"); state.Version != "2.1.358" || !strings.Contains(state.Detail, "previous binary") {
+			t.Fatalf("state = %+v", state)
+		}
+	})
 }

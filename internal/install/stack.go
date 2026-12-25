@@ -502,6 +502,19 @@ func (in *Install) timerStep(id, title, service, timer, detail string) *Step {
 	}
 }
 
+// ownsTimer reports whether a manifest entry belongs to the given delivery
+// timer or its service unit.
+func ownsTimer(e Entry, service, timer string) bool {
+	switch Kind(e.Kind) {
+	case Enabled:
+		return e.Target == "user "+timer
+	case UserUnit:
+		base := filepath.Base(e.Target)
+		return base == service || base == timer
+	}
+	return false
+}
+
 // execDiagnosis is why the executor did not come up, by its journal.
 func (in *Install) execDiagnosis(r *Run, cause error) error {
 	journal, _ := r.Exec(Cmd{Argv: []string{"journalctl", "--user", "-u", execService, "-n", "30", "--no-pager"}, Limit: 30 * time.Second})

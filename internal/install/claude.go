@@ -106,6 +106,8 @@ func (claudeAgent) steps(in *Install, at stage) []*Step {
 	switch {
 	case at == stageInstall && in.nativeInstalls():
 		return []*Step{in.claudeInstallStep()}
+	case at == stageUnits:
+		return []*Step{in.claudeTimerStep()}
 	case at == stageWire:
 		return []*Step{in.claudeStep()}
 	}
@@ -120,6 +122,9 @@ func (claudeAgent) plan(s *Survey, at stage) []PlanRow {
 			return []PlanRow{planLine("claude, with Anthropic's native installer", TagNew)}
 		}
 		return nil
+	case stageUnits:
+		return []PlanRow{planLine(claudeTimer+", daily",
+			s.tagOf(filepath.Join(f.Account.Home, ".config", "systemd", "user", claudeTimer)))}
 	case stageWire:
 	default:
 		return nil
@@ -193,7 +198,9 @@ func (claudeAgent) undos() map[Kind]func(*Run, Entry) error {
 	return map[Kind]func(*Run, Entry) error{JSON: undoJSON, MCP: undoMCP}
 }
 
-func (claudeAgent) owns(e Entry) bool { return Kind(e.Kind) == JSON || Kind(e.Kind) == MCP }
+func (claudeAgent) owns(e Entry) bool {
+	return Kind(e.Kind) == JSON || Kind(e.Kind) == MCP || ownsTimer(e, claudeService, claudeTimer)
+}
 
 func (claudeAgent) left(*Removal) []string { return nil }
 
@@ -241,6 +248,15 @@ func (claudeAgent) unwire(rm *Removal, r *Run) error {
 		r.Say(Note, "the manifest holds no claude settings")
 	}
 	return nil
+}
+
+const (
+	claudeService = "aacpanel-claude-update.service"
+	claudeTimer   = "aacpanel-claude-update.timer"
+)
+
+func (in *Install) claudeTimerStep() *Step {
+	return in.timerStep("claude-timer", "Claude update timer", claudeService, claudeTimer, "daily: update and check the feed when AACP_CLAUDE_AUTOUPDATE=1")
 }
 
 // ---- finding claude ----

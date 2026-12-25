@@ -43,6 +43,8 @@ type programState struct {
 	LatestAt       int64             `json:"latestAt,omitempty"`
 	LatestError    string            `json:"latestError,omitempty"`
 	NonNative      bool              `json:"nonNative,omitempty"`
+	AutoUpdate     bool              `json:"autoUpdate,omitempty"`
+	Rejected       string            `json:"rejected,omitempty"`
 	CheckedVersion string            `json:"checkedVersion,omitempty"`
 	Verdict        string            `json:"verdict,omitempty"`
 	Detail         string            `json:"detail,omitempty"`
@@ -157,6 +159,7 @@ func refreshProgram(ctx context.Context, name string) error {
 		}
 		state := readProgram("claude")
 		state.Version, state.At, state.NonNative = version, time.Now().Unix(), !native
+		state.AutoUpdate = native && claudeAutoUpdateEnabled()
 		if !native {
 			state.Latest, state.Channel, state.LatestAt, state.LatestError = "", "", 0, ""
 		}
@@ -178,13 +181,16 @@ func refreshProgram(ctx context.Context, name string) error {
 	return saveProgram(name, state)
 }
 
-func (e *Executor) updateAgent(ctx context.Context, kind action.Kind) (detail string, err error) {
+func (e *Executor) updateAgent(ctx context.Context, req action.Request) (detail string, err error) {
+	if req.Kind == action.ClaudeUpdate && req.Scheduled && !claudeAutoUpdateEnabled() {
+		return "", nil
+	}
 	if !e.updates.TryLock() {
 		return "", errors.New("an agent update is already running")
 	}
 	defer e.updates.Unlock()
 	name := "codex"
-	if kind == action.ClaudeUpdate {
+	if req.Kind == action.ClaudeUpdate {
 		name = "claude"
 	}
 	defer func() {
@@ -192,7 +198,7 @@ func (e *Executor) updateAgent(ctx context.Context, kind action.Kind) (detail st
 		state.UpdateError = ""
 		if err != nil {
 			state.UpdateError = err.Error()
-		} else if kind == action.ClaudeUpdate && state.LatestError != "" {
+		} else if req.Kind == action.ClaudeUpdate && state.LatestError != "" {
 			state.LatestAt = 0
 		}
 		state.At = time.Now().Unix()
@@ -203,15 +209,8 @@ func (e *Executor) updateAgent(ctx context.Context, kind action.Kind) (detail st
 			err = errors.Join(err, refreshErr)
 		}
 	}()
-	if kind == action.ClaudeUpdate {
-		// PATH can hold a contour wrapper; updates belong to the native installation.
-		cmd := exec.CommandContext(ctx, nativeClaude(), "update")
-		cmd.Env = cleanEnv(os.Environ())
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("claude update: %w: %s", err, shortenLines(string(out)))
-		}
-		return e.checkClaude(ctx)
+	if req.Kind == action.ClaudeUpdate {
+		return e.updateClaude(ctx, req.Scheduled)
 	}
 	return e.updateCodex(ctx)
 }
