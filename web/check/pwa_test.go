@@ -51,7 +51,7 @@ func TestUpdateApplyWaitsForTheTakeover(t *testing.T) {
 		{
 			world:       pwaWorld{Name: "the old worker holds the new one back", Waiting: "new", Controller: true, OnSkip: "hold"},
 			told:        []string{"new"},
-			reloadAt:    15000,
+			reloadAt:    16000,
 			reloadBy:    "page",
 			reloadsBy5s: 0,
 			why: "the browser keeps the new worker waiting while the old one has an event in flight; " +
@@ -242,8 +242,8 @@ func TestUpdateAsksTheOldWorkerToLetGo(t *testing.T) {
 		},
 		{
 			world:    pwaWorld{Name: "the old worker is from before the request", Waiting: "new", Controller: true, OnSkip: "hold"},
-			sent:     []string{"SKIP_WAITING to new", "RELEASE to old"},
-			reloadAt: 15000,
+			sent:     []string{"SKIP_WAITING to new", "RELEASE to old", "INFLIGHT to old"},
+			reloadAt: 16000,
 			reloadBy: "page",
 			why: "a worker that does not know the request ignores it, and the page goes the way it went " +
 				"before: it waits the grace out and reloads",
@@ -336,6 +336,56 @@ func TestStuckUpdateComesWithWhatHoldsIt(t *testing.T) {
 	}
 }
 
+// Reloading cancels this page's requests. The next load must name what was
+// held before that reload, even if the worker has nothing left to report.
+func TestStuckUpdateKeepsTheSnapshotFromBeforeTheReload(t *testing.T) {
+	cases := []struct {
+		name  string
+		knows bool
+		live  []liveRequest
+		held  string
+		late  bool
+	}{
+		{"a request cancelled by the reload", true, []liveRequest{{Path: "/api/plugins/icons/probe?token=private#detail", Secs: 21}}, `[{"path":"/api/plugins/icons/probe","secs":21}]`, false},
+		{"no request before the reload", true, []liveRequest{}, `[]`, false},
+		{"a worker that cannot answer", false, nil, `null`, false},
+		{"the toast host mounts after registration", true, []liveRequest{{Path: "/api/plugins/instances", Secs: 8}}, `[{"path":"/api/plugins/instances","secs":8}]`, true},
+	}
+	var worlds []pwaWorld
+	for _, c := range cases {
+		worlds = append(worlds, pwaWorld{
+			Name: c.name, Waiting: "new", Controller: true, OnSkip: "hold", Knows: c.knows, Live: c.live,
+			Again: &pwaWorld{Name: c.name + ", quiet after reload", Waiting: "new", Controller: true, OnSkip: "hold", Knows: true, LateWatch: c.late},
+		})
+	}
+	got := runPWA(t, worlds)
+	for i, c := range cases {
+		r := got[i]
+		if r.Again == nil || !r.Again.Arrival.Stuck || string(r.Again.Arrival.Held) != c.held {
+			t.Errorf("%s: the next load did not show the pre-reload snapshot %s: %+v", c.name, c.held, r.Again)
+		}
+		if strings.Contains(string(r.Mark), "private") || strings.Contains(string(r.Mark), "detail") {
+			t.Errorf("%s: the stored note contains a query or fragment: %s", c.name, r.Mark)
+		}
+		if r.Again != nil && string(r.Again.Held) != c.held {
+			t.Errorf("%s: a repeated tap replaced the pre-reload snapshot with %s", c.name, r.Again.Held)
+		}
+	}
+}
+
+func TestAControllerChangeWinsOverTheStuckSnapshot(t *testing.T) {
+	got := runPWA(t, []pwaWorld{{
+		Name: "the worker takes over while the old one is being asked", Waiting: "new", Controller: true, OnSkip: "hold", ChangeAt: 15500,
+	}})[0]
+	if got.Reloads != 1 || got.ReloadAt != 15500 || got.ReloadBy != "controllerchange" || got.Stuck {
+		t.Fatalf("the controller changed during the diagnostic question: %+v; expected one takeover reload", got)
+	}
+	var mark struct{ Why string }
+	if err := json.Unmarshal(got.Mark, &mark); err != nil || mark.Why != "takeover" {
+		t.Errorf("the late diagnostic answer overwrote the successful takeover: %s (%v)", got.Mark, err)
+	}
+}
+
 // pwaWorld is the state of the registration when the banner is tapped.
 // Waiting and Installing name workers at the registration; Announced names a
 // worker the banner was shown for that a newer one has since replaced. OnSkip
@@ -358,6 +408,8 @@ type pwaWorld struct {
 	NoStorage  bool          `json:"noStorage"`
 	Knows      bool          `json:"knows"`
 	Live       []liveRequest `json:"live"`
+	LateWatch  bool          `json:"lateWatch"`
+	ChangeAt   int           `json:"changeAt"`
 	Again      *pwaWorld     `json:"again,omitempty"`
 }
 
@@ -378,7 +430,12 @@ type pwaRun struct {
 	Stuck       bool            `json:"stuck"`
 	Sent        []string        `json:"sent"`
 	Held        json.RawMessage `json:"held"`
-	Again       *pwaRun         `json:"again"`
+	Mark        json.RawMessage `json:"mark"`
+	Arrival     struct {
+		Stuck bool            `json:"stuck"`
+		Held  json.RawMessage `json:"held"`
+	} `json:"arrival"`
+	Again *pwaRun `json:"again"`
 }
 
 func runPWA(t *testing.T, worlds []pwaWorld) []pwaRun {
@@ -519,7 +576,8 @@ for (const top of worlds) {
         }
 
         const pwa = await import(` + "`" + `${` + jsString("file://"+bundle) + `}?w=${encodeURIComponent(world.name)}&n=${++loaded}` + "`" + `);
-        pwa.watchStuck((what) => { stuck = true; held = what; });
+        const watch = () => pwa.watchStuck((what) => { stuck = true; held = what; });
+        if (!world.lateWatch) watch();
         if (world.announced) {
             // The banner was shown for this worker; a newer one has replaced it since.
             const stale = worker(world.announced, "installed");
@@ -535,15 +593,21 @@ for (const top of worlds) {
             setTimeout(() => { registration.installing = null; registration.waiting = next; next.set("installed"); }, 500);
         }
         await pwa.register(() => {});
+        if (world.lateWatch) watch();
         // The first worker has taken the page over by the time the banner is tapped.
         if (!world.controller) sw.controller = old;
 
+        const arrival = { stuck, held };
+        stuck = false;
+        held = "none";
+        if (world.changeAt) setTimeout(() => { changed = true; fire("controllerchange"); }, world.changeAt);
         pwa.apply();
         await flush();
         await advance(base + 5000);
         const reloadsBy5s = reloads;
         await advance(base + 20000);
-        return { told, reloadAt, reloadBy, reloadsBy5s, reloads, stuck, sent, held, again: null };
+        return { told, reloadAt, reloadBy, reloadsBy5s, reloads, stuck, sent, held, arrival,
+                 mark: JSON.parse(store.get("aacpanel:self-reload") || "null"), again: null };
     };
 
     const run = await round(top);

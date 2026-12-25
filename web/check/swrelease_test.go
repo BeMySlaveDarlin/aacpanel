@@ -34,6 +34,9 @@ type liveRequest struct {
 const releaseWorld = `
 const ORIGIN = "https://panel.example";
 const NEAR = "http://127.0.0.1:8777";
+let elapsed = 0;
+const clock = Date.now.bind(Date);
+Date.now = () => clock() + elapsed;
 const boot = new Function("self", "caches", "fetch", WORKER);
 const handlers = {};
 const self = {
@@ -127,6 +130,9 @@ const before = tell({ type: "INFLIGHT" }).live;
 const released = tell({ type: "RELEASE" }).released;
 await settle();
 const after = tell({ type: "INFLIGHT" }).live;
+
+// No takeover came: the bounded handover ends and ordinary reads resume.
+elapsed += 21000;
 
 // What must leave nothing behind: an answer read to the end, one without a
 // body, code the nearest panel refused, and an answer the page walked away from.

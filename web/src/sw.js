@@ -58,7 +58,13 @@ self.addEventListener("message", (event) => {
     // one back for as long as this one still streams an answer. Every request
     // still out is cut, the answer already on its way to a page with it, and
     // the page is told what was cut.
-    if (type === "RELEASE") reply(event, { released: release() });
+    if (type === "RELEASE") {
+        reply(event, { released: release() });
+        // An idle worker can restart for a queued fetch and forget the
+        // handover. Keep it alive while cancelled events and queued fetches
+        // settle, so those fetches see the bypass before activation.
+        event.waitUntil(new Promise((done) => setTimeout(done, RELEASE_SETTLE_MS)));
+    }
     // What this worker has out right now. An update that does not install has
     // to be explained on a phone, and nothing else there can see the worker.
     if (type === "INFLIGHT") reply(event, { live: listed() });
@@ -197,6 +203,7 @@ async function show(client, url) {
 }
 
 self.addEventListener("fetch", (event) => {
+    if (Date.now() < releasedUntil) return;
     const request = event.request;
     if (request.method !== "GET") return;
 
@@ -234,6 +241,13 @@ function isShellAsset(pathname) {
 
 const NET_MS = 5000;
 
+// Every window shares this worker, but only the updating page hushes its API.
+// New requests go straight to the browser until the takeover has had its grace
+// and diagnostic wait. Caching returns if the new worker cannot take over.
+const RELEASE_MS = 20000;
+const RELEASE_SETTLE_MS = 100;
+let releasedUntil = 0;
+
 // The requests the worker has out on the page's behalf, each from the moment
 // it is sent until the page has had its body to the end, or it failed. The
 // browser keeps a new worker waiting for as long as the old one streams an
@@ -246,6 +260,8 @@ const sent = new WeakMap();
 // among the live ones until its answer is handed on or given up. ms bounds the
 // wait for the answer to begin; its body takes as long as it takes.
 async function fetchWithin(request, ms = NET_MS) {
+    // A fetch event may still be waiting for its cache when RELEASE arrives.
+    if (Date.now() < releasedUntil) throw new DOMException("The worker is handing over", "AbortError");
     const entry = { path: new URL(request.url).pathname, since: Date.now(), ctl: new AbortController() };
     live.add(entry);
     const timer = Number.isFinite(ms) ? setTimeout(() => entry.ctl.abort(), ms) : null;
@@ -307,6 +323,7 @@ function listed() {
 
 // release cuts every request still out and says which they were.
 function release() {
+    releasedUntil = Date.now() + RELEASE_MS;
     const cut = listed();
     for (const entry of live) entry.ctl.abort();
     return cut;

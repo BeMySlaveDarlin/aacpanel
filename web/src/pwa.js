@@ -9,6 +9,7 @@ let applying = null;
 let asked = false;
 let installPrompt = null;
 let stuck = null;
+let stuckNotice = null;
 
 // A worker told to take over usually does so within a second. The browser
 // holds it back for as long as the old worker has an event in flight — an
@@ -60,7 +61,13 @@ export async function register(onUpdate) {
         onUpdate();
     };
 
-    if (registration.waiting && navigator.serviceWorker.controller) announce(registration.waiting);
+    if (registration.waiting && navigator.serviceWorker.controller) {
+        announce(registration.waiting);
+        const mark = read();
+        if (mark && mark.why === "grace" && Date.now() - mark.at < loopWindow && Object.hasOwn(mark, "held")) {
+            reportStuck(mark.held);
+        }
+    }
     // Nothing is waiting: the page came up on the version it will run, so the
     // reload that brought it here did its job and is no circle to break.
     else forget();
@@ -119,7 +126,7 @@ async function takeOver() {
             const left = deadline - Date.now();
             const state = left > 0 ? await nextState(worker, left) : null;
             if (state === null) {
-                reload("grace");
+                await reload("grace");
                 return;
             }
             // "installed": the worker finished installing and is told next round.
@@ -176,16 +183,22 @@ function after(ms) {
 
 // reload sends the page for a reload and leaves the reason behind. A page
 // that came back from its own reload over the same reason gains nothing by
-// turning the round again, so it stays where it is and says so instead, with
-// what the old worker still has out when it can tell.
-function reload(why) {
+// turning the round again, so it stays where it is and says so instead, using
+// the snapshot from before that reload when available.
+async function reload(why) {
     if (reloading) return;
     const mark = read();
     if (mark && mark.why === why && Date.now() - mark.at < loopWindow) {
-        if (stuck) holding().then(stuck);
+        const held = why === "grace" && Object.hasOwn(mark, "held") ? mark.held : await holding();
+        if (!reloading) reportStuck(held);
         return;
     }
-    write({ why, at: Date.now() });
+    // A reload cancels this page's requests: asking afterwards would name a
+    // quiet worker instead of the one that held the update back.
+    const held = why === "grace" ? await holding() : undefined;
+    // A controllerchange can win while the diagnostic question is in flight.
+    if (reloading) return;
+    write({ why, at: Date.now(), ...(why === "grace" ? { held } : {}) });
     reloading = true;
     location.reload();
 }
@@ -213,6 +226,7 @@ function write(mark) {
 }
 
 function forget() {
+    stuckNotice = null;
     try {
         sessionStorage.removeItem(markKey);
     } catch {
@@ -220,11 +234,17 @@ function forget() {
     }
 }
 
-// watchStuck hands the page the news that an update is not installing: the
-// page has already come back from a reload over this one and will not turn
-// the same round again. The news comes with what holding found.
+// A returned page shows the snapshot even if its toast host mounts after
+// registration. A repeated tap keeps that snapshot instead of asking a worker
+// whose requests the reload may already have cancelled.
 export function watchStuck(onStuck) {
     stuck = onStuck;
+    if (stuckNotice) stuck(stuckNotice.held);
+}
+
+function reportStuck(held) {
+    stuckNotice = { held };
+    if (stuck) stuck(held);
 }
 
 // holding names as many requests as a line of the note has room for, and
@@ -240,7 +260,10 @@ const heldWait = 1000;
 async function holding() {
     const answer = await ask("INFLIGHT", heldWait);
     if (!answer || !Array.isArray(answer.live)) return null;
-    return answer.live.sort((a, b) => b.secs - a.secs).slice(0, heldShown);
+    return answer.live
+        .filter((r) => r && typeof r.path === "string" && Number.isFinite(r.secs))
+        .sort((a, b) => b.secs - a.secs).slice(0, heldShown)
+        .map((r) => ({ path: r.path.split(/[?#]/)[0], secs: r.secs }));
 }
 
 export function watchInstall(onChange) {

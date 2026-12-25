@@ -170,7 +170,7 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 	script := takeoverScript(t, old == "silent" || old == "answers")
 	workers := map[int64]string{2: builtWorkerAs(t, "v2")}
 	switch old {
-	case "takeover", "asking", "pictures":
+	case "takeover", "asking", "pictures", "plugins", "plugins-peer":
 		workers[1] = builtWorkerAs(t, "v1")
 	default:
 		workers[1] = fmt.Sprintf(heldWorker, old == "answers")
@@ -268,6 +268,33 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 		_, _ = w.Write(tile)
 	}
 	nearMux.HandleFunc("/api/chat/image", picture)
+	var icons, pages, views, peers atomic.Int64
+	nearMux.HandleFunc("/api/plugins/instances", func(w http.ResponseWriter, r *http.Request) {
+		if cors(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"instances":[{"id":"probe","pluginId":"probe","pluginName":"Probe","iconUrl":"/api/plugins/icons/probe","hasChip":true,"chip":{"updatedAt":%q,"segments":[{"value":"1","view":"summary"}]}}]}`, time.Now().UTC().Format(time.RFC3339Nano))
+	})
+	view := func(w http.ResponseWriter, r *http.Request) {
+		if cors(w, r) {
+			return
+		}
+		views.Add(1)
+		if r.URL.Query().Get("client") == "other" {
+			peers.Add(1)
+		}
+		select {
+		case <-time.After(600 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		case <-quit:
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"ok":true,"data":{"value":1}}`)
+	}
+	nearMux.HandleFunc("/api/plugins/instances/probe/views/summary", view)
 	near := httptest.NewServer(nearMux)
 
 	homeMux := http.NewServeMux()
@@ -294,11 +321,36 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 	})
 	homeMux.HandleFunc("/seen", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"streams":%d,"slow":%d,"polls":%d,"drawing":%d}`,
-			streams.Load(), slow.Load(), polls.Load(), drawing.Load())
+		fmt.Fprintf(w, `{"streams":%d,"slow":%d,"polls":%d,"drawing":%d,"icons":%d,"pages":%d,"views":%d,"peers":%d}`,
+			streams.Load(), slow.Load(), polls.Load(), drawing.Load(), icons.Load(), pages.Load(), views.Load(), peers.Load())
 	})
 	homeMux.HandleFunc("/dist/stall.js", stall)
 	homeMux.HandleFunc("/api/chat/image", picture)
+	homeMux.HandleFunc("/api/plugins/icons/probe", func(w http.ResponseWriter, r *http.Request) {
+		icons.Add(1)
+		picture(w, r)
+	})
+	homeMux.HandleFunc("/api/plugins/instances/probe/pages/summary", func(w http.ResponseWriter, r *http.Request) {
+		pages.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		w.Header().Set("Content-Security-Policy", "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'")
+		fmt.Fprint(w, `<!doctype html><script>
+setInterval(() => parent.postMessage({jsonrpc:"2.0",id:Date.now(),method:"tools/call",params:{name:"summary",arguments:{}}}, "*"), 200);
+</script>`)
+	})
+	homeMux.HandleFunc("/api/plugins/instances/probe/views/summary", view)
+	homeMux.HandleFunc("/companion", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html><script type="module">
+addEventListener("load", () => {
+(async () => {
+await navigator.serviceWorker.ready;
+while (!navigator.serviceWorker.controller) await new Promise(r => setTimeout(r, 25));
+for (;;) await fetch("/api/plugins/instances/probe/views/summary?client=other").then(r => r.text()).catch(() => {});
+})();
+}, { once: true });
+</script>`)
+	})
 	home := httptest.NewServer(homeMux)
 	defer func() {
 		close(quit)
@@ -343,6 +395,30 @@ func followTakeover(chrome, url string) (json.RawMessage, error) {
 		return nil, err
 	}
 	defer closeTab()
+	if strings.Contains(url, "old=plugins-peer&") {
+		raw, err := b.call(ctx, session, "Target.getTargetInfo", map[string]any{})
+		if err != nil {
+			return nil, err
+		}
+		var target struct {
+			TargetInfo struct {
+				BrowserContextID string `json:"browserContextId"`
+			} `json:"targetInfo"`
+		}
+		if err := json.Unmarshal(raw, &target); err != nil {
+			return nil, err
+		}
+		// The shared-context helper clears storage for an HTTP URL. Open a
+		// blank tab first so the second client keeps the first one's worker.
+		peer, closePeer, err := b.openInContext(ctx, target.TargetInfo.BrowserContextID, "about:blank", phoneScreen, false)
+		if err != nil {
+			return nil, err
+		}
+		defer closePeer()
+		if _, err := b.call(ctx, peer, "Page.navigate", map[string]any{"url": strings.Split(url, "/app?")[0] + "/companion"}); err != nil {
+			return nil, err
+		}
+	}
 	for {
 		raw, err := b.call(ctx, session, "Runtime.evaluate", map[string]any{"expression": "window.result", "returnByValue": true})
 		if err == nil {
@@ -430,6 +506,20 @@ func TestAnUpdateTakesOverAFeedLoadingPictures(t *testing.T) {
 	}
 	if got.AfterTap > 10000 {
 		t.Errorf("the new version came up %d ms after the tap: the takeover waited on the old worker", got.AfterTap)
+	}
+}
+
+func TestAnUpdateTakesOverPluginsAndAnotherClient(t *testing.T) {
+	for _, scene := range []string{"plugins", "plugins-peer"} {
+		t.Run(scene, func(t *testing.T) {
+			got := runTakeover(t, scene)
+			if !got.Reloaded || got.Version != "v2" || got.Why != "takeover" || got.Reloads != 1 {
+				t.Errorf("one tap with the feed, chips, icons and sandbox came back as %+v; expected one reload under v2 after takeover", got)
+			}
+			if got.AfterTap > 10000 {
+				t.Errorf("the new version came up %d ms after the tap: the takeover waited on the old worker", got.AfterTap)
+			}
+		})
 	}
 }
 

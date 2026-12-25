@@ -63,10 +63,9 @@ function Shell() {
     `;
 }
 
-// The page refuses to reload itself a second time over an update that is not
-// installing, and nothing on the screen changes by itself then. UpdateStuck
-// says so once and gives the banner its button back: the tap is the person's
-// to repeat, or to leave until the application is opened anew.
+// A grace reload that returned to the waiting worker brings its diagnostic
+// snapshot with it. A refused repeat reports the same failure and gives the
+// banner its button back: another tap is the person's to make.
 export function UpdateStuck({ onStuck }) {
     const toast = useToast();
 
@@ -81,7 +80,7 @@ export function UpdateStuck({ onStuck }) {
 }
 
 // stuckWhy is the line under the note. A phone has no developer tools, so
-// what the old worker still has out is the one clue to what holds the update;
+// what the old worker had out before the reload is the clue to what held it;
 // a worker that cannot tell leaves the line as it was rather than guessed at.
 function stuckWhy(held) {
     if (!held) return "a reload brought the page back to the same version";

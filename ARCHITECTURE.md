@@ -4968,6 +4968,22 @@ The panel installs as a PWA. The service worker goes to the network with a cap
 and falls back to the cache: an address whose packets do not get through but are
 dropped would otherwise hang the app on the logo forever.
 
+An update tap holds the page's API requests and asks the old worker to release
+its outstanding responses before handing over. While a replacement waits, the
+old worker leaves new requests from every window to the browser and prevents
+fetch events that were waiting on a cache from starting more network work.
+It keeps its release event alive briefly so a queued fetch cannot restart the
+worker and lose the handover state before activation.
+If the takeover fails, this bypass expires and ordinary caching resumes.
+If the takeover grace expires, the page asks that worker for its in-flight
+requests before reloading and keeps
+the snapshot in this tab's session storage. Coming back to a waiting update
+shows that snapshot in a toast without another tap: requests cancelled by the
+reload must not disappear from the explanation. Only URL paths are retained,
+without queries or fragments. A worker that cannot answer leaves the reason
+unknown; a takeover during the bounded diagnostic wait wins over the fallback
+reload. The note does not touch chat drafts.
+
 ---
 
 ## Access

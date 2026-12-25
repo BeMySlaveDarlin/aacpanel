@@ -12,6 +12,9 @@ import { ToastHost } from "../../src/ui/toasts.js";
 import { UpdateStuck } from "../../src/main.js";
 import * as pwa from "../../src/pwa.js";
 import { Shots } from "../../src/screens/chat/shots.js";
+import { useContourChips } from "../../src/data/plugins.js";
+import { PluginStrip } from "../../src/ui/pluginchips.js";
+import { PluginSandboxPage } from "../../src/screens/plugins/sandbox.js";
 
 const params = new URLSearchParams(location.search);
 const NEAR = params.get("near");
@@ -165,6 +168,45 @@ async function pictures() {
     return null;
 }
 
+async function plugins() {
+    let announced = false;
+    const registration = await pwa.register(() => { announced = true; });
+    if (!(await until(() => navigator.serviceWorker.controller, 10000))) return { error: "no worker took the page" };
+    api.install();
+    api.use({ base: NEAR, via: "lan", token: "probe" });
+    pwa.tellEndpoints([NEAR]);
+    await pwa.runningVersion();
+    new EventSource("/api/chat/stream?session=a");
+
+    let pos = 0;
+    function Page({ at }) {
+        const chips = useContourChips(4, "probe");
+        return html`
+            <${PluginStrip} chips=${chips} variant="phone" />
+            <${Shots} shots=${[{ index: 0 }]} session="a" pos=${at} />
+            <img src=${`/api/plugins/icons/probe?round=${at}`} alt="plugin" />
+            <${PluginSandboxPage} instance="probe" inst=${{ id: "probe" }}
+                page=${{ id: "summary", title: "Probe", resource: "ui://probe/summary" }}
+                manifestViews=${[{ id: "summary", tool: "summary" }]} manifestActions=${[]}
+                actionSchemas=${{ summary: {} }} />
+        `;
+    }
+    setInterval(() => render(html`<${Page} at=${++pos} />`, document.getElementById("root")), 100);
+    const busy = await until(async () => {
+        const seen = await (await fetch("/seen")).json();
+        return document.querySelector(".plg-strip") && seen.streams && seen.icons >= 2 && seen.pages &&
+            seen.views && (old !== "plugins-peer" || seen.peers);
+    }, 10000);
+    if (!busy) return { error: "the feed, chips, icons, sandbox or second client never got to asking" };
+
+    await fetch("/bump");
+    await registration.update();
+    if (!(await until(() => announced, 10000))) return { error: "the new version was never offered" };
+    sessionStorage.setItem(noteKey, JSON.stringify({ tapAt: Date.now() }));
+    pwa.apply();
+    return null;
+}
+
 async function afterReload(note) {
     note.reloads = (note.reloads || 0) + 1;
     sessionStorage.setItem(noteKey, JSON.stringify(note));
@@ -179,7 +221,7 @@ async function afterReload(note) {
 }
 
 const note = JSON.parse(sessionStorage.getItem(noteKey) || "null");
-const scenes = { asking, pictures };
+const scenes = { asking, pictures, plugins, "plugins-peer": plugins };
 (note ? afterReload(note) : (scenes[old] || firstLoad)()).then(
     (result) => { if (result) window.result = result; },
     (err) => { window.result = { error: String(err && err.stack || err) }; },
