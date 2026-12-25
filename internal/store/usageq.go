@@ -36,6 +36,21 @@ func (f UsageFilter) zone() (string, error) {
 	return f.Zone, nil
 }
 
+// mapLookupSQL finds the project of the map for a directory d.dir.
+const mapLookupSQL = `
+	  LEFT JOIN LATERAL (
+	       SELECT p.name AS project,
+	              CASE WHEN btrim(p.session_name) <> '' THEN btrim(p.session_name)
+	                   ELSE regexp_replace(rtrim(p.path, '/'), '^.*/', '') END AS project_session,
+	              g.name AS grp, g.id AS grp_id, p.path AS path
+	         FROM profile_projects p
+	         JOIN profile_groups g ON g.id = p.group_id
+	         JOIN profiles pr ON pr.id = g.profile_id
+	        WHERE d.dir = p.path OR d.dir LIKE p.path || '/%'
+	        ORDER BY length(p.path) DESC, length(pr.prefix) DESC, pr.sort, p.id
+	        LIMIT 1
+	  ) m ON true`
+
 // A session is placed on the map by its directory. The contour it carries is
 // the name the machine gives the account — the directory of its configuration,
 // as the wrapper registry spells it — while a profile of the map carries the
@@ -53,19 +68,7 @@ const sessionCTE = `
 		SELECT s.session_id, s.contour, s.agent, s.cwd, s.started_at, s.ended_at,
 		       m.project, m.project_session, m.grp, m.grp_id, m.path
 		  FROM usage_sessions s
-		  CROSS JOIN LATERAL (SELECT coalesce(nullif(s.checkout, ''), s.cwd) AS dir) d
-		  LEFT JOIN LATERAL (
-		       SELECT p.name AS project,
-		              CASE WHEN btrim(p.session_name) <> '' THEN btrim(p.session_name)
-		                   ELSE regexp_replace(rtrim(p.path, '/'), '^.*/', '') END AS project_session,
-		              g.name AS grp, g.id AS grp_id, p.path AS path
-		         FROM profile_projects p
-		         JOIN profile_groups g ON g.id = p.group_id
-		         JOIN profiles pr ON pr.id = g.profile_id
-		        WHERE d.dir = p.path OR d.dir LIKE p.path || '/%'
-		        ORDER BY length(p.path) DESC, length(pr.prefix) DESC, pr.sort, p.id
-		        LIMIT 1
-		  ) m ON true
+		  CROSS JOIN LATERAL (SELECT coalesce(nullif(s.checkout, ''), s.cwd) AS dir) d` + mapLookupSQL + `
 		 WHERE (cardinality($3::text[]) = 0 OR s.contour = ANY($3))
 		   AND ($4 = '' OR m.grp_id::text = $4)
 		   AND ($5 = '' OR m.path = $5)
@@ -78,19 +81,17 @@ const sessionCTE = `
 // hour, and an hour it ran on two accounts counts for both, since the hour is
 // the finest the tokens are told by. A conversation that went on on another
 // account keeps its hours of before with the old one. alias names the table
-// of hours the query reads.
-func onAccount(alias string) string {
-	return `
-		   AND ($8::int = 0 OR EXISTS (SELECT 1 FROM account_spans a
-		        WHERE a.account_id = $8 AND a.conversation = ` + alias + `.session_id::text
-		          AND a.since < ` + alias + `.bucket + interval '1 hour' AND a.until > ` + alias + `.bucket))`
-}
-
-func (f UsageFilter) args() []any {
-	if f.empty() {
-		return []any{f.From.UTC(), f.To.UTC()}
+// of hours the query reads. Omitting the clause when Account is zero lets
+// Postgres de-correlate EXISTS into a semi-join when Account is set.
+func (f UsageFilter) onAccount(alias string, param int) string {
+	if f.Account == 0 {
+		return ""
 	}
-	return f.mapArgs()
+	return fmt.Sprintf(`
+		   AND EXISTS (SELECT 1 FROM account_spans a
+		        WHERE a.account_id = $%d AND a.conversation = %s.session_id::text
+		          AND a.since < %s.bucket + interval '1 hour' AND a.until > %s.bucket)`,
+		param, alias, alias, alias)
 }
 
 func (f UsageFilter) mapArgs() []any {
@@ -98,20 +99,45 @@ func (f UsageFilter) mapArgs() []any {
 	if contours == nil {
 		contours = []string{}
 	}
-	return []any{f.From.UTC(), f.To.UTC(), contours, f.Group, f.Project, f.Outside, f.Session, f.Account}
-}
-
-func (f UsageFilter) empty() bool {
-	return len(f.Contours) == 0 && f.Group == "" && f.Project == "" && !f.Outside && f.Session == "" && f.Account == 0
-}
-
-// hours is the condition onAccount puts on the hours a filtered query reads,
-// none for a query of everything.
-func (f UsageFilter) hours(alias string) string {
-	if f.empty() {
-		return ""
+	args := []any{f.From.UTC(), f.To.UTC(), contours, f.Group, f.Project, f.Outside, f.Session}
+	if f.Account != 0 {
+		args = append(args, f.Account)
 	}
-	return onAccount(alias)
+	return args
+}
+
+func (f UsageFilter) needsMap() bool {
+	return f.Group != "" || f.Project != "" || f.Outside
+}
+
+func (f UsageFilter) hourFilters(alias string, args []any) (string, []any) {
+	where := alias + ".bucket >= $1 AND " + alias + ".bucket < $2"
+	if f.Session != "" {
+		args = append(args, f.Session)
+		where += fmt.Sprintf(" AND %s.session_id::text = $%d", alias, len(args))
+	}
+	if f.Account != 0 {
+		args = append(args, f.Account)
+		where += f.onAccount(alias, len(args))
+	}
+	return where, args
+}
+
+// scope avoids attaching the map LATERAL lookup when no group, project or
+// outside filter is active, while keeping contour, session and account filters.
+func (f UsageFilter) scope(table, alias string) (cte, from, where string, args []any) {
+	if f.needsMap() {
+		return sessionCTE, table + " " + alias + " JOIN sess ON sess.session_id = " + alias + ".session_id",
+			alias + ".bucket >= $1 AND " + alias + ".bucket < $2" + f.onAccount(alias, 8), f.mapArgs()
+	}
+	where, args = f.hourFilters(alias, []any{f.From.UTC(), f.To.UTC()})
+	from = table + " " + alias
+	if len(f.Contours) > 0 {
+		args = append(args, f.Contours)
+		from += " JOIN usage_sessions s ON s.session_id = " + alias + ".session_id"
+		where += fmt.Sprintf(" AND s.contour = ANY($%d)", len(args))
+	}
+	return "", from, where, args
 }
 
 func planEachTime(args []any) []any {
@@ -180,16 +206,17 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 	if err != nil {
 		return out, err
 	}
-	head, from := "WITH span AS (", "usage_1h u"
-	if !f.empty() {
-		head, from = "WITH"+sessionCTE+", span AS (", "usage_1h u JOIN sess ON sess.session_id = u.session_id"
+	cte, from, where, args := f.scope("usage_1h", "u")
+	head := "WITH span AS ("
+	if cte != "" {
+		head = "WITH" + cte + ", span AS ("
 	}
 	row := pool.QueryRow(ctx, head+`
 			SELECT u.session_id, u.agent, u.agent_kind, u.answers, u.input_tokens,
 			       u.output_tokens, u.cache_read, u.cache_creation, u.cache_1h,
 			       u.cache_5m, u.thinking, u.latency_ms_sum, u.latency_ms_max
 			  FROM `+from+`
-			 WHERE u.bucket >= $1 AND u.bucket < $2`+f.hours("u")+`
+			 WHERE `+where+`
 		)
 		SELECT coalesce(sum(u.answers), 0)::bigint,
 		       coalesce(sum(u.input_tokens), 0)::bigint,
@@ -209,7 +236,7 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 		                FILTER (WHERE u.agent <> ''), 0)::bigint,
 		       coalesce(sum(u.latency_ms_sum), 0)::bigint,
 		       coalesce(max(u.latency_ms_max), 0)::bigint
-		  FROM span u`, planEachTime(f.args())...)
+		  FROM span u`, planEachTime(args)...)
 	t := &out.UsageTotals
 	if err := row.Scan(&t.Answers, &t.Input, &t.Output, &t.CacheRead, &t.CacheCreation,
 		&t.Cache1h, &t.Cache5m, &t.Thinking, &t.Inbound,
@@ -221,13 +248,13 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 	row = pool.QueryRow(ctx, head+`
 			SELECT u.session_id, u.agent, u.agent_kind
 			  FROM `+from+`
-			 WHERE u.bucket >= $1 AND u.bucket < $2`+f.hours("u")+`
+			 WHERE `+where+`
 			 GROUP BY 1, 2, 3
 		)
 		SELECT count(DISTINCT session_id)::bigint,
 		       count(DISTINCT agent) FILTER (WHERE agent <> '')::bigint,
 		       count(DISTINCT agent_kind) FILTER (WHERE agent_kind <> '')::bigint
-		  FROM span`, planEachTime(f.args())...)
+		  FROM span`, planEachTime(args)...)
 	if err := row.Scan(&out.Sessions, &out.Agents, &out.Kinds); err != nil {
 		return out, fmt.Errorf("subagent fan-out: %w", Unavailable(err))
 	}
@@ -238,11 +265,10 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 		out.LatencyAvgMS /= t.Answers
 	}
 
-	events := "usage_events_1h e"
+	cte2, events, where2, args2 := f.scope("usage_events_1h", "e")
 	head2 := ""
-	if !f.empty() {
-		head2 = "WITH" + sessionCTE + " "
-		events = "usage_events_1h e JOIN sess ON sess.session_id = e.session_id"
+	if cte2 != "" {
+		head2 = "WITH" + cte2 + " "
 	}
 	row = pool.QueryRow(ctx, head2+`
 		SELECT coalesce(sum(e.compacts), 0)::bigint,
@@ -250,7 +276,7 @@ func (s *Store) UsageSummaryFor(ctx context.Context, f UsageFilter) (UsageSummar
 		       coalesce(sum(e.api_errors), 0)::bigint,
 		       coalesce(sum(e.messages), 0)::bigint
 		  FROM `+events+`
-		 WHERE e.bucket >= $1 AND e.bucket < $2`+f.hours("e"), planEachTime(f.args())...)
+		 WHERE `+where2, planEachTime(args2)...)
 	if err := row.Scan(&out.Compacts, &out.Interrupts, &out.APIErrors, &out.Messages); err != nil {
 		return out, fmt.Errorf("session events: %w", Unavailable(err))
 	}
@@ -274,29 +300,23 @@ func (s *Store) UsageSeriesFor(ctx context.Context, f UsageFilter, step string) 
 		return nil, err
 	}
 
+	cte, from, where, args := f.scope("usage_1h", "u")
 	bucket := "u.bucket"
 	switch step {
 	case "", "hour":
 	case "day":
-		bucket = fmt.Sprintf("date_trunc('day', u.bucket, $%d)", len(f.args())+1)
+		args = append(args, zone)
+		bucket = fmt.Sprintf("date_trunc('day', u.bucket, $%d)", len(args))
 	default:
 		return nil, badRequest("usage: step %q is not understood, it is hour or day", step)
 	}
 
-	args := f.args()
-	if step == "day" {
-		args = append(args, zone)
-	}
-	from := "usage_1h u"
-	if !f.empty() {
-		from = "usage_1h u JOIN sess ON sess.session_id = u.session_id"
-	}
 	query := "SELECT " + bucket + ` AS at, ` + usageSums + `
 		  FROM ` + from + `
-		 WHERE u.bucket >= $1 AND u.bucket < $2` + f.hours("u") + `
+		 WHERE ` + where + `
 		 GROUP BY 1 ORDER BY 1`
-	if !f.empty() {
-		query = "WITH" + sessionCTE + " " + query
+	if cte != "" {
+		query = "WITH" + cte + " " + query
 	}
 
 	rows, err := pool.Query(ctx, query, planEachTime(args)...)
@@ -382,28 +402,70 @@ func (s *Store) UsageBreakdownFor(ctx context.Context, f UsageFilter, by string,
 		limit = 200
 	}
 
-	rows, err := pool.Query(ctx, `
-		WITH`+sessionCTE+`,
-		per AS (
+	perWhere, args := f.hourFilters("u", []any{f.From.UTC(), f.To.UTC()})
+	contourCond := ""
+	if len(f.Contours) > 0 {
+		args = append(args, f.Contours)
+		contourCond = fmt.Sprintf(" WHERE s.contour = ANY($%d)", len(args))
+	}
+	var middle string
+	if by == UsageByContour && !f.needsMap() {
+		middle = `sess AS (
+			SELECT per.*, s.contour, s.agent, s.cwd,
+			       ''::text AS project, ''::text AS path, ''::text AS project_session
+			  FROM per JOIN usage_sessions s USING (session_id)` + contourCond + `
+		)`
+	} else {
+		mapConds := "true"
+		if f.Group != "" {
+			args = append(args, f.Group)
+			mapConds += fmt.Sprintf(" AND dirs.grp_id::text = $%d", len(args))
+		}
+		if f.Project != "" {
+			args = append(args, f.Project)
+			mapConds += fmt.Sprintf(" AND dirs.path = $%d", len(args))
+		}
+		if f.Outside {
+			mapConds += " AND dirs.project IS NULL"
+		}
+		middle = `scoped AS (
+			SELECT per.*, s.contour, s.agent, s.cwd,
+			       coalesce(nullif(s.checkout, ''), s.cwd) AS dir
+			  FROM per JOIN usage_sessions s USING (session_id)` + contourCond + `
+		),
+		dirs AS (
+			SELECT d.dir, m.project, m.project_session, m.grp, m.grp_id, m.path
+			  FROM (SELECT DISTINCT dir FROM scoped) d` + mapLookupSQL + `
+		),
+		sess AS (
+			SELECT sc.*, dirs.project, dirs.project_session, dirs.grp, dirs.grp_id, dirs.path
+			  FROM scoped sc JOIN dirs ON dirs.dir = sc.dir
+			 WHERE ` + mapConds + `
+		)`
+	}
+	args = append(args, limit)
+	rows, err := pool.Query(ctx, fmt.Sprintf(`
+		WITH per AS (
 			SELECT u.session_id,`+usageSumsAs+`,
 			       coalesce(sum(u.input_tokens + u.cache_read + u.cache_creation)
 			                FILTER (WHERE u.agent <> ''), 0)::bigint AS sub_inbound
 			  FROM usage_1h u
-			 WHERE u.bucket >= $1 AND u.bucket < $2`+onAccount("u")+`
+			 WHERE %s
 			 GROUP BY 1
-		)
+		),
+		%s
 		SELECT `+key+` AS k, min(`+label+`) AS name, min(sess.contour) AS contour,
 		       bool_and(sess.project IS NULL) AS outside,
-		       sum(per.answers)::bigint, sum(per.input)::bigint, sum(per.output)::bigint,
-		       sum(per.cache_read)::bigint, sum(per.cache_creation)::bigint,
-		       sum(per.cache_1h)::bigint, sum(per.cache_5m)::bigint, sum(per.thinking)::bigint,
-		       sum(per.inbound)::bigint,
-		       count(*)::bigint, coalesce(min(sess.path), ''), sum(per.sub_inbound)::bigint,
+		       sum(sess.answers)::bigint, sum(sess.input)::bigint, sum(sess.output)::bigint,
+		       sum(sess.cache_read)::bigint, sum(sess.cache_creation)::bigint,
+		       sum(sess.cache_1h)::bigint, sum(sess.cache_5m)::bigint, sum(sess.thinking)::bigint,
+		       sum(sess.inbound)::bigint,
+		       count(*)::bigint, coalesce(min(sess.path), ''), sum(sess.sub_inbound)::bigint,
 		       min(sess.agent), coalesce(min(sess.project_session), '')
-		  FROM per JOIN sess USING (session_id)
+		  FROM sess
 		 GROUP BY 1
-		 ORDER BY sum(per.inbound) DESC, 1
-		 LIMIT $9`, planEachTime(append(f.mapArgs(), limit))...)
+		 ORDER BY sum(sess.inbound) DESC, 1
+		 LIMIT $%d`, perWhere, middle, len(args)), planEachTime(args)...)
 	if err != nil {
 		return nil, fmt.Errorf("usage breakdown: %w", Unavailable(err))
 	}
@@ -461,18 +523,15 @@ func (s *Store) UsageModelsFor(ctx context.Context, f UsageFilter) ([]UsageModel
 	if err != nil {
 		return nil, err
 	}
-	from := "usage_1h u"
-	if !f.empty() {
-		from = "usage_1h u JOIN sess ON sess.session_id = u.session_id"
-	}
+	cte, from, where, args := f.scope("usage_1h", "u")
 	query := "SELECT u.model," + usageSums + `
 		  FROM ` + from + `
-		 WHERE u.bucket >= $1 AND u.bucket < $2` + f.hours("u") + `
+		 WHERE ` + where + `
 		 GROUP BY 1 ORDER BY sum(u.input_tokens + u.cache_read + u.cache_creation) DESC`
-	if !f.empty() {
-		query = "WITH" + sessionCTE + " " + query
+	if cte != "" {
+		query = "WITH" + cte + " " + query
 	}
-	rows, err := pool.Query(ctx, query, planEachTime(f.args())...)
+	rows, err := pool.Query(ctx, query, planEachTime(args)...)
 	if err != nil {
 		return nil, fmt.Errorf("usage models: %w", Unavailable(err))
 	}
@@ -520,18 +579,15 @@ func (s *Store) UsageToolsFor(ctx context.Context, f UsageFilter, limit int) (Us
 	if limit <= 0 {
 		limit = 5
 	}
-	from := "usage_tools_1h t"
-	if !f.empty() {
-		from = "usage_tools_1h t JOIN sess ON sess.session_id = t.session_id"
-	}
+	cte, from, where, args := f.scope("usage_tools_1h", "t")
 	query := `SELECT t.tool, sum(t.calls)::bigint, sum(t.errors)::bigint
 		  FROM ` + from + `
-		 WHERE t.bucket >= $1 AND t.bucket < $2` + f.hours("t") + `
+		 WHERE ` + where + `
 		 GROUP BY 1 ORDER BY 2 DESC, 1`
-	if !f.empty() {
-		query = "WITH" + sessionCTE + " " + query
+	if cte != "" {
+		query = "WITH" + cte + " " + query
 	}
-	rows, err := pool.Query(ctx, query, planEachTime(f.args())...)
+	rows, err := pool.Query(ctx, query, planEachTime(args)...)
 	if err != nil {
 		return out, fmt.Errorf("usage tools: %w", Unavailable(err))
 	}

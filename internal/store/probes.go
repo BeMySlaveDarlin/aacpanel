@@ -30,8 +30,16 @@ type Check struct {
 	Error     *string `json:"error"`
 }
 
+// probeClockSkew tolerates minor drift between sample writers and the reader
+// while still letting Postgres prune future empty partitions.
+const probeClockSkew = time.Minute
+
 // Probes returns the state of every probe.
 func (s *Store) Probes(ctx context.Context) (out []ProbeState, err error) {
+	return s.probesAt(ctx, time.Now())
+}
+
+func (s *Store) probesAt(ctx context.Context, now time.Time) (out []ProbeState, err error) {
 	defer func() { err = Unavailable(err) }()
 
 	pool, err := s.Pool()
@@ -39,6 +47,7 @@ func (s *Store) Probes(ctx context.Context) (out []ProbeState, err error) {
 		return nil, err
 	}
 
+	// Execute with explicit bounds so future empty partitions are pruned on every run.
 	rows, err := pool.Query(ctx, `
 		WITH recent AS (
 			SELECT r.probe_id, r.ts, r.ok, r.outcome, r.latency_ms, r.error,
@@ -46,21 +55,27 @@ func (s *Store) Probes(ctx context.Context) (out []ProbeState, err error) {
 			       sum(CASE WHEN r.ok THEN 1 ELSE 0 END)
 			           OVER (PARTITION BY r.probe_id ORDER BY r.ts DESC) AS ok_after
 			FROM probe_results r
-			WHERE r.ts >= now() - interval '1 day'
+			WHERE r.ts >= $1 AND r.ts <= $2
+		),
+		summary AS (
+			SELECT probe_id,
+			       max(ts) FILTER (WHERE rn = 1) AS ts,
+			       bool_or(ok) FILTER (WHERE rn = 1) AS ok,
+			       max(outcome) FILTER (WHERE rn = 1) AS outcome,
+			       max(latency_ms) FILTER (WHERE rn = 1) AS latency_ms,
+			       max(error) FILTER (WHERE rn = 1) AS error,
+			       count(*) FILTER (WHERE NOT ok AND ok_after = 0) AS fail_streak,
+			       max(ts) FILTER (WHERE ok) AS last_ok
+			FROM recent
+			GROUP BY probe_id
 		)
 		SELECT p.id, p.name, p.kind, p.target, p.runner, p.enabled, p.interval_sec,
-		       last.ts, last.ok, last.outcome, last.latency_ms, last.error,
-		       coalesce(streak.n, 0), lastok.ts
+		       s.ts, s.ok, s.outcome, s.latency_ms, s.error,
+		       coalesce(s.fail_streak, 0), s.last_ok
 		FROM probes p
-		LEFT JOIN recent last ON last.probe_id = p.id AND last.rn = 1
-		LEFT JOIN LATERAL (
-			SELECT count(*) AS n FROM recent
-			WHERE probe_id = p.id AND NOT ok AND ok_after = 0
-		) streak ON true
-		LEFT JOIN LATERAL (
-			SELECT max(ts) AS ts FROM recent WHERE probe_id = p.id AND ok
-		) lastok ON true
-		ORDER BY p.runner, p.name`)
+		LEFT JOIN summary s ON s.probe_id = p.id
+		ORDER BY p.runner, p.name`,
+		pgx.QueryExecModeExec, now.Add(-24*time.Hour), now.Add(probeClockSkew))
 	if err != nil {
 		return nil, err
 	}

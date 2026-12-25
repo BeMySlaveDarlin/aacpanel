@@ -274,3 +274,146 @@ func TestActiveChainsListATerminalItsStepNoLongerNeedsPG(t *testing.T) {
 			listed[onAgent], listed[onFailure], listed[closed], listed[notStarted])
 	}
 }
+
+func TestActsQueriesEdgeCasesPG(t *testing.T) {
+	s := requestStore(t)
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		convA = "acts-edge-a"
+		convB = "acts-edge-b"
+		convC = "acts-edge-c"
+	)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM acts WHERE conversation = ANY($1) OR peer_conversation = ANY($1)`, []string{convA, convB, convC})
+	})
+
+	blocking := false
+	openDo, err := s.CreateAct(t.Context(), convA, "sess-a", act.Input{Kind: "do", Title: "Open do", Body: act.Body{Steps: "run"}, Blocking: &blocking})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failedChain, err := s.CreateAct(t.Context(), convA, "sess-a", act.Input{Kind: "do", Title: "Failed chain", Blocking: &blocking,
+		Body: act.Body{Chain: []request.Step{{Who: "you", Text: "Step"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE acts SET state='failed' WHERE id=$1`, failedChain.ID); err != nil {
+		t.Fatal(err)
+	}
+	closedDo, err := s.CreateAct(t.Context(), convA, "sess-a", act.Input{Kind: "do", Title: "Closed do", Body: act.Body{Steps: "done"}, Blocking: &blocking})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WithdrawAct(t.Context(), convA, "sess-a", closedDo.ID); err != nil {
+		t.Fatal(err)
+	}
+	otherDo, err := s.CreateAct(t.Context(), convC, "sess-c", act.Input{Kind: "do", Title: "Other do", Body: act.Body{Steps: "other"}, Blocking: &blocking})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimBA, err := s.CreateClaim(t.Context(), convB, "sess-b", "sess-a", convA, "Incoming claim", act.ClaimInput{Expects: "reply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedClaimBA, err := s.CreateClaim(t.Context(), convB, "sess-b", "sess-a", convA, "Closed incoming", act.ClaimInput{Expects: "reply"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := s.LockClaim(t.Context(), closedClaimBA.ID); err != nil {
+		t.Fatal(err)
+	} else if err := lease.FinishClaim(t.Context(), "withdraw", "sess-b"); err != nil {
+		lease.Close(t.Context())
+		t.Fatal(err)
+	}
+
+	if got, err := s.OpenActs(t.Context(), nil); err != nil || len(got) != 0 {
+		t.Fatalf("OpenActs(nil) = (%+v, %v), want empty", got, err)
+	}
+	openA, err := s.OpenActs(t.Context(), []string{convA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(openA) != 2 || openA[0].ID != openDo.ID || openA[1].ID != failedChain.ID {
+		t.Fatalf("OpenActs(convA) = %+v, want [%s %s] (open + failed only, no closed/other/incoming claim)", openA, openDo.ID, failedChain.ID)
+	}
+
+	ofA, err := s.ActsOf(t.Context(), convA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ofA) != 5 {
+		t.Fatalf("ActsOf(convA) returned %d acts, want 5: %+v", len(ofA), ofA)
+	}
+	gotByID := map[string]act.Record{}
+	for _, r := range ofA {
+		gotByID[r.ID] = r
+	}
+	for _, id := range []string{openDo.ID, failedChain.ID, closedDo.ID, claimBA.ID, closedClaimBA.ID} {
+		if _, ok := gotByID[id]; !ok {
+			t.Errorf("ActsOf(convA) missing %s", id)
+		}
+	}
+	if gotByID[otherDo.ID].ID != "" {
+		t.Errorf("ActsOf(convA) leaked other conversation act %s", otherDo.ID)
+	}
+	if !gotByID[claimBA.ID].Incoming || !gotByID[closedClaimBA.ID].Incoming || gotByID[openDo.ID].Incoming {
+		t.Errorf("ActsOf(convA) Incoming flags wrong: claim=%v closedClaim=%v do=%v",
+			gotByID[claimBA.ID].Incoming, gotByID[closedClaimBA.ID].Incoming, gotByID[openDo.ID].Incoming)
+	}
+	for i := 1; i < len(ofA); i++ {
+		if ofA[i].Created.Before(ofA[i-1].Created) || (ofA[i].Created.Equal(ofA[i-1].Created) && ofA[i].ID < ofA[i-1].ID) {
+			t.Errorf("ActsOf(convA) out of order at %d", i)
+		}
+	}
+
+	allClaims, err := s.AllOpenClaims(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundClaim, foundClosed := false, false
+	for _, c := range allClaims {
+		if c.ID == claimBA.ID {
+			foundClaim = true
+		}
+		if c.ID == closedClaimBA.ID {
+			foundClosed = true
+		}
+	}
+	if !foundClaim || foundClosed {
+		t.Fatalf("AllOpenClaims: open=%v closed=%v", foundClaim, foundClosed)
+	}
+
+	sec, err := s.CreateAct(t.Context(), convA, "sess-a", act.Input{Kind: "secret", Title: "Edge secret", Body: act.Body{Name: "acts-edge-secret"}, Blocking: &blocking})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secs, err := s.OpenSecretActs(t.Context(), "acts-edge-secret")
+	if err != nil || len(secs) != 1 || secs[0].ID != sec.ID {
+		t.Fatalf("OpenSecretActs = (%+v, %v), want [%s]", secs, err, sec.ID)
+	}
+	if err := s.AnswerSecrets(t.Context(), "acts-edge-secret", "/tmp/edge"); err != nil {
+		t.Fatal(err)
+	}
+	if secs, err := s.OpenSecretActs(t.Context(), "acts-edge-secret"); err != nil || len(secs) != 0 {
+		t.Fatalf("OpenSecretActs after answer = (%+v, %v), want empty", secs, err)
+	}
+
+	callAt := time.Now().Truncate(time.Second)
+	if err := s.CallAct(t.Context(), convA, "sess-a", callAt, false); err != nil {
+		t.Fatal(err)
+	}
+	if unseen, err := s.UnseenCalls(t.Context()); err != nil || !unseen[convA].Equal(callAt) {
+		t.Fatalf("UnseenCalls = (%v, %v), want %v", unseen[convA], err, callAt)
+	}
+	if err := s.SeeCalls(t.Context(), "sess-a", convA); err != nil {
+		t.Fatal(err)
+	}
+	if unseen, err := s.UnseenCalls(t.Context()); err != nil {
+		t.Fatal(err)
+	} else if _, ok := unseen[convA]; ok {
+		t.Fatalf("UnseenCalls still contains %s after SeeCalls", convA)
+	}
+}

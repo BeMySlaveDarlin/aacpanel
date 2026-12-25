@@ -313,3 +313,66 @@ func TestPanelDidForgetsOldDoings(t *testing.T) {
 		t.Errorf("a stale mark stayed in memory: %v", w.did)
 	}
 }
+
+func TestWatcherReadsAllOpenAlertsAndCertSubjectPG(t *testing.T) {
+	db := sharedDB(t)
+	pool, err := db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, "DELETE FROM alerts")
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	var ruleID int
+	if err := pool.QueryRow(ctx, "SELECT id FROM rules WHERE subject = 'stack.running_pct' LIMIT 1").Scan(&ruleID); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 204 {
+		if _, err := pool.Exec(ctx, `INSERT INTO alerts (rule_id, subject, severity, opened_at, payload)
+			VALUES ($1, $2, 'warning', now() - make_interval(secs => $3), '{}')`,
+			ruleID, "watch-open-"+string(rune('a'+i%26))+"-"+time.Duration(i).String(), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO alerts (rule_id, subject, severity, opened_at, payload)
+		VALUES ($1, 'cert.example.org · abcdef0123456789', 'warning', now() - interval '10 minutes',
+		        '{"subjectName":"cert.example.org","threshold":14,"op":"<=","unit":"days","forSec":10}')`, ruleID); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		if _, err := pool.Exec(ctx, `INSERT INTO alerts (rule_id, subject, severity, closed_at, payload)
+			VALUES ($1, $2, 'info', now() - interval '1 hour', '{}')`,
+			ruleID, "watch-closed-"+time.Duration(i).String()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := newWatcher(&Server{db: db}, nil)
+	var cur notify.World
+	w.readStore(ctx, &cur)
+	if cur.DBErr != "" {
+		t.Fatalf("readStore error: %s", cur.DBErr)
+	}
+	if len(cur.Alerts) != 205 {
+		t.Fatalf("watcher saw %d open alerts, want all 205", len(cur.Alerts))
+	}
+	sawCert := false
+	for _, a := range cur.Alerts {
+		if a.Subject == "cert.example.org" {
+			sawCert = true
+			if a.Threshold != 14 || a.Op != "<=" || a.Unit != "days" || a.ForSec != 10 {
+				t.Errorf("certificate alert payload fields lost: %+v", a)
+			}
+		}
+		if a.Subject == "cert.example.org · abcdef0123456789" {
+			t.Errorf("watcher exposed certificate fingerprint instead of domain: %+v", a)
+		}
+	}
+	if !sawCert {
+		t.Error("watcher did not include certificate alert beyond the 200-row cap")
+	}
+}

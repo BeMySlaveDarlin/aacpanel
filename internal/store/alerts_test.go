@@ -346,3 +346,82 @@ func TestAlertCountsIgnorePagesPG(t *testing.T) {
 		t.Errorf("the badge would show %d, 4 were expected: three on the page and the buried alert", counts.Unread)
 	}
 }
+
+func TestOpenAlertsAndCountsPG(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	s := sharedStore(t)
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := func() { pool.Exec(context.Background(), "DELETE FROM alerts") }
+	cleanup()
+	t.Cleanup(cleanup)
+
+	var ruleID int
+	if err := pool.QueryRow(ctx, "SELECT id FROM rules WHERE subject = 'stack.running_pct' LIMIT 1").Scan(&ruleID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty table: OpenAlerts returns non-nil empty slice and zero counts.
+	if got, err := s.OpenAlerts(ctx); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty OpenAlerts = (%#v, %v), want non-nil empty slice", got, err)
+	}
+	if c, err := s.AlertCounts(ctx); err != nil || c.Open != 0 || c.Unread != 0 {
+		t.Fatalf("empty AlertCounts = (%+v, %v), want zeros", c, err)
+	}
+
+	for i := range 204 {
+		var acked any
+		if i%2 == 0 {
+			acked = time.Now().Add(-time.Duration(i+1) * time.Second)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO alerts (rule_id, subject, severity, acknowledged_at, payload)
+			VALUES ($1, $2, 'warning', $3, '{}')`, ruleID, "open-"+strconv.Itoa(i), acked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO alerts (rule_id, subject, severity, payload)
+		VALUES ($1, 'panel.example.org · deadbeef', 'warning',
+		        '{"subjectName":"panel.example.org","suggest":{"kind":"stack.up","target":"panel"}}')`, ruleID); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50 {
+		if _, err := pool.Exec(ctx, `INSERT INTO alerts (rule_id, subject, severity, closed_at, payload)
+			VALUES ($1, $2, 'info', now() - interval '1 hour', '{}')`, ruleID, "closed-"+strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	open, err := s.OpenAlerts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 205 {
+		t.Fatalf("OpenAlerts returned %d alerts, want all 205 open alerts", len(open))
+	}
+	sawCert := false
+	for _, a := range open {
+		if a.ClosedAt != nil {
+			t.Fatalf("OpenAlerts returned closed alert %s", a.Subject)
+		}
+		if a.Subject == "panel.example.org" {
+			sawCert = true
+			if a.Suggested == nil || a.Suggested.Kind != "stack.up" || a.Suggested.Target != "panel" {
+				t.Errorf("certificate alert suggestion = %+v, want stack.up/panel", a.Suggested)
+			}
+		}
+	}
+	if !sawCert {
+		t.Error("OpenAlerts did not decode subjectName for certificate alert")
+	}
+	counts, err := s.AlertCounts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts.Open != 205 || counts.Unread != 103 {
+		t.Errorf("AlertCounts = %+v, want open=205 unread=103", counts)
+	}
+}

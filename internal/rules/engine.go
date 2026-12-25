@@ -23,6 +23,7 @@ const (
 	stormLimit    = 5
 	stormWindow   = time.Hour
 	checkTimeout  = 30 * time.Second
+	clockSkew     = time.Minute
 )
 
 type how int
@@ -75,7 +76,7 @@ var queries = map[string]query{
 				           OVER (PARTITION BY res.probe_id ORDER BY res.ts DESC) AS ok_after
 				FROM probe_results res
 				JOIN probes p ON p.id = res.probe_id
-				WHERE res.ts >= $1 AND p.enabled
+				WHERE res.ts >= $1 AND res.ts <= $2 AND p.enabled
 			)
 			SELECT subject,
 			       count(*) FILTER (WHERE NOT ok AND ok_after = 0)::float8,
@@ -239,6 +240,10 @@ func (e *Engine) check(ctx context.Context, pool *pgxpool.Pool, hostID int, rule
 }
 
 func measure(ctx context.Context, pool *pgxpool.Pool, hostID int, rule Rule) ([]measurement, error) {
+	return measureAt(ctx, pool, hostID, rule, time.Now())
+}
+
+func measureAt(ctx context.Context, pool *pgxpool.Pool, hostID int, rule Rule, now time.Time) ([]measurement, error) {
 	q, ok := queries[rule.Subject]
 	if !ok {
 		return nil, fmt.Errorf("nothing to measure %q with", rule.Subject)
@@ -249,7 +254,6 @@ func measure(ctx context.Context, pool *pgxpool.Pool, hostID int, rule Rule) ([]
 	if q.window > 0 {
 		window = q.window
 	}
-	now := time.Now()
 
 	var sql string
 	switch {
@@ -262,13 +266,13 @@ func measure(ctx context.Context, pool *pgxpool.Pool, hostID int, rule Rule) ([]
 			       100.0 * count(*) FILTER (WHERE %[2]s AND ts >= $4) / nullif(count(*) FILTER (WHERE ts >= $4), 0),
 			       count(*) FILTER (WHERE ts >= $3), min(ts) FILTER (WHERE ts >= $3)
 			FROM %[3]s
-			WHERE host_id = $1 AND ts >= $2 AND %[1]s IS NOT NULL
+			WHERE host_id = $1 AND ts >= $2 AND ts <= $5 AND %[1]s IS NOT NULL
 			GROUP BY 1`, q.subject, q.running, q.table)
 	default:
 		sql = fmt.Sprintf(`
 			WITH s AS (
 				SELECT %[1]s AS subject, ts, (%[2]s)::float8 AS v
-				FROM %[3]s WHERE host_id = $1 AND ts >= $2
+				FROM %[3]s WHERE host_id = $1 AND ts >= $2 AND ts <= $5
 			)
 			SELECT subject,
 			       min(v) FILTER (WHERE ts >= $3), max(v) FILTER (WHERE ts >= $3),
@@ -278,12 +282,13 @@ func measure(ctx context.Context, pool *pgxpool.Pool, hostID int, rule Rule) ([]
 			FROM s GROUP BY subject`, q.subject, q.value, q.table)
 	}
 
+	// Execute with explicit bounds so future empty partitions are pruned on every run.
 	var rows pgx.Rows
 	var err error
 	if q.sql != "" {
-		rows, err = pool.Query(ctx, sql, now.Add(-window))
+		rows, err = pool.Query(ctx, sql, pgx.QueryExecModeExec, now.Add(-window), now.Add(clockSkew))
 	} else {
-		rows, err = pool.Query(ctx, sql, hostID, now.Add(-window), now.Add(-hold), now.Add(-recoverWindow))
+		rows, err = pool.Query(ctx, sql, pgx.QueryExecModeExec, hostID, now.Add(-window), now.Add(-hold), now.Add(-recoverWindow), now.Add(clockSkew))
 	}
 	if err != nil {
 		return nil, err

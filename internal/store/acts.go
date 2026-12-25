@@ -54,28 +54,35 @@ func (s *Store) CreateAct(ctx context.Context, conversation, session string, inp
 	return readAct(pool.QueryRow(ctx, `INSERT INTO acts (id,conversation,session,kind,blocking,title,body,step,outputs) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+actColumns, hex.EncodeToString(id[:]), conversation, session, input.Kind, *input.Blocking, input.Title, input.Body, step, outputs))
 }
 
-func (s *Store) acts(ctx context.Context, conversations []string, open bool) ([]act.Record, error) {
+func (s *Store) OpenActs(ctx context.Context, conversations []string) ([]act.Record, error) {
 	pool, err := s.Pool()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := pool.Query(ctx, `SELECT `+actColumns+` FROM acts WHERE (conversation=ANY($1) OR (NOT $2 AND peer_conversation=ANY($1))) AND (NOT $2 OR state IN ('open','failed')) ORDER BY created_at,id`, conversations, open)
+	if len(conversations) == 0 {
+		return nil, nil
+	}
+	rows, err := pool.Query(ctx, `SELECT `+actColumns+` FROM acts WHERE conversation=ANY($1) AND state IN ('open','failed') ORDER BY created_at,id`, conversations)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
 }
 
-func (s *Store) OpenActs(ctx context.Context, conversations []string) ([]act.Record, error) {
-	return s.acts(ctx, conversations, true)
-}
-
 func (s *Store) ActsOf(ctx context.Context, conversation string) ([]act.Record, error) {
-	rows, err := s.acts(ctx, []string{conversation}, false)
-	for i := range rows {
-		rows[i].Incoming = rows[i].Kind == "claim" && rows[i].PeerConversation == conversation
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
 	}
-	return rows, err
+	rows, err := pool.Query(ctx, `SELECT `+actColumns+` FROM acts WHERE conversation=$1 OR (kind='claim' AND peer_conversation=$1) ORDER BY created_at,id`, conversation)
+	if err != nil {
+		return nil, err
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
+	for i := range list {
+		list[i].Incoming = list[i].Kind == "claim" && list[i].PeerConversation == conversation
+	}
+	return list, err
 }
 
 func (s *Store) ActByID(ctx context.Context, id string) (act.Record, bool, error) {

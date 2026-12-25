@@ -375,3 +375,122 @@ func TestEnginePG(t *testing.T) {
 		})
 	})
 }
+
+func TestMeasureUpperBoundAndTomorrowPartitionPG(t *testing.T) {
+	dsn := testdb.DSN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	s, err := store.New(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "SELECT ensure_partitions('7 days')"); err != nil {
+		t.Fatal(err)
+	}
+	hostID, err := s.HostID(ctx, "RULES-BOUND-TEST")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var probeID int
+	if err := pool.QueryRow(ctx, `INSERT INTO probes (name, kind, target, interval_sec, timeout_sec, enabled)
+		VALUES ('rules-bound-probe', 'tcp', 'bound.example:443', 60, 5, true) RETURNING id`).Scan(&probeID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), "DELETE FROM probes WHERE id = $1", probeID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM metrics_host_raw WHERE host_id = $1", hostID)
+		_, _ = pool.Exec(context.Background(), "DELETE FROM metrics_container_raw WHERE host_id = $1", hostID)
+	})
+
+	tomorrow := time.Now().UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	// Seed values spanning the hold before beforeMid and up to +15s past midnight (within the 1m skew guard).
+	for _, off := range []time.Duration{-60 * time.Second, -50 * time.Second, -40 * time.Second, -30 * time.Second, -20 * time.Second, -10 * time.Second, 0, 15 * time.Second} {
+		ts := tomorrow.Add(off)
+		if _, err := pool.Exec(ctx, `INSERT INTO metrics_host_raw (ts, host_id, cpu_pct, mem_used, mem_total) VALUES ($1, $2, 95, 1, 2)`, ts, hostID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO metrics_container_raw (ts, host_id, container, state, stack) VALUES ($1, $2, 'c1', 'exited', 'bound-stack')`, ts, hostID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO probe_results (ts, probe_id, ok, latency_ms, outcome) VALUES ($1, $2, false, 10, 'timeout')`, ts, probeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Far-future rows beyond the 1m skew guard must be excluded.
+	farFuture := tomorrow.Add(2 * time.Minute)
+	if _, err := pool.Exec(ctx, `INSERT INTO metrics_host_raw (ts, host_id, cpu_pct, mem_used, mem_total) VALUES ($1, $2, 5, 1, 2)`, farFuture, hostID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO metrics_container_raw (ts, host_id, container, state, stack) VALUES ($1, $2, 'c1', 'running', 'bound-stack')`, farFuture, hostID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO probe_results (ts, probe_id, ok, latency_ms, outcome) VALUES ($1, $2, true, 10, 'ok')`, farFuture, probeID); err != nil {
+		t.Fatal(err)
+	}
+
+	hostRule := Rule{Name: "cpu", Subject: "host.cpu_pct", Op: GT, Threshold: 90, ForSec: 30, Severity: Warning}
+	stackRule := Rule{Name: "stack", Subject: "stack.running_pct", Op: EQ, Threshold: 0, ForSec: 30, Severity: Warning}
+	probeRule := Rule{Name: "probe", Subject: "probe.fail_streak", Op: GE, Threshold: 8, ForSec: 10, Severity: Warning}
+
+	find := func(list []measurement, subject string) (measurement, bool) {
+		for _, m := range list {
+			if m.subject == subject {
+				return m, true
+			}
+		}
+		return measurement{}, false
+	}
+
+	beforeMid := tomorrow.Add(-30 * time.Second)
+	for _, tc := range []struct {
+		rule    Rule
+		subject string
+		wantVal float64
+	}{
+		{hostRule, "host", 95},
+		{stackRule, "bound-stack", 0},
+		{probeRule, "rules-bound-probe", 8},
+	} {
+		list, err := measureAt(ctx, pool, hostID, tc.rule, beforeMid)
+		if err != nil {
+			t.Fatalf("%s before midnight: %v", tc.rule.Subject, err)
+		}
+		got, ok := find(list, tc.subject)
+		if !ok || !got.held || got.last != tc.wantVal {
+			t.Errorf("%s before midnight = (%+v, %v), want held=true last=%v (future +2m row must be excluded)", tc.rule.Subject, got, ok, tc.wantVal)
+		}
+	}
+
+	afterMid := tomorrow.Add(30 * time.Second)
+	list, err := measureAt(ctx, pool, hostID, probeRule, afterMid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := find(list, "rules-bound-probe"); !ok || !got.held || got.last != 8 {
+		t.Errorf("probe.fail_streak after midnight = (%+v, %v), want held=true last=8", got, ok)
+	}
+
+	// Well before tomorrow, tomorrow's rows must not appear at all.
+	if time.Until(tomorrow) > 2*time.Minute {
+		for _, rule := range []Rule{hostRule, stackRule, probeRule} {
+			list, err := measureAt(ctx, pool, hostID, rule, time.Now().UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range list {
+				if m.subject == "host" || m.subject == "bound-stack" || m.subject == "rules-bound-probe" {
+					t.Errorf("%s leaked tomorrow row now: %+v", rule.Subject, m)
+				}
+			}
+		}
+	}
+}

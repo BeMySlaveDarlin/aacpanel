@@ -37,6 +37,11 @@ type AlertsReq struct {
 	Before int64
 }
 
+const alertColumns = `
+	a.id, r.id, r.key, r.name, a.subject, a.severity,
+	a.opened_at, a.closed_at, a.acknowledged_at, a.last_seen,
+	a.value, a.worst, a.payload`
+
 // Alerts lists unseen open alerts, seen open alerts and closed alerts, each
 // by its latest event and id, newest first. Acknowledging an alert leaves the
 // work still needing attention above it. Before names the last alert shown;
@@ -55,9 +60,7 @@ func (s *Store) Alerts(ctx context.Context, req AlertsReq) (out []Alert, err err
 
 	// GREATEST skips the NULLs, and opened_at is never NULL.
 	rows, err := pool.Query(ctx, `
-		SELECT a.id, r.id, r.key, r.name, a.subject, a.severity,
-		       a.opened_at, a.closed_at, a.acknowledged_at, a.last_seen,
-		       a.value, a.worst, a.payload
+		SELECT `+alertColumns+`
 		FROM alerts a
 		JOIN rules r ON r.id = a.rule_id
 		WHERE $2 = 0 OR (a.closed_at IS NULL, a.closed_at IS NULL AND a.acknowledged_at IS NULL,
@@ -71,7 +74,32 @@ func (s *Store) Alerts(ctx context.Context, req AlertsReq) (out []Alert, err err
 	if err != nil {
 		return nil, err
 	}
+	return collectAlerts(rows)
+}
 
+// OpenAlerts returns every open alert without a page cap, using the same
+// payload decoding as Alerts so watchers see display names and suggestions.
+func (s *Store) OpenAlerts(ctx context.Context) (out []Alert, err error) {
+	defer func() { err = Unavailable(err) }()
+
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT `+alertColumns+`
+		FROM alerts a
+		JOIN rules r ON r.id = a.rule_id
+		WHERE a.closed_at IS NULL
+		ORDER BY (a.acknowledged_at IS NULL) DESC,
+			GREATEST(a.opened_at, a.acknowledged_at) DESC, a.id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	return collectAlerts(rows)
+}
+
+func collectAlerts(rows pgx.Rows) ([]Alert, error) {
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Alert, error) {
 		var a Alert
 		var opened, lastSeen time.Time
@@ -127,9 +155,10 @@ func (s *Store) AlertCounts(ctx context.Context) (out AlertCount, err error) {
 		return AlertCount{}, err
 	}
 	if err := pool.QueryRow(ctx, `
-		SELECT count(*) FILTER (WHERE closed_at IS NULL),
-		       count(*) FILTER (WHERE closed_at IS NULL AND acknowledged_at IS NULL)
-		FROM alerts`).Scan(&out.Open, &out.Unread); err != nil {
+		SELECT count(*),
+		       count(*) FILTER (WHERE acknowledged_at IS NULL)
+		FROM alerts
+		WHERE closed_at IS NULL`).Scan(&out.Open, &out.Unread); err != nil {
 		return AlertCount{}, err
 	}
 	return out, nil

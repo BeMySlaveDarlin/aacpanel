@@ -584,15 +584,12 @@ func (w *watcher) readStore(ctx context.Context, cur *notify.World) {
 		return
 	}
 
-	list, err := w.srv.db.Alerts(ctx, store.AlertsReq{Limit: 200})
+	list, err := w.srv.db.OpenAlerts(ctx)
 	if err != nil {
 		cur.DBErr = shortReason(err.Error())
 		return
 	}
 	for _, a := range list {
-		if a.ClosedAt != nil {
-			continue
-		}
 		cur.Alerts = append(cur.Alerts, alertEvent(a))
 	}
 

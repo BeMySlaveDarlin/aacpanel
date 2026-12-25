@@ -581,3 +581,163 @@ func TestUsageKeepsTwoGroupsOfTheSameNameApartPG(t *testing.T) {
 		t.Errorf("inside the group of the client: %+v, wanted its api alone", one)
 	}
 }
+
+func TestUsageFiltersWithoutMapMatchAllMethodsPG(t *testing.T) {
+	ctx, s, pool := showcase(t)
+	seedMap(t, ctx, pool)
+	profID := 0
+	if err := pool.QueryRow(ctx, `SELECT id FROM profiles WHERE name = 'probe'`).Scan(&profID); err != nil {
+		t.Fatal(err)
+	}
+	var acc1, acc2 int
+	if err := pool.QueryRow(ctx, `INSERT INTO accounts (profile_id, agent, name) VALUES ($1, 'claude', 'u1') RETURNING id`, profID).Scan(&acc1); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO accounts (profile_id, agent, name) VALUES ($1, 'claude', 'u2') RETURNING id`, profID).Scan(&acc2); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		clean := context.Background()
+		_, _ = pool.Exec(clean, `DELETE FROM account_spans WHERE account_id IN ($1, $2)`, acc1, acc2)
+		_, _ = pool.Exec(clean, `DELETE FROM accounts WHERE id IN ($1, $2)`, acc1, acc2)
+	})
+
+	seedSession(t, ctx, pool, showcaseID(1), "probe", "/opt/probe/panel", 100, 10)
+	seedSession(t, ctx, pool, showcaseID(2), "other", "/opt/probe/panel/web", 200, 20)
+	seedSession(t, ctx, pool, showcaseID(3), "probe", "/tmp/outside-u", 40, 4)
+	mustExec(t, ctx, pool, `UPDATE usage_sessions SET checkout = '/opt/probe/panel' WHERE session_id = $1`, showcaseID(3))
+	seedSession(t, ctx, pool, showcaseID(4), "other", "/tmp/really-out", 30, 3)
+
+	hour, _ := time.Parse(time.RFC3339, showcaseHour)
+	for _, span := range []struct {
+		acc int
+		sid string
+	}{{acc1, showcaseID(1)}, {acc1, showcaseID(3)}, {acc2, showcaseID(2)}} {
+		mustExec(t, ctx, pool, `INSERT INTO account_spans (account_id, conversation, session, since, until) VALUES ($1, $2, 's', $3, $4)`,
+			span.acc, span.sid, hour, hour.Add(time.Hour))
+	}
+	mustExec(t, ctx, pool, `INSERT INTO usage_tools_1h (session_id, bucket, agent, tool, calls, errors) VALUES ($1, $2, '', 'Read', 5, 0), ($3, $2, '', 'Bash', 9, 1)`,
+		showcaseID(1), showcaseHour, showcaseID(2))
+
+	base := UsageFilter{
+		From: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
+		To:   time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
+	}
+	cases := []struct {
+		name      string
+		f         UsageFilter
+		wantInput int64
+		wantCalls int64
+		wantSess  int64
+	}{
+		{"empty", base, 370, 14, 4},
+		{"account only", func() UsageFilter { f := base; f.Account = acc1; return f }(), 140, 5, 2},
+		{"contour only", func() UsageFilter { f := base; f.Contours = []string{"other"}; return f }(), 230, 9, 2},
+		{"session only", func() UsageFilter { f := base; f.Session = showcaseID(2); return f }(), 200, 9, 1},
+		{"invalid session", func() UsageFilter { f := base; f.Session = "not-a-uuid"; return f }(), 0, 0, 0},
+		{"contour + account", func() UsageFilter { f := base; f.Contours = []string{"probe"}; f.Account = acc2; return f }(), 0, 0, 0},
+		{"outside map", func() UsageFilter { f := base; f.Outside = true; return f }(), 30, 0, 1},
+		{"project + account", func() UsageFilter { f := base; f.Project = "/opt/probe/panel"; f.Account = acc1; return f }(), 140, 5, 2},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sum, err := s.UsageSummaryFor(ctx, tc.f)
+			if err != nil {
+				t.Fatalf("summary: %v", err)
+			}
+			if sum.Input != tc.wantInput || sum.Sessions != tc.wantSess {
+				t.Errorf("summary = (input=%d sessions=%d), want (%d %d)", sum.Input, sum.Sessions, tc.wantInput, tc.wantSess)
+			}
+			for _, step := range []string{"hour", "day"} {
+				pts, err := s.UsageSeriesFor(ctx, tc.f, step)
+				if err != nil {
+					t.Fatalf("series %s: %v", step, err)
+				}
+				var got int64
+				for _, p := range pts {
+					got += p.Input
+				}
+				if got != tc.wantInput {
+					t.Errorf("series %s input = %d, want %d", step, got, tc.wantInput)
+				}
+			}
+			models, err := s.UsageModelsFor(ctx, tc.f)
+			if err != nil {
+				t.Fatalf("models: %v", err)
+			}
+			var mIn int64
+			for _, m := range models {
+				mIn += m.Input
+			}
+			if mIn != tc.wantInput {
+				t.Errorf("models input = %d, want %d", mIn, tc.wantInput)
+			}
+			tools, err := s.UsageToolsFor(ctx, tc.f, 5)
+			if err != nil {
+				t.Fatalf("tools: %v", err)
+			}
+			if tools.Calls != tc.wantCalls {
+				t.Errorf("tools calls = %d, want %d", tools.Calls, tc.wantCalls)
+			}
+			for _, by := range []string{UsageByContour, UsageByGroup, UsageByProject, UsageBySession, UsageByCWD} {
+				rows, err := s.UsageBreakdownFor(ctx, tc.f, by, 0)
+				if err != nil {
+					t.Fatalf("breakdown %s: %v", by, err)
+				}
+				var bIn int64
+				for _, r := range rows {
+					bIn += r.Input
+				}
+				if bIn != tc.wantInput {
+					t.Errorf("breakdown %s input = %d, want %d", by, bIn, tc.wantInput)
+				}
+			}
+		})
+	}
+
+	// Verify non-map scope queries omit profile_projects entirely.
+	fAcc := base
+	fAcc.Account = acc1
+	cte, frm, wh, args := fAcc.scope("usage_1h", "u")
+	if cte != "" {
+		t.Fatalf("scope for account-only returned CTE: %s", cte)
+	}
+	rows, err := pool.Query(ctx, "EXPLAIN SELECT count(*) FROM "+frm+" WHERE "+wh, planEachTime(args)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line)
+		plan.WriteByte('\n')
+	}
+	if strings.Contains(plan.String(), "profile_projects") {
+		t.Errorf("account-only scope touched profile_projects:\n%s", plan.String())
+	}
+
+	// Verify UsageBreakdownFor(by=contour) without map filters skips profile_projects.
+	bdWhere, bdArgs := base.hourFilters("u", []any{base.From.UTC(), base.To.UTC()})
+	bdRows, err := pool.Query(ctx, fmt.Sprintf(`EXPLAIN WITH per AS (SELECT u.session_id FROM usage_1h u WHERE %s GROUP BY 1), sess AS (SELECT per.*, s.contour, s.agent, s.cwd, ''::text AS project, ''::text AS path, ''::text AS project_session FROM per JOIN usage_sessions s USING (session_id)) SELECT sess.contour FROM sess GROUP BY 1`, bdWhere), planEachTime(bdArgs)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bdRows.Close()
+	var bdPlan strings.Builder
+	for bdRows.Next() {
+		var line string
+		if err := bdRows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		bdPlan.WriteString(line)
+		bdPlan.WriteByte('\n')
+	}
+	if strings.Contains(bdPlan.String(), "profile_projects") {
+		t.Errorf("breakdown contour touched profile_projects:\n%s", bdPlan.String())
+	}
+}
