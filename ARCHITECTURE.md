@@ -1939,14 +1939,21 @@ answering round alone through `stop_hook_active`.
   existing Codex attention mechanism. A failed restart or download remains
   separate from the protocol verdict. Downloads can take up to fifteen minutes;
   session actions keep their shorter timeout.
-  Claude retains its own updater. Its button invokes `~/.local/bin/claude update`,
-  never a contour wrapper found through PATH. Installed versions are sampled
-  every minute so Claude's automatic updates appear too. The button runs the
-  same feed runner as `make stream-contract` after updating, in a separate
-  transient unit so the executor's transcript restriction stays in place.
-  Its confirmation names the cost: a temporary Haiku session on the default
-  account, resumed in print mode and a private console. The host page keeps
-  the verdict; automatic updates outside the panel do not start this probe.
+  Claude retains its own updater, which runs only in interactive terminal
+  sessions; stream sessions never mount it. For native installations, the
+  executor checks `https://downloads.claude.ai/claude-code-releases/latest` or
+  `stable` (from `autoUpdatesChannel` in `~/.claude/settings.json`) with a
+  15-second timeout, a 1-hour cache, a 5-minute retry after errors and no
+  account credentials.
+
+  The host's Agents card shows installed and newer versions, stays quiet when
+  current or ahead of `stable`, reports an unreachable channel without turning
+  red, and notes non-native builds without polling or enabling `claude.update`.
+  Its button runs `~/.local/bin/claude update`, never a contour wrapper from
+  PATH, then runs the `make stream-contract` runner in a separate transient unit
+  so the executor's transcript restriction holds. Its confirmation names the
+  cost: a temporary Haiku session on the default account. The host page keeps
+  the verdict; updates outside the panel do not start this probe.
 - **The protocol is held to a contract across Codex releases.** A
   release may drop a field the panel decodes, rename a status or require a new
   param without a word, and the panel would meet it as a zero or a refusal.
@@ -4949,7 +4956,9 @@ where the sound goes before they do, and nothing else a page sends crosses the
 machine. The panel's own traffic out is the push service carrying notifications,
 the probes of the external services it watches — liveness checks that ask
 without a login (`internal/watchcfg/config.yaml`) — and the daily question
-about the latest release of the panel (Releases below). **To Anthropic on an
+about the latest release of the panel (Releases below), and the executor's
+unauthenticated release-channel checks for Codex and native Claude (Codex
+sessions above). **To Anthropic on an
 account's behalf goes claude alone, never the panel:** what the panel knows of
 an account's models is what claude said at a handshake. The
 recognition is not done here because doing it here is a model on the host, and

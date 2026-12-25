@@ -190,6 +190,7 @@
 .panelnew code { font-family: var(--code); font-size: var(--t-sm); overflow-wrap: anywhere; }
 .program-row, .panelrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; }
 .program-row .hint, .panelrow .hint { margin: 5px 0 0; }
+.program-row .program-new { margin: 5px 0 0; color: var(--accent); }
 .program-row .btn { flex-shrink: 0; }
 .program-version, .panelversion { margin-left: 12px; font-variant-numeric: tabular-nums; }
 .program-verdict { margin-bottom: 8px; }

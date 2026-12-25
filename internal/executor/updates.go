@@ -29,11 +29,20 @@ var codexSource = struct{ channel, installer string }{
 	"https://chatgpt.com/codex/install.sh",
 }
 
+var claudeSource = struct{ releases string }{
+	"https://downloads.claude.ai/claude-code-releases",
+}
+
 var releaseNumber = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$`)
 
 type programState struct {
 	Version        string            `json:"version"`
 	At             int64             `json:"at"`
+	Latest         string            `json:"latest,omitempty"`
+	Channel        string            `json:"channel,omitempty"`
+	LatestAt       int64             `json:"latestAt,omitempty"`
+	LatestError    string            `json:"latestError,omitempty"`
+	NonNative      bool              `json:"nonNative,omitempty"`
 	CheckedVersion string            `json:"checkedVersion,omitempty"`
 	Verdict        string            `json:"verdict,omitempty"`
 	Detail         string            `json:"detail,omitempty"`
@@ -91,20 +100,14 @@ func programVersion(ctx context.Context, program string) (string, error) {
 	return "", fmt.Errorf("%s did not report a version", program)
 }
 
-// KeepPrograms observes Claude's own updates too. The collector reads the files,
-// so the service needs neither host binaries nor another right on the host.
+// KeepPrograms samples installed agent versions and checks Claude's public
+// release channel. The collector reads the files, so the service needs neither
+// host binaries nor outbound access to the channel.
 func (e *Executor) KeepPrograms(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
-		if e.updates.TryLock() {
-			for _, name := range []string{"codex", "claude"} {
-				if err := refreshProgram(ctx, name); err != nil {
-					log.Printf("agent version: %v", err)
-				}
-			}
-			e.updates.Unlock()
-		}
+		e.refreshPrograms(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return
@@ -113,14 +116,55 @@ func (e *Executor) KeepPrograms(ctx context.Context) {
 	}
 }
 
+func (e *Executor) refreshPrograms(ctx context.Context, now time.Time) {
+	var channel string
+	var need bool
+	if !e.updates.TryLock() {
+		return
+	}
+	for _, name := range []string{"codex", "claude"} {
+		if err := refreshProgram(ctx, name); err != nil {
+			log.Printf("agent version: %v", err)
+		}
+	}
+	channel, need = needClaudeRelease(now)
+	e.updates.Unlock()
+	if !need {
+		return
+	}
+	// Check the network outside the update lock so a slow channel never blocks
+	// an explicit update request.
+	latest, err := fetchClaudeRelease(ctx, channel)
+	if ctx.Err() != nil {
+		return
+	}
+	e.updates.Lock()
+	if saveErr := recordClaudeRelease(channel, latest, err, time.Now()); saveErr != nil {
+		log.Printf("claude release: %v", saveErr)
+	}
+	e.updates.Unlock()
+}
+
 func refreshProgram(ctx context.Context, name string) error {
-	program := nativeClaude()
-	if name == "codex" {
-		var err error
-		program, err = codexBin()
-		if err != nil {
+	if name == "claude" {
+		program, native := claudeProgram()
+		if program == "" {
 			return nil
 		}
+		version, err := programVersion(ctx, program)
+		if err != nil {
+			return err
+		}
+		state := readProgram("claude")
+		state.Version, state.At, state.NonNative = version, time.Now().Unix(), !native
+		if !native {
+			state.Latest, state.Channel, state.LatestAt, state.LatestError = "", "", 0, ""
+		}
+		return saveProgram("claude", state)
+	}
+	program, err := codexBin()
+	if err != nil {
+		return nil
 	}
 	if _, err := os.Stat(program); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -148,6 +192,8 @@ func (e *Executor) updateAgent(ctx context.Context, kind action.Kind) (detail st
 		state.UpdateError = ""
 		if err != nil {
 			state.UpdateError = err.Error()
+		} else if kind == action.ClaudeUpdate && state.LatestError != "" {
+			state.LatestAt = 0
 		}
 		state.At = time.Now().Unix()
 		if saveErr := saveProgram(name, state); saveErr != nil {

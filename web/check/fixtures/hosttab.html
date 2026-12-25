@@ -54,7 +54,7 @@ window.fetch = counted(async (url, options) => {
         if (request.kind === "codex.update") {
             snapshot.programs.codex = { version: "0.164.0", checkedVersion: "0.164.0", verdict: "passed", detail: "The protocol contract passed." };
         } else {
-            snapshot.programs.claude = { version: "2.1.284", checkedVersion: "2.1.284", verdict: "passed", detail: "The feed contract passed." };
+            snapshot.programs.claude = { version: "2.1.284", latest: "2.1.284", channel: "latest", checkedVersion: "2.1.284", verdict: "passed", detail: "The feed contract passed." };
         }
         return json({ ok: true, detail: "Agent update checked" });
     }
@@ -100,7 +100,7 @@ const snapshot = {
     panel: { version: "v1.2.0", check: true, newer: { tag: "v1.3.0", page: "https://github.com/BeMySlaveDarlin/aacpanel/releases/tag/v1.3.0", update: "./install.sh update" } },
     programs: {
         codex: { version: "0.163.0", checkedVersion: "0.163.0", verdict: "passed", detail: "The protocol contract passed.", restartPending: { work: "restart pending: 2 turns running" } },
-        claude: { version: "2.1.283" },
+        claude: { version: "2.1.283", latest: "2.1.284", channel: "latest" },
     },
     at: 1, hostName: "helios", sessions: [], profileMap: [], limits: null,
     host: {

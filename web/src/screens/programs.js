@@ -3,6 +3,53 @@ import { html } from "../html.js";
 import { useAction } from "../actions/gate.js";
 import { knows, whyNot } from "../exec.js";
 
+const RELEASE_RE = /^(\d+)\.(\d+)\.(\d+)(?:-|$)/;
+
+// compareRelease compares the X.Y.Z numbers of two release strings, ignoring
+// any suffix: returns -1, 0, 1, or null when either is unreadable.
+export function compareRelease(a, b) {
+    const ma = typeof a === "string" && RELEASE_RE.exec(a.trim());
+    const mb = typeof b === "string" && RELEASE_RE.exec(b.trim());
+    if (!ma || !mb) return null;
+    for (let i = 1; i <= 3; i++) {
+        const diff = Number(ma[i]) - Number(mb[i]);
+        if (diff !== 0) return diff < 0 ? -1 : 1;
+    }
+    return 0;
+}
+
+export function claudeView(claude, exec) {
+    const channel = claude?.channel === "stable" ? "stable" : "latest";
+    const out = {
+        version: claude?.version || "unknown",
+        channel,
+        hint: claude?.version ? "Release channel not checked yet" : "Not installed natively",
+        newer: "",
+        checkTitle: "",
+        canUpdate: knows(exec, "claude.update"),
+        updateTitle: whyNot(exec, "claude.update"),
+    };
+    if (claude?.nonNative) {
+        out.hint = "Not from the native installer · updates are not checked here";
+        out.canUpdate = false;
+        out.updateTitle = "Only native Claude installations can be updated here";
+    } else {
+        const cmp = claude?.latest && claude?.version ? compareRelease(claude.latest, claude.version) : null;
+        const checkErr = claude?.latestError || "";
+        if (cmp !== null && cmp > 0) {
+            out.hint = "";
+            out.newer = claude.latest;
+            out.checkTitle = checkErr;
+        } else if (checkErr) {
+            out.hint = `Could not check the ${channel} channel`;
+            out.checkTitle = checkErr;
+        } else if (cmp !== null) {
+            out.hint = `Up to date · ${channel} channel`;
+        }
+    }
+    return out;
+}
+
 export function Programs({ programs, exec, onDone }) {
     const run = useAction();
     const [busy, setBusy] = useState("");
@@ -15,6 +62,7 @@ export function Programs({ programs, exec, onDone }) {
             setBusy("");
         }
     };
+    const claude = claudeView(programs?.claude, exec);
     return html`
         <section class="card programs" aria-label="Agent versions">
             <h3>Agents</h3>
@@ -35,10 +83,15 @@ export function Programs({ programs, exec, onDone }) {
                 <p class="hint" key=${contour}>${contour}: ${reason}</p>
             `)}
             <div class="program-row">
-                <div><strong>Claude</strong><span class="program-version">${programs?.claude?.version || "unknown"}</span>
-                    <p class="hint">Updates itself</p></div>
-                <button class="btn" type="button" disabled=${!!busy || !knows(exec, "claude.update")}
-                    title=${whyNot(exec, "claude.update")} onClick=${() => update("claude.update")}>
+                <div><strong>Claude</strong><span class="program-version">${claude.version}</span>
+                    ${claude.newer ? html`
+                        <p class="program-new">${claude.newer} is out · ${claude.channel} channel</p>
+                        ${claude.checkTitle && html`<p class="hint" title=${claude.checkTitle}>Could not refresh the ${claude.channel} channel</p>`}
+                    ` : html`
+                        <p class="hint" title=${claude.checkTitle || undefined}>${claude.hint}</p>
+                    `}</div>
+                <button class=${claude.newer ? "btn primary" : "btn"} type="button" disabled=${!!busy || !claude.canUpdate}
+                    title=${claude.updateTitle} onClick=${() => update("claude.update")}>
                     ${busy === "claude.update" ? "Updating…" : "Update now"}
                 </button>
             </div>
