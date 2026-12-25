@@ -281,7 +281,7 @@ func TestRestartRecoveryFindsTheProjectOfAnInterruptedLegacyCyclePG(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot", attempt, []store.LivingSession{{
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot", attempt, []store.LivingSession{{
 		Conversation: c.Conversation, Session: c.Session, CWD: dir, Parent: "lead", Pause: json.RawMessage(`null`),
 	}}); err != nil {
 		t.Fatal(err)

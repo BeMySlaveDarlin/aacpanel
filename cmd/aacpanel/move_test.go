@@ -181,7 +181,7 @@ func TestSessionMoveSelfChildRefusalsAndConversationTransferPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().Truncate(time.Millisecond)
-	if err := sc.srv.db.KeepLiving(ctx, hostID, "boot-move", now, []store.LivingSession{
+	if _, err := sc.srv.db.KeepLiving(ctx, hostID, "boot-move", now, []store.LivingSession{
 		{Conversation: workerConv, Session: "worker", ProjectID: sc.workProject, Project: "work-app", Contour: "work", ConfigDir: g2Home, CWD: sc.workDir, Transport: "stream", Agent: schema.AgentAgy, Parent: "lead", ParentConversation: leadConv},
 	}); err != nil {
 		t.Fatal(err)
@@ -310,7 +310,7 @@ func TestSessionOpenResumeClosedAgySameAndDifferentDirPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().Truncate(time.Millisecond)
-	if err := sc.srv.db.KeepLiving(ctx, hostID, "boot-res", now, []store.LivingSession{
+	if _, err := sc.srv.db.KeepLiving(ctx, hostID, "boot-res", now, []store.LivingSession{
 		{Conversation: closedAgy, Session: "old-gem", ProjectID: sc.workProject, Project: "work-app", Contour: "work", ConfigDir: g1HomePath, CWD: sc.workDir, Transport: "stream", Agent: schema.AgentAgy},
 	}); err != nil {
 		t.Fatal(err)

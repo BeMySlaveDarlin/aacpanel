@@ -28,58 +28,111 @@ type LivingSession struct {
 	SeenAt                                             time.Time
 }
 
-// KeepLiving replaces one boot's census atomically. Absent conversations stay
-// available for a manual resume, but cannot be revived after a reboot.
-func (s *Store) KeepLiving(ctx context.Context, host int, boot string, at time.Time, live []LivingSession) error {
+// KeepLiving replaces one boot's census atomically and reports whether the
+// snapshot was accepted. Repeated or late snapshots write nothing; absent
+// conversations stay available for a manual resume, but cannot be revived
+// after a reboot.
+func (s *Store) KeepLiving(ctx context.Context, host int, boot string, at time.Time, live []LivingSession) (bool, error) {
+	accepted, _, _, err := s.keepLiving(ctx, host, boot, at, live)
+	return accepted, err
+}
+
+func (s *Store) keepLiving(ctx context.Context, host int, boot string, at time.Time, live []LivingSession) (bool, int64, int64, error) {
 	pool, err := s.Pool()
 	if err != nil {
-		return err
+		return false, 0, 0, err
 	}
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return err
+		return false, 0, 0, err
 	}
 	defer tx.Rollback(context.Background())
 	// All census writers for this host agree on the order of its boots.
 	if _, err = tx.Exec(ctx, `SELECT id FROM hosts WHERE id=$1 FOR UPDATE`, host); err != nil {
-		return err
+		return false, 0, 0, err
 	}
-	var accepted bool
-	err = tx.QueryRow(ctx, `INSERT INTO session_boots (host_id,boot_id,snapshot_at) VALUES ($1,$2,$3)
-		ON CONFLICT (host_id,boot_id) DO UPDATE SET snapshot_at=excluded.snapshot_at
-		WHERE session_boots.snapshot_at < excluded.snapshot_at RETURNING true`, host, boot, at).Scan(&accepted)
-	if err == pgx.ErrNoRows {
-		return nil
+	var latestBoot string
+	err = tx.QueryRow(ctx, `SELECT boot_id FROM session_boots WHERE host_id=$1 ORDER BY id DESC LIMIT 1`, host).Scan(&latestBoot)
+	if err != nil && err != pgx.ErrNoRows {
+		return false, 0, 0, err
 	}
-	if err != nil {
-		return err
+	if err == nil && latestBoot == boot {
+		tag, err := tx.Exec(ctx, `UPDATE session_boots SET snapshot_at=$3 WHERE host_id=$1 AND boot_id=$2 AND snapshot_at < $3`, host, boot, at)
+		if err != nil {
+			return false, 0, 0, err
+		}
+		if tag.RowsAffected() == 0 {
+			return false, 0, 0, nil
+		}
+	} else {
+		// Reject a late census for an older boot once a newer boot exists.
+		tag, err := tx.Exec(ctx, `INSERT INTO session_boots (host_id,boot_id,snapshot_at) VALUES ($1,$2,$3)
+			ON CONFLICT (host_id,boot_id) DO NOTHING`, host, boot, at)
+		if err != nil {
+			return false, 0, 0, err
+		}
+		if tag.RowsAffected() == 0 {
+			return false, 0, 0, nil
+		}
 	}
-	if _, err = tx.Exec(ctx, `UPDATE session_living SET live=false WHERE host_id=$1 AND boot_id=$2`, host, boot); err != nil {
-		return err
-	}
+
+	// Keep ids non-nil so an empty census passes '{}' rather than NULL;
+	// NULL makes NOT (conversation = ANY($3)) unknown and leaves closed
+	// sessions live for reboot revival.
+	ids := make([]string, 0, len(live))
+	rows := make([]LivingSession, 0, len(live))
 	for _, row := range live {
 		if row.Conversation == "" {
 			continue
 		}
+		ids = append(ids, row.Conversation)
+		rows = append(rows, row)
+	}
+
+	batch := &pgx.Batch{}
+	batch.Queue(`UPDATE session_living SET live=false WHERE host_id=$1 AND boot_id=$2 AND live AND NOT (conversation = ANY($3::text[]))`, host, boot, ids)
+	for _, row := range rows {
 		work := row.Work
 		if work == nil {
 			work = []string{}
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO session_living
+		batch.Queue(`INSERT INTO session_living
 			(host_id,boot_id,conversation,session,project_id,project,contour,config_dir,cwd,transport,agent,
 			parent,parent_conversation,outside,pause,busy,waiting,active_step,work,shutdown_saved,seen_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
-			ON CONFLICT (host_id,boot_id,conversation) DO UPDATE SET session=$4,project_id=$5,project=$6,contour=$7,
-			config_dir=$8,cwd=$9,transport=$10,agent=$11,parent=$12,parent_conversation=$13,outside=$14,pause=$15,
-			busy=$16,waiting=$17,active_step=$18,work=$19,shutdown_saved=$20,seen_at=$21,live=true`,
+			ON CONFLICT (host_id,boot_id,conversation) DO UPDATE SET session=excluded.session,project_id=excluded.project_id,
+			project=excluded.project,contour=excluded.contour,config_dir=excluded.config_dir,cwd=excluded.cwd,
+			transport=excluded.transport,agent=excluded.agent,parent=excluded.parent,
+			parent_conversation=excluded.parent_conversation,outside=excluded.outside,pause=excluded.pause,
+			busy=excluded.busy,waiting=excluded.waiting,active_step=excluded.active_step,work=excluded.work,
+			shutdown_saved=excluded.shutdown_saved,seen_at=excluded.seen_at,live=true`,
 			host, boot, row.Conversation, row.Session, row.ProjectID, row.Project, row.Contour, row.ConfigDir, row.CWD,
 			row.Transport, row.Agent, row.Parent, row.ParentConversation, row.Outside, row.Pause,
 			row.Busy, row.Waiting, row.ActiveStep, work, row.ShutdownSaved, at)
-		if err != nil {
-			return err
-		}
 	}
-	return tx.Commit(ctx)
+	br := tx.SendBatch(ctx, batch)
+	tag, err := br.Exec()
+	if err != nil {
+		_ = br.Close()
+		return false, 0, 0, err
+	}
+	closed := tag.RowsAffected()
+	var upserted int64
+	for range rows {
+		tag, err := br.Exec()
+		if err != nil {
+			_ = br.Close()
+			return false, 0, 0, err
+		}
+		upserted += tag.RowsAffected()
+	}
+	if err = br.Close(); err != nil {
+		return false, 0, 0, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, 0, 0, err
+	}
+	return true, closed, upserted, nil
 }
 
 // MarkShutdownSaved records which conversations of a boot saved before a

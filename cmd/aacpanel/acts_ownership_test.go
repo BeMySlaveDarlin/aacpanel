@@ -31,7 +31,7 @@ func seedLivingRow(t *testing.T, s *Server, boot string, row store.LivingSession
 		_, _ = pool.Exec(context.Background(), `DELETE FROM session_living WHERE host_id=$1 AND boot_id=$2`, hostID, boot)
 		_, _ = pool.Exec(context.Background(), `DELETE FROM session_boots WHERE host_id=$1 AND boot_id=$2`, hostID, boot)
 	})
-	if err := s.db.KeepLiving(t.Context(), hostID, boot, time.Now().UTC(), []store.LivingSession{row}); err != nil {
+	if _, err := s.db.KeepLiving(t.Context(), hostID, boot, time.Now().UTC(), []store.LivingSession{row}); err != nil {
 		t.Fatal(err)
 	}
 }

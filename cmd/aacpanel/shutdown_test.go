@@ -238,7 +238,7 @@ func TestHostShutdownFlowStopWarnCensusAndRevivePG(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-after", time.Unix(snap.At+2, 0), nil); err != nil {
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-after", time.Unix(snap.At+2, 0), nil); err != nil {
 		t.Fatal(err)
 	}
 	prev, revived, claimed, err := srv.db.ClaimRevival(t.Context(), hostID, "boot-after")
@@ -354,7 +354,7 @@ func TestHostShutdownAllReadyFinishesEarlyWithoutStopPG(t *testing.T) {
 			t.Fatalf("unexpected SessionStop when all ready early: %+v", req)
 		}
 	}
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-next", time.Now().Add(2*time.Second), nil); err != nil {
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-next", time.Now().Add(2*time.Second), nil); err != nil {
 		t.Fatal(err)
 	}
 	_, revived, _, err := srv.db.ClaimRevival(t.Context(), hostID, "boot-next")
@@ -425,7 +425,7 @@ func TestHostShutdownWarningRecoversSessionBeforeDeadlinePG(t *testing.T) {
 	if !res.AllReady || !slices.Equal(res.Ready, []string{"beta"}) || len(res.Unfinished) != 0 {
 		t.Fatalf("unexpected recovery reply: %+v", res)
 	}
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-after", time.Now().Add(2*time.Second), nil); err != nil {
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-after", time.Now().Add(2*time.Second), nil); err != nil {
 		t.Fatal(err)
 	}
 	_, revived, _, err := srv.db.ClaimRevival(t.Context(), hostID, "boot-after")
@@ -528,7 +528,7 @@ func TestHostShutdownAsyncCancelDuplicateAndZeroSessionsPG(t *testing.T) {
 			t.Fatalf("cancelled shutdown sent SessionStop: %+v", req)
 		}
 	}
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-after-cancel", time.Now().Add(2*time.Second), nil); err != nil {
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-after-cancel", time.Now().Add(2*time.Second), nil); err != nil {
 		t.Fatal(err)
 	}
 	// The boots of this test were never claimed, so the claim walks through

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -146,7 +147,7 @@ func (s *reviveScene) remember(rows []store.LivingSession) {
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	if err := s.srv.db.KeepLiving(s.t.Context(), hostID, "old", time.Now().Add(-time.Hour), rows); err != nil {
+	if _, err := s.srv.db.KeepLiving(s.t.Context(), hostID, "old", time.Now().Add(-time.Hour), rows); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -541,7 +542,7 @@ func TestRunRevivalMarksFinishPG(t *testing.T) {
 		if finishedAt(t, s.srv, hostID, "boot-fail") == nil {
 			t.Fatal("revival_finished_at is NULL after recovery with failures")
 		}
-		if err := s.srv.db.KeepLiving(t.Context(), hostID, "boot-after-fail", time.Now().Add(time.Second), nil); err != nil {
+		if _, err := s.srv.db.KeepLiving(t.Context(), hostID, "boot-after-fail", time.Now().Add(time.Second), nil); err != nil {
 			t.Fatal(err)
 		}
 		_, rows, claimed, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-after-fail")
@@ -611,7 +612,7 @@ func TestRunRevivalMarksFinishPG(t *testing.T) {
 		if _, _, again, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-cut"); err != nil || again {
 			t.Fatalf("second claim on boot-cut = (%v, %v), want (false, nil)", again, err)
 		}
-		if err := s.srv.db.KeepLiving(t.Context(), hostID, "boot-next", time.Now().Add(time.Second), nil); err != nil {
+		if _, err := s.srv.db.KeepLiving(t.Context(), hostID, "boot-next", time.Now().Add(time.Second), nil); err != nil {
 			t.Fatal(err)
 		}
 		_, rows, nextClaimed, err := s.srv.db.ClaimRevival(t.Context(), hostID, "boot-next")
@@ -1165,5 +1166,225 @@ func TestRecoveryContinuesInterruptedAndSkipsQuietAndWaitingPG(t *testing.T) {
 	if got := sends[unsaved.Session]; len(got) != 1 ||
 		!strings.Contains(got[0].Text, "before it finished saving.") {
 		t.Fatalf("unsaved shutdown session sends = %+v", got)
+	}
+}
+
+func TestKeepLivingRepeatedLateAndServiceRestartPG(t *testing.T) {
+	sc := newBoundScene(t)
+	ctx := t.Context()
+	pool, err := sc.srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostID, err := sc.srv.db.HostID(ctx, sc.srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		convA    = "91111111-1111-4111-8111-111111111111"
+		convB    = "92222222-2222-4222-8222-222222222222"
+		convLate = "93333333-3333-4333-8333-333333333333"
+		accHome  = "/home/u/.aacpanel/contours/work/claude/accounts/one"
+		boot1    = "restart-boot-1"
+		boot2    = "restart-boot-2"
+	)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM session_living WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM session_boots WHERE host_id=$1`, hostID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM account_spans WHERE conversation IN ($1,$2,$3)`, convA, convB, convLate)
+	})
+	// Isolate from earlier package tests that share the same hostName.
+	if _, err := pool.Exec(ctx, `DELETE FROM session_living WHERE host_id=$1`, hostID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM session_boots WHERE host_id=$1`, hostID); err != nil {
+		t.Fatal(err)
+	}
+
+	type rowVer struct{ xmin, ctid string }
+	livingMap := func(boot string) map[string]struct {
+		v    rowVer
+		live bool
+	} {
+		t.Helper()
+		rows, err := pool.Query(ctx, `SELECT conversation, xmin::text, ctid::text, live FROM session_living WHERE host_id=$1 AND boot_id=$2`, hostID, boot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]struct {
+			v    rowVer
+			live bool
+		}{}
+		for rows.Next() {
+			var id string
+			var r struct {
+				v    rowVer
+				live bool
+			}
+			if err := rows.Scan(&id, &r.v.xmin, &r.v.ctid, &r.live); err != nil {
+				t.Fatal(err)
+			}
+			out[id] = r
+		}
+		return out
+	}
+	bootVer := func(boot string) rowVer {
+		t.Helper()
+		var v rowVer
+		if err := pool.QueryRow(ctx, `SELECT xmin::text, ctid::text FROM session_boots WHERE host_id=$1 AND boot_id=$2`, hostID, boot).Scan(&v.xmin, &v.ctid); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	spanMap := func() map[string]rowVer {
+		t.Helper()
+		rows, err := pool.Query(ctx, `SELECT conversation, xmin::text, ctid::text FROM account_spans WHERE conversation IN ($1,$2,$3)`, convA, convB, convLate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]rowVer{}
+		for rows.Next() {
+			var id string
+			var v rowVer
+			if err := rows.Scan(&id, &v.xmin, &v.ctid); err != nil {
+				t.Fatal(err)
+			}
+			out[id] = v
+		}
+		return out
+	}
+	publish := func(srv *Server, boot string, at time.Time, sessions string) {
+		t.Helper()
+		srv.host = hostWith(t, `{"bootId":"`+boot+`","sessionsAt":`+strconv.FormatInt(at.Unix(), 10)+`,"sessions":[`+sessions+`]}`)
+	}
+	sessJSON := func(name, id string) string {
+		return `{"session":"` + name + `","sessionId":"` + id + `","cwd":"` + sc.dir + `","configDir":"` + accHome + `"}`
+	}
+	assertUntouched := func(label, boot string, bBefore rowVer, lBefore map[string]struct {
+		v    rowVer
+		live bool
+	}, sBefore map[string]rowVer) {
+		t.Helper()
+		if bAfter := bootVer(boot); bAfter != bBefore {
+			t.Fatalf("%s touched session_boots: before=%+v after=%+v", label, bBefore, bAfter)
+		}
+		lAfter := livingMap(boot)
+		if len(lAfter) != len(lBefore) {
+			t.Fatalf("%s changed session_living count: before=%d after=%d", label, len(lBefore), len(lAfter))
+		}
+		for id, v := range lBefore {
+			if lAfter[id] != v {
+				t.Fatalf("%s touched session_living %s: before=%+v after=%+v", label, id, v, lAfter[id])
+			}
+		}
+		sAfter := spanMap()
+		if len(sAfter) != len(sBefore) {
+			t.Fatalf("%s changed account_spans count: before=%d after=%d", label, len(sBefore), len(sAfter))
+		}
+		for id, v := range sBefore {
+			if sAfter[id] != v {
+				t.Fatalf("%s touched account_spans %s: before=%+v after=%+v", label, id, v, sAfter[id])
+			}
+		}
+	}
+
+	t1 := time.Now().UTC().Truncate(time.Second)
+	both := sessJSON("a", convA) + `,` + sessJSON("b", convB)
+	publish(sc.srv, boot1, t1, both)
+	if err := sc.srv.keepLiving(ctx, t1); err != nil {
+		t.Fatal(err)
+	}
+	b1 := bootVer(boot1)
+	l1 := livingMap(boot1)
+	s1 := spanMap()
+	if len(l1) != 2 || len(s1) != 2 {
+		t.Fatalf("seed counts: living=%d spans=%d, want 2/2", len(l1), len(s1))
+	}
+
+	// Same snapshot twice writes nothing across all three tables.
+	if err := sc.srv.keepLiving(ctx, t1); err != nil {
+		t.Fatal(err)
+	}
+	assertUntouched("same-process repeat", boot1, b1, l1, s1)
+
+	// Late snapshot with an unseen conversation writes nothing across all three tables.
+	publish(sc.srv, boot1, t1.Add(-5*time.Second), both+`,`+sessJSON("late", convLate))
+	if err := sc.srv.keepLiving(ctx, t1); err != nil {
+		t.Fatal(err)
+	}
+	assertUntouched("same-process late", boot1, b1, l1, s1)
+
+	// Simulate service restart (empty in-memory living state).
+	fresh := &Server{db: sc.srv.db, hostName: sc.srv.hostName}
+	publish(fresh, boot1, t1, both)
+	if err := fresh.keepLiving(ctx, t1); err != nil {
+		t.Fatal(err)
+	}
+	assertUntouched("post-restart repeat", boot1, b1, l1, s1)
+
+	publish(fresh, boot1, t1.Add(-5*time.Second), both+`,`+sessJSON("late", convLate))
+	if err := fresh.keepLiving(ctx, t1); err != nil {
+		t.Fatal(err)
+	}
+	assertUntouched("post-restart late", boot1, b1, l1, s1)
+
+	// Fresh snapshot after restart closes convB and keeps convA live.
+	t2 := t1.Add(5 * time.Second)
+	publish(fresh, boot1, t2, sessJSON("a", convA))
+	if err := fresh.keepLiving(ctx, t2); err != nil {
+		t.Fatal(err)
+	}
+	l2 := livingMap(boot1)
+	if !l2[convA].live || l2[convB].live {
+		t.Fatalf("post-restart fresh = %+v, want A live and B closed", l2)
+	}
+	// A subsequent snapshot leaves already-closed convB untouched.
+	t3 := t1.Add(10 * time.Second)
+	publish(fresh, boot1, t3, sessJSON("a", convA))
+	if err := fresh.keepLiving(ctx, t3); err != nil {
+		t.Fatal(err)
+	}
+	if l3 := livingMap(boot1); l3[convB] != l2[convB] {
+		t.Fatalf("closed convB rewritten after restart: before=%+v after=%+v", l2[convB], l3[convB])
+	}
+
+	// Simulate service restart mid-recovery on a new boot: pending revival survives and completes.
+	t4 := t1.Add(15 * time.Second)
+	publish(fresh, boot2, t4, ``)
+	if err := fresh.keepLiving(ctx, t4); err != nil {
+		t.Fatal(err)
+	}
+	_, revived, claimed, err := fresh.db.ClaimRevival(ctx, hostID, boot2)
+	if err != nil || !claimed || len(revived) != 1 || revived[0].Conversation != convA {
+		t.Fatalf("ClaimRevival(boot2) = (len=%d claimed=%v err=%v), want [convA]", len(revived), claimed, err)
+	}
+	restarted := &Server{db: sc.srv.db, hostName: sc.srv.hostName}
+	pendingRows, pending, err := restarted.db.PendingRevival(ctx, hostID, boot2)
+	if err != nil || !pending || len(pendingRows) != 1 || pendingRows[0].Conversation != convA {
+		t.Fatalf("PendingRevival after restart = (%+v %v %v), want [convA]", pendingRows, pending, err)
+	}
+	t5 := t1.Add(20 * time.Second)
+	publish(restarted, boot2, t5, ``)
+	if err := restarted.keepLiving(ctx, t5); err != nil {
+		t.Fatal(err)
+	}
+	pendingRows, pending, err = restarted.db.PendingRevival(ctx, hostID, boot2)
+	if err != nil || !pending || len(pendingRows) != 1 || pendingRows[0].Conversation != convA {
+		t.Fatalf("keepLiving cleared pending revival: (%+v %v %v)", pendingRows, pending, err)
+	}
+	if ok, err := restarted.db.MarkRevivalAttempted(ctx, hostID, boot2, convA); err != nil || !ok {
+		t.Fatalf("MarkRevivalAttempted = (%v, %v)", ok, err)
+	}
+	pendingRows, pending, err = restarted.db.PendingRevival(ctx, hostID, boot2)
+	if err != nil || !pending || len(pendingRows) != 0 {
+		t.Fatalf("PendingRevival after attempt = (%+v %v %v), want empty pending", pendingRows, pending, err)
+	}
+	if err := restarted.db.FinishRevival(ctx, hostID, boot2); err != nil {
+		t.Fatal(err)
+	}
+	if pendingRows, pending, err = restarted.db.PendingRevival(ctx, hostID, boot2); err != nil || pending || len(pendingRows) != 0 {
+		t.Fatalf("PendingRevival after finish = (%+v %v %v), want closed", pendingRows, pending, err)
 	}
 }

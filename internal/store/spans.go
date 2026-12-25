@@ -17,11 +17,12 @@ type AccountSeen struct {
 }
 
 // KeepAccountSpans records that each conversation ran on its account from at
-// to until, the census's moment and one census period past it. The latest
-// span of a conversation grows while the conversation stays on its account;
-// one found on another account starts a span there, and the one it left
-// keeps the hours it ran on the old account, so the old account is still
-// told what that conversation spent of its window.
+// to until, the census's moment and one census period past it. While a
+// conversation stays on the same account under the same session name inside
+// the same UTC hour, until advances at most once a minute; repeated and late
+// snapshots write nothing. A conversation found on another account starts a
+// span there, and the one it left keeps the hours it ran on the old account,
+// so the old account is still told what that conversation spent of its window.
 func (s *Store) KeepAccountSpans(ctx context.Context, at, until time.Time, seen []AccountSeen) error {
 	if len(seen) == 0 {
 		return nil
@@ -32,17 +33,37 @@ func (s *Store) KeepAccountSpans(ctx context.Context, at, until time.Time, seen 
 	}
 	batch := &pgx.Batch{}
 	for _, row := range seen {
+		// Subtract one microsecond before truncating to UTC hour so an exact
+		// boundary like 10:00:00 stays in hour 09:00, matching usageq.go's
+		// strict a.until > u.bucket check. Guard INSERT against latest rather
+		// than grown so a throttled update never inserts a duplicate span.
 		batch.Queue(`
 			WITH latest AS (
-				SELECT since, account_id FROM account_spans WHERE conversation = $1 ORDER BY until DESC LIMIT 1
+				SELECT since, until, account_id, session
+				  FROM account_spans
+				 WHERE conversation = $1
+				 ORDER BY until DESC, since DESC
+				 LIMIT 1
 			), grown AS (
-				UPDATE account_spans s SET until = greatest(s.until, $5), session = $2
+				UPDATE account_spans s
+				   SET until = $5, session = $2
 				  FROM latest l
-				 WHERE s.conversation = $1 AND s.since = l.since AND l.account_id = $3
+				 WHERE s.conversation = $1
+				   AND s.since = l.since
+				   AND l.account_id = $3
+				   AND $5 > l.until
+				   AND (
+				       s.session <> $2
+				       OR $5 - l.until >= interval '1 minute'
+				       OR date_trunc('hour', $5 - interval '1 microsecond', 'UTC')
+				          > date_trunc('hour', l.until - interval '1 microsecond', 'UTC')
+				   )
 				RETURNING 1
 			)
 			INSERT INTO account_spans (conversation, session, account_id, since, until)
-			SELECT $1, $2, $3, $4, $5 WHERE NOT EXISTS (SELECT 1 FROM grown)
+			SELECT $1, $2, $3, $4, $5
+			 WHERE NOT EXISTS (SELECT 1 FROM latest)
+			    OR EXISTS (SELECT 1 FROM latest l WHERE l.account_id <> $3 AND $5 > l.until)
 			ON CONFLICT (conversation, since) DO NOTHING`,
 			row.Conversation, row.Session, row.AccountID, at.UTC(), until.UTC())
 	}

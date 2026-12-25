@@ -84,6 +84,7 @@ type Server struct {
 	releases *release.Check
 
 	idleChecklists idleChecklistCache
+	living         livingState
 	plugins        *pluginRuntime
 }
 

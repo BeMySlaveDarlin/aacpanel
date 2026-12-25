@@ -425,7 +425,7 @@ func TestAgyHelperResumesInParentsProjectUnderParentPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sc.srv.db.KeepLiving(ctx, hostID, "boot-1", time.Now(), []store.LivingSession{
+	if _, err := sc.srv.db.KeepLiving(ctx, hostID, "boot-1", time.Now(), []store.LivingSession{
 		{
 			Conversation: helperConvMapped, Session: "work-app", CWD: sc.workDir,
 			Contour: "work", ConfigDir: workAgyHome, ProjectID: sc.workProject,
@@ -827,7 +827,7 @@ func TestAgyRestartCycleManualPrepareAndRecoveryPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := sc.srv.db.KeepLiving(ctx, hostID, "boot-1", now, []store.LivingSession{{
+	if _, err := sc.srv.db.KeepLiving(ctx, hostID, "boot-1", now, []store.LivingSession{{
 		Conversation: agyConvWork, Session: "work-app", CWD: sc.workDir, Contour: "work",
 		ConfigDir: agyHome, ProjectID: sc.workProject, Agent: schema.AgentAgy, Transport: "stream",
 	}}); err != nil {

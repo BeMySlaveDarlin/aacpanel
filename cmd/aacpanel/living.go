@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"aacpanel/internal/contourhome"
@@ -17,6 +18,13 @@ import (
 
 const livingEvery = 5 * time.Second
 const livingFresh = 30 * time.Second
+
+type livingState struct {
+	mu           sync.Mutex
+	boot         string
+	at           int64
+	spansPending bool
+}
 
 type livingChecklist struct {
 	Items []struct {
@@ -143,6 +151,14 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	s.living.mu.Lock()
+	sameBoot := s.living.boot == snap.BootID
+	retrySpans := sameBoot && snap.At == s.living.at && s.living.spansPending
+	skip := sameBoot && snap.At <= s.living.at && !retrySpans
+	s.living.mu.Unlock()
+	if skip {
+		return nil
+	}
 	profiles, err := s.db.Profiles(ctx)
 	if err != nil {
 		return err
@@ -252,10 +268,24 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
-	if err := s.db.KeepLiving(ctx, hostID, snap.BootID, at, live); err != nil {
+	accepted, err := s.db.KeepLiving(ctx, hostID, snap.BootID, at, live)
+	if err != nil {
 		return err
 	}
-	return s.db.KeepAccountSpans(ctx, at, at.Add(livingEvery), onAccounts)
+	if !accepted && !retrySpans {
+		return nil
+	}
+	err = s.db.KeepAccountSpans(ctx, at, at.Add(livingEvery), onAccounts)
+	s.living.mu.Lock()
+	if accepted && (s.living.boot != snap.BootID || snap.At >= s.living.at) {
+		s.living.boot = snap.BootID
+		s.living.at = snap.At
+		s.living.spansPending = err != nil
+	} else if retrySpans && s.living.boot == snap.BootID && snap.At == s.living.at && err == nil {
+		s.living.spansPending = false
+	}
+	s.living.mu.Unlock()
+	return err
 }
 
 func (s *Server) runLiving(ctx context.Context) {

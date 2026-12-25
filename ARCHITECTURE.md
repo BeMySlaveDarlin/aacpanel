@@ -4789,7 +4789,9 @@ or `sessions/`. The census of the live sessions records in `account_spans` when
 each conversation ran on the home of an account of the map, by the home its
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names (storing the shown name for codex
 threads and empty session names for parent-driven `codex exec` runs); a span
-grows while the conversation stays, and one that goes on on another account
+grows while the conversation stays (extending `until` at most once a minute
+while the account, session name and UTC hour are unchanged), repeated and late
+censuses write nothing, and a conversation that goes on on another account
 starts a span there. Codex rollouts write cumulative `token_count` totals, so
 the collector tracks deltas between consecutive totals and looks back before the
 incremental offset to avoid double counting; subagent rollouts attach to their

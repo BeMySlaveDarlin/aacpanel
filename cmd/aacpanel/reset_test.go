@@ -185,7 +185,7 @@ func TestSessionResetSaveReadyCycleAndConversationMovePG(t *testing.T) {
 
 			now := time.Now().UTC().Truncate(time.Second)
 			started := now.Add(-5 * time.Minute)
-			if err := srv.db.KeepLiving(t.Context(), hostID, "boot-reset", now, []store.LivingSession{
+			if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-reset", now, []store.LivingSession{
 				{Conversation: oldSID, Session: sessName, ProjectID: project.ID, Project: project.Name, CWD: dir, Transport: tc.transport, Agent: tc.agent},
 				{Conversation: childSID, Session: "helper", ProjectID: project.ID, Project: project.Name, CWD: dir, Transport: "stream", Parent: sessName, ParentConversation: oldSID},
 			}); err != nil {
@@ -392,7 +392,7 @@ func TestClearCommandTransfersServiceConversationStatePG(t *testing.T) {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM session_living WHERE host_id=$1`, hostID)
 	})
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-clear", now, []store.LivingSession{
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-clear", now, []store.LivingSession{
 		{Conversation: oldSID, Session: "aacpanel-2", CWD: dir, Transport: "stream"},
 	}); err != nil {
 		t.Fatal(err)
@@ -787,7 +787,7 @@ func TestKeepLivingHealsSwitchedFromConversationIdempotentlyPG(t *testing.T) {
 	})
 
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-heal", now.Add(-time.Minute), []store.LivingSession{
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-heal", now.Add(-time.Minute), []store.LivingSession{
 		{Conversation: oldSID, Session: "aacpanel-2", CWD: dir, Transport: "stream"},
 	}); err != nil {
 		t.Fatal(err)
@@ -914,7 +914,7 @@ func TestKeepLivingHealIsPersistentAcrossRestartsAndSkipsLiveOrResumedSourcePG(t
 
 	// 1. Heal oldSID -> newSID once, recording the switch persistently in session_switches.
 	// Also seed liveOldSID BEFORE switchedAt so only the live-in-snapshot check protects it.
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-persist", switchedAt.Add(-time.Minute), []store.LivingSession{
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-persist", switchedAt.Add(-time.Minute), []store.LivingSession{
 		{Conversation: oldSID, Session: "aacpanel-2", CWD: dir, Transport: "stream"},
 		{Conversation: liveOldSID, Session: "live-a", CWD: dir, Transport: "stream"},
 	}); err != nil {
@@ -976,7 +976,7 @@ func TestKeepLivingHealIsPersistentAcrossRestartsAndSkipsLiveOrResumedSourcePG(t
 		t.Fatal(err)
 	}
 
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-persist", now.Add(10*time.Second), []store.LivingSession{
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-persist", now.Add(10*time.Second), []store.LivingSession{
 		{Conversation: resumedOldSID, Session: "resumed-b", CWD: dir, Transport: "stream"},
 	}); err != nil {
 		t.Fatal(err)

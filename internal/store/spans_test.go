@@ -307,3 +307,183 @@ func TestCodexAccountUsageAndCrossAgentIsolationPG(t *testing.T) {
 		t.Errorf("latest conversation sessions = %v", latest)
 	}
 }
+
+type spanTuple struct {
+	conversation string
+	since        time.Time
+	until        time.Time
+	accountID    int
+	session      string
+	xmin         string
+	ctid         string
+}
+
+func spanVersions(t *testing.T, pool *pgxpool.Pool, convs []string) []spanTuple {
+	t.Helper()
+	rows, err := pool.Query(t.Context(), `
+		SELECT conversation, since, until, account_id, session, xmin::text, ctid::text
+		  FROM account_spans
+		 WHERE conversation = ANY($1)
+		 ORDER BY conversation, since`, convs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []spanTuple
+	for rows.Next() {
+		var r spanTuple
+		if err := rows.Scan(&r.conversation, &r.since, &r.until, &r.accountID, &r.session, &r.xmin, &r.ctid); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestKeepAccountSpansThrottlesAndPreservesHourAndOrderPG(t *testing.T) {
+	ctx, s, pool := showcase(t)
+	seedMap(t, ctx, pool)
+	ev1, ev2 := seedAccount(t, ctx, pool, "ev1"), seedAccount(t, ctx, pool, "ev2")
+	const (
+		convThrottle = "88888888-0000-4000-8000-000000000001"
+		convExact    = "88888888-0000-4000-8000-000000000002"
+		convSwitch   = "88888888-0000-4000-8000-000000000003"
+	)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM account_spans WHERE conversation IN ($1,$2,$3)`, convThrottle, convExact, convSwitch)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM usage_sessions WHERE session_id IN ($1,$2,$3)`, convExact, convSwitch, convThrottle)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM accounts WHERE id IN ($1,$2)`, ev1, ev2)
+	})
+	ts := func(hms string) time.Time {
+		t.Helper()
+		v, err := time.Parse(time.RFC3339, "2026-09-10T"+hms+"Z")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	keep := func(hms string, seen ...AccountSeen) {
+		t.Helper()
+		u := ts(hms)
+		if err := s.KeepAccountSpans(ctx, u, u.Add(5*time.Second), seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. First sight inserts one span.
+	keep("10:00:00", AccountSeen{convThrottle, "lab", ev1})
+	base := spanVersions(t, pool, []string{convThrottle})
+	if len(base) != 1 || !base[0].until.Equal(ts("10:00:05")) {
+		t.Fatalf("first span = %+v", base)
+	}
+
+	// 2. Repeated snapshot writes nothing.
+	keep("10:00:00", AccountSeen{convThrottle, "lab", ev1})
+	if got := spanVersions(t, pool, []string{convThrottle}); len(got) != 1 || got[0].xmin != base[0].xmin || got[0].ctid != base[0].ctid {
+		t.Fatalf("repeated snapshot mutated span: before=%+v after=%+v", base, got)
+	}
+
+	// 3. Late snapshot (same account and different account/session) writes nothing.
+	keep("09:59:50", AccountSeen{convThrottle, "lab", ev1})
+	keep("09:59:50", AccountSeen{convThrottle, "old", ev2})
+	if got := spanVersions(t, pool, []string{convThrottle}); len(got) != 1 || got[0].xmin != base[0].xmin || got[0].ctid != base[0].ctid {
+		t.Fatalf("late snapshot mutated span: before=%+v after=%+v", base, got)
+	}
+
+	// 4. Same account, session, and UTC hour with < 1 minute delta stays un-updated.
+	for _, hms := range []string{"10:00:05", "10:00:10", "10:00:25", "10:00:40", "10:00:55"} {
+		keep(hms, AccountSeen{convThrottle, "lab", ev1})
+		if got := spanVersions(t, pool, []string{convThrottle}); len(got) != 1 || got[0].xmin != base[0].xmin || got[0].ctid != base[0].ctid {
+			t.Fatalf("throttled tick %s mutated span: before=%+v after=%+v", hms, base, got)
+		}
+	}
+
+	// 5. Delta == 1 minute (10:01:05 - 10:00:05) extends until once.
+	keep("10:01:00", AccountSeen{convThrottle, "lab", ev1})
+	grown := spanVersions(t, pool, []string{convThrottle})
+	if len(grown) != 1 || !grown[0].until.Equal(ts("10:01:05")) || (grown[0].xmin == base[0].xmin && grown[0].ctid == base[0].ctid) {
+		t.Fatalf("1m tick did not extend span: before=%+v after=%+v", base, grown)
+	}
+
+	// 6. Session rename within < 1 minute updates immediately.
+	keep("10:01:10", AccountSeen{convThrottle, "lab-renamed", ev1})
+	renamed := spanVersions(t, pool, []string{convThrottle})
+	if len(renamed) != 1 || renamed[0].session != "lab-renamed" || !renamed[0].until.Equal(ts("10:01:15")) || (renamed[0].xmin == grown[0].xmin && renamed[0].ctid == grown[0].ctid) {
+		t.Fatalf("rename did not update span: before=%+v after=%+v", grown, renamed)
+	}
+	named, err := s.AccountSessions(ctx, ev1, []string{convThrottle})
+	if err != nil || named[convThrottle].Name != "lab-renamed" {
+		t.Fatalf("AccountSessions after rename = %+v, err=%v", named, err)
+	}
+	latest, err := s.LatestConversationSessions(ctx, []string{convThrottle})
+	if err != nil || latest[convThrottle] != "lab-renamed" {
+		t.Fatalf("LatestConversationSessions after rename = %+v, err=%v", latest, err)
+	}
+
+	// 7. Exact UTC hour boundary (until=10:00:00 covers 09:00 only, not 10:00).
+	// Pass an explicit hour bucket to seedSession so it doesn't collide with showcaseHour (10:00).
+	mustExec(t, ctx, pool, `INSERT INTO usage_sessions (session_id, contour, cwd) VALUES ($1, 'probe', '/opt/probe/panel')`, convExact)
+	seedHour(t, ctx, pool, convExact, "2026-09-10T09:00:00Z", 100)
+	seedHour(t, ctx, pool, convExact, "2026-09-10T10:00:00Z", 250)
+	keep("09:59:55", AccountSeen{convExact, "exact", ev1})
+	atBoundary := spanVersions(t, pool, []string{convExact})
+	filter := UsageFilter{From: ts("09:00:00"), To: ts("11:00:00"), Account: ev1}
+	sum, err := s.UsageSummaryFor(ctx, filter)
+	if err != nil || sum.Input != 100 {
+		t.Fatalf("before hour crossing usage = %d (%v), want 100", sum.Input, err)
+	}
+	keep("10:00:00", AccountSeen{convExact, "exact", ev1})
+	crossed := spanVersions(t, pool, []string{convExact})
+	if len(crossed) != 1 || !crossed[0].until.Equal(ts("10:00:05")) || (crossed[0].xmin == atBoundary[0].xmin && crossed[0].ctid == atBoundary[0].ctid) {
+		t.Fatalf("exact hour crossing did not extend span: before=%+v after=%+v", atBoundary, crossed)
+	}
+	sum, err = s.UsageSummaryFor(ctx, filter)
+	if err != nil || sum.Input != 350 {
+		t.Fatalf("after hour crossing usage = %d (%v), want 350", sum.Input, err)
+	}
+	keep("10:00:05", AccountSeen{convExact, "exact", ev1})
+	if got := spanVersions(t, pool, []string{convExact}); len(got) != 1 || got[0].xmin != crossed[0].xmin || got[0].ctid != crossed[0].ctid {
+		t.Fatalf("same-hour follow-up mutated span: before=%+v after=%+v", crossed, got)
+	}
+
+	// 8. Account switches within the same minute and hour preserve until DESC order and attribute hour to both.
+	mustExec(t, ctx, pool, `INSERT INTO usage_sessions (session_id, contour, cwd) VALUES ($1, 'probe', '/opt/probe/panel')`, convSwitch)
+	seedHour(t, ctx, pool, convSwitch, "2026-09-10T10:00:00Z", 500)
+	keep("10:00:00", AccountSeen{convSwitch, "work", ev1})
+	keep("10:00:10", AccountSeen{convSwitch, "work", ev1})
+	keep("10:00:20", AccountSeen{convSwitch, "work", ev2})
+	if spans := spanVersions(t, pool, []string{convSwitch}); len(spans) != 2 {
+		t.Fatalf("expected 2 spans after switch, got %+v", spans)
+	}
+	s1, err := s.AccountSessions(ctx, ev1, []string{convSwitch})
+	if err != nil || s1[convSwitch].MovedTo != "ev2" || !s1[convSwitch].MovedAt.Equal(ts("10:00:20")) {
+		t.Fatalf("AccountSessions(ev1) after switch = %+v, err=%v", s1, err)
+	}
+	for name, acc := range map[string]int{"ev1": ev1, "ev2": ev2} {
+		sum, err := s.UsageSummaryFor(ctx, UsageFilter{From: ts("10:00:00"), To: ts("11:00:00"), Account: acc})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "ev1" && sum.Input != 750 {
+			t.Fatalf("ev1 hour 10 usage = %d, want 750 (250 exact + 500 switch)", sum.Input)
+		}
+		if name == "ev2" && sum.Input != 500 {
+			t.Fatalf("ev2 hour 10 usage = %d, want 500", sum.Input)
+		}
+	}
+	keep("10:00:30", AccountSeen{convSwitch, "work", ev1})
+	if spans := spanVersions(t, pool, []string{convSwitch}); len(spans) != 3 {
+		t.Fatalf("expected 3 spans after return, got %+v", spans)
+	}
+	s1, err = s.AccountSessions(ctx, ev1, []string{convSwitch})
+	if err != nil || s1[convSwitch].MovedTo != "" {
+		t.Fatalf("AccountSessions(ev1) after return = %+v, err=%v", s1, err)
+	}
+	s2, err := s.AccountSessions(ctx, ev2, []string{convSwitch})
+	if err != nil || s2[convSwitch].MovedTo != "ev1" || !s2[convSwitch].MovedAt.Equal(ts("10:00:30")) {
+		t.Fatalf("AccountSessions(ev2) after return = %+v, err=%v", s2, err)
+	}
+}

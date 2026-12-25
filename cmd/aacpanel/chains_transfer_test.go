@@ -477,7 +477,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 		})
 		oldConv := switchSID
 		newConv := "11111111-1111-4111-8111-000000000009"
-		if err := srv.db.KeepLiving(t.Context(), hostID, "boot-heal-acts", now.Add(-time.Minute), []store.LivingSession{
+		if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-heal-acts", now.Add(-time.Minute), []store.LivingSession{
 			{Conversation: oldConv, Session: "aacpanel-2", CWD: dir, Transport: "stream"},
 		}); err != nil {
 			t.Fatal(err)

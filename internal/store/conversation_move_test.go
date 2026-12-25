@@ -30,7 +30,7 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 	})
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	if err := s.KeepLiving(t.Context(), hostID, "boot-1", now, []LivingSession{
+	if _, err := s.KeepLiving(t.Context(), hostID, "boot-1", now, []LivingSession{
 		{Conversation: oldID, Session: "lab", ProjectID: 42, Project: "Lab", Contour: "personal", CWD: "/srv/lab", Transport: "stream"},
 		{Conversation: childID, Session: "child", ProjectID: 42, Project: "Lab", Contour: "personal", CWD: "/srv/lab", Transport: "stream", Parent: "lab", ParentConversation: oldID},
 	}); err != nil {
@@ -340,7 +340,7 @@ func TestMoveAndHealConversationMoveActiveConvertCyclePG(t *testing.T) {
 	}
 
 	// 3. HealConversationSwitch: active convert cycle and session_converts row follow E -> F.
-	if err := s.KeepLiving(t.Context(), hostID, "boot-heal", now, []LivingSession{
+	if _, err := s.KeepLiving(t.Context(), hostID, "boot-heal", now, []LivingSession{
 		{Conversation: convE, Session: "billing", ProjectID: 42, Project: "Lab", Contour: "personal", CWD: "/srv/lab", Transport: "stream"},
 	}); err != nil {
 		t.Fatal(err)
@@ -488,7 +488,7 @@ func TestMoveActsAndHealTransferOpenRequestsChainsAndClaimsPG(t *testing.T) {
 	}
 
 	// 2. HealConversationSwitch transfers those same live acts onward to convHealed.
-	if err := s.KeepLiving(t.Context(), hostID, "boot-heal-acts", convertedAt, []LivingSession{
+	if _, err := s.KeepLiving(t.Context(), hostID, "boot-heal-acts", convertedAt, []LivingSession{
 		{Conversation: convTo, Session: "codex-beef0001", ProjectID: 42, Project: "Lab", Contour: "personal", CWD: "/srv/lab", Transport: "stream"},
 	}); err != nil {
 		t.Fatal(err)

@@ -738,7 +738,7 @@ func TestArchiveRowsFallBackToLivingProjectPG(t *testing.T) {
 		{hostID, "new", at, newer},
 		{otherHost, "other", at, foreign},
 	} {
-		if err := srv.db.KeepLiving(t.Context(), census.host, census.boot, census.at, census.rows); err != nil {
+		if _, err := srv.db.KeepLiving(t.Context(), census.host, census.boot, census.at, census.rows); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1156,7 +1156,7 @@ func TestProjectArchivePassesWorktreesAndSavedOwnershipPG(t *testing.T) {
 			{Conversation: "foreign", ProjectID: project.ID},
 		}},
 	} {
-		if err := srv.db.KeepLiving(t.Context(), census.host, census.boot, census.at, census.rows); err != nil {
+		if _, err := srv.db.KeepLiving(t.Context(), census.host, census.boot, census.at, census.rows); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1197,7 +1197,7 @@ func TestArchiveRowsCarryParentFromLivingPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	if err := srv.db.KeepLiving(t.Context(), hostID, "boot-parent", at, []store.LivingSession{
+	if _, err := srv.db.KeepLiving(t.Context(), hostID, "boot-parent", at, []store.LivingSession{
 		{Conversation: "conv-child", Session: "child", Parent: "lead", ParentConversation: "conv-lead", CWD: "/srv/proj", Agent: "claude"},
 		{Conversation: "conv-outside", Session: "run", Parent: "lead", ParentConversation: "conv-lead", Outside: true, CWD: "/srv/proj", Agent: "claude"},
 	}); err != nil {
