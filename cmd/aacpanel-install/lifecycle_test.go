@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/contours"
 	"aacpanel/internal/hostpaths"
 	"aacpanel/internal/install"
@@ -250,5 +251,79 @@ func TestContourPlanNamesTheAccountYesTakes(t *testing.T) {
 		if status := runWith(args, e); status != 0 || !strings.Contains(out.String(), c.want) {
 			t.Errorf("%q: status %d, want %q:\n%s", args, status, c.want, out.String())
 		}
+	}
+}
+
+// TestMigrateRollbackRefusesWithYesAndPlain: --yes and --plain do not bypass
+// the pre-check for unmoved claude/codex contours, and neither the panel nor
+// the manifest nor the contour files are touched.
+func TestMigrateRollbackRefusesWithYesAndPlain(t *testing.T) {
+	e, out, f := here(t, install.Upgrade)
+	f.Layout = 1
+	e.inspect = func(string) install.Inspection { return install.Inspection{Facts: f} }
+	m, err := install.OpenManifest(f.InstallDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := hostpaths.New(e.machine.Env).WithHome(f.Account.Home).WithLayout(1)
+	movedHost := p.HostEnv()
+	oldHost := filepath.Join(f.StateDir, "host.env")
+	if err := m.Append(install.Entry{Step: "migrate-host", Kind: "moved", Target: movedHost, Meta: "from=" + oldHost}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(movedHost), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(movedHost, []byte("AACP_HOST=lab\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.Marker(), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := contourhome.Of(p.Root(), "team", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := filepath.Join(a.Shared(), "projects", "-home-u-app", "t.jsonl")
+	if err := os.MkdirAll(filepath.Dir(tx), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tx, []byte("{\"type\":\"user\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Make("one"); err != nil {
+		t.Fatal(err)
+	}
+	manifestBefore, err := os.ReadFile(m.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// e.panel is testpanel.Guard(t): rollback must not touch the panel.
+	status := runWith([]string{"migrate", "rollback", "--yes", "--plain"}, e)
+	said := out.String()
+	if status != 1 {
+		t.Fatalf("status %d, want 1:\n%s", status, said)
+	}
+	for _, want := range []string{
+		"team", "claude", "one",
+		"delete account one of claude in contour team",
+		"mv ",
+		"shared/",
+	} {
+		if !strings.Contains(said, want) {
+			t.Errorf("plain refusal missing %q:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "rm ") || strings.Contains(said, "rm -") {
+		t.Errorf("plain refusal must not suggest rm:\n%s", said)
+	}
+	if manifestAfter, err := os.ReadFile(m.Path); err != nil || !bytes.Equal(manifestBefore, manifestAfter) {
+		t.Errorf("manifest changed: %v", err)
+	}
+	if _, err := os.Stat(p.Marker()); err != nil {
+		t.Errorf("marker missing after refused rollback: %v", err)
+	}
+	if _, err := os.Stat(tx); err != nil {
+		t.Errorf("transcript missing after refused rollback: %v", err)
 	}
 }

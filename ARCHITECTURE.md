@@ -3836,7 +3836,9 @@ is refused by the install before anything is made there, and never removed.
 An install without the marker keeps its configuration where it was until the
 person moves it with `./install.sh migrate`: the move is computed from the
 two layouts, leaves links at the old places, writes the marker last and can
-be rolled back from the manifest until `migrate finish` takes the links away.
+be rolled back from the manifest until `migrate finish` takes the links away;
+rollback refuses before changing anything while `claude` or `codex` working
+contours or `contour apply` moves remain under the root.
 
 A home of a contour the host lists — a claude configuration directory or a
 codex home, not the personal one — moves into the root with `./install.sh

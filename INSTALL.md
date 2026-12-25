@@ -693,9 +693,15 @@ It works that way for good; the move is yours to make, in this order:
 5. `./install.sh migrate finish` — takes the links away. There is no rollback
    after it.
 
-`./install.sh migrate rollback`, until `finish`, takes the accounts of agy out
-of `~/.aacpanel` first, since no contour rollback moves them: each goes off the
-map, and its home to `<install>/backups/contour-accounts/<contour>-agy/<time>/`.
+`./install.sh migrate rollback`, until `finish`, refuses before changing
+anything while `claude` or `codex` directories remain in
+`~/.aacpanel/contours/` or `contour apply` moves are on record: roll back
+moved contours with `./install.sh contour rollback <home>`, delete listed
+accounts on the panel's Accounts screen, and move remaining directories out
+with `mv` (`shared/` keeps transcripts intact while absolute links in
+`accounts/<account>` dangle). Otherwise it takes agy accounts out first, each
+off the map and its home to
+`<install>/backups/contour-accounts/<contour>-agy/<time>/`.
 An account the panel keeps — agy runs on its home, or the panel is down — stays
 on the map with its home, named, and the rollback goes on. It then takes the
 marker away, gives every rewritten file back byte for byte, the collector's unit with

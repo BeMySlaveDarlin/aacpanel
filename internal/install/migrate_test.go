@@ -298,6 +298,347 @@ func TestMigrateVerifyHoldsWithoutTLS(t *testing.T) {
 	}
 }
 
+func (g *moveRig) assertRollbackUnchanged(panel *mapPanel) (said []string, err error) {
+	g.t.Helper()
+	snapBefore := g.snapshot()
+	manifestBefore, err := os.ReadFile(g.r.Manifest.Path)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	var changesBefore []string
+	if panel != nil {
+		changesBefore = panel.changes()
+	}
+	said, err = g.migrate("rollback")
+	if err == nil {
+		g.t.Fatalf("expected migrate rollback to refuse, got nil:\n%s", strings.Join(said, "\n"))
+	}
+	if d := diff(snapBefore, g.snapshot()); len(d) > 0 {
+		g.t.Errorf("refused rollback changed files:\n%s", strings.Join(d, "\n"))
+	}
+	manifestAfter, rerr := os.ReadFile(g.r.Manifest.Path)
+	if rerr != nil || !slices.Equal(manifestBefore, manifestAfter) {
+		g.t.Errorf("refused rollback changed manifest: %v", rerr)
+	}
+	if panel != nil {
+		if after := panel.changes(); !slices.Equal(changesBefore, after) {
+			g.t.Errorf("refused rollback changed map: before=%v after=%v", changesBefore, after)
+		}
+	}
+	return said, err
+}
+
+func (g *moveRig) setupClaudeWork(t *testing.T) (string, *mapPanel) {
+	t.Helper()
+	proc := t.TempDir()
+	procRoot = proc
+	t.Cleanup(func() { procRoot = "/proc" })
+
+	claudeWork := filepath.Join(g.home, ".claude-work")
+	host := g.from.thing(thingHost).Path
+	g.write(host, g.read(host)+"AACP_CLAUDE_HOME=~/.claude:~/.claude-work\n", 0o644)
+
+	w := g.in.wiring()
+	settings, _, err := Wire([]byte(sharedSettings), w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := json.Marshal(map[string]any{"mcpServers": map[string]any{"aacpanel": PanelServer(w)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.write(filepath.Join(claudeWork, "settings.json"), string(settings), 0o600)
+	g.write(filepath.Join(claudeWork, ".claude.json"), string(server), 0o600)
+	g.write(filepath.Join(claudeWork, ".credentials.json"), `{"claudeAiOauth":{"accessToken":"sk-ant-oat-test"}}`, 0o600)
+	g.write(filepath.Join(claudeWork, "projects", "-home-u-site", "t.jsonl"), `{"type":"user"}`+"\n", 0o600)
+
+	panel := &mapPanel{view: mapView{Profiles: []mapContour{
+		{ID: 1, Name: "personal", ConfigDir: filepath.Join(g.home, ".claude")},
+		{ID: 2, Name: "work", ConfigDir: claudeWork},
+	}}}
+	srv := httptest.NewServer(panel.handler())
+	t.Cleanup(srv.Close)
+	g.in.Local = srv.URL
+	return claudeWork, panel
+}
+
+func (g *moveRig) applyContourMove(dir string) {
+	g.t.Helper()
+	g.in.S.Facts.Layout = 1
+	g.r.Yes = true
+	steps, err := g.in.ContourSteps("apply", dir)
+	if err != nil {
+		g.t.Fatalf("ContourSteps apply: %v", err)
+	}
+	lines := g.said()
+	if err := Perform(g.r, steps); err != nil {
+		g.t.Fatalf("contour apply: %v\n%s", err, strings.Join(*lines, "\n"))
+	}
+}
+
+func (g *moveRig) rollbackContourMove(dir string) {
+	g.t.Helper()
+	steps, err := g.in.ContourSteps("rollback", dir)
+	if err != nil {
+		g.t.Fatalf("ContourSteps rollback: %v", err)
+	}
+	lines := g.said()
+	if err := Perform(g.r, steps); err != nil {
+		g.t.Fatalf("contour rollback: %v\n%s", err, strings.Join(*lines, "\n"))
+	}
+}
+
+func (g *moveRig) makeUnmovedContour(contour, agent, account, relFile, body string) (contourhome.Agent, string) {
+	g.t.Helper()
+	a, err := contourhome.Of(g.to.Root, contour, agent)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	sharedFile := filepath.Join(a.Shared(), relFile)
+	g.write(sharedFile, body, 0o600)
+	if _, err := a.Make(account); err != nil {
+		g.t.Fatal(err)
+	}
+	return a, sharedFile
+}
+
+func failureText(said []string, err error) string {
+	var parts []string
+	parts = append(parts, said...)
+	parts = append(parts, err.Error())
+	var f *Failed
+	if errors.As(err, &f) {
+		parts = append(parts, f.Fix...)
+	}
+	return strings.Join(parts, "\n")
+}
+
+func TestMigrateRollbackRefusesMovedContour(t *testing.T) {
+	g := newMoveRig(t)
+	claudeWork, panel := g.setupClaudeWork(t)
+	before := g.snapshot()
+	if said, err := g.migrate("apply"); err != nil {
+		t.Fatalf("migrate apply: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	g.applyContourMove(claudeWork)
+
+	said, err := g.assertRollbackUnchanged(panel)
+	text := failureText(said, err)
+	for _, want := range []string{"contour work", "claude", "account work", "./install.sh contour rollback " + g.in.short(claudeWork)} {
+		if !strings.Contains(text, want) {
+			t.Errorf("refusal missing %q:\n%s", want, text)
+		}
+	}
+
+	g.rollbackContourMove(claudeWork)
+	if said, err := g.migrate("rollback"); err != nil {
+		t.Fatalf("migrate rollback after contour rollback: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if d := diff(before, g.snapshot()); len(d) > 0 {
+		t.Errorf("rollback left the machine changed:\n%s", strings.Join(d, "\n"))
+	}
+}
+
+func TestMigrateRollbackRefusesUnmovedContours(t *testing.T) {
+	cases := []struct {
+		agent, contour, account, relFile, body string
+	}{
+		{"claude", "team", "one", filepath.Join("projects", "-home-u-app", "chat.jsonl"), `{"type":"user","text":"history"}` + "\n"},
+		{"codex", "ops", "c1", filepath.Join("sessions", "2026", "12", "26", "r.jsonl"), `{"type":"session_meta"}` + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.agent, func(t *testing.T) {
+			g := newMoveRig(t)
+			before := g.snapshot()
+			if _, err := g.migrate("apply"); err != nil {
+				t.Fatal(err)
+			}
+			a, _ := g.makeUnmovedContour(tc.contour, tc.agent, tc.account, tc.relFile, tc.body)
+			base, dst := g.in.asidePath(g.to.Root, tc.contour, tc.agent)
+			mvCmd := "mkdir -p " + shellQuote(base) + " && mv " + shellQuote(a.Dir) + " " + shellQuote(dst)
+
+			// g.in.Local is testpanel.Guard(t): rollback must not touch the panel.
+			said, err := g.assertRollbackUnchanged(nil)
+			text := failureText(said, err)
+			for _, want := range []string{
+				"contour " + tc.contour, tc.agent, "account " + tc.account,
+				"On the panel's Accounts screen, delete account " + tc.account + " of " + tc.agent + " in contour " + tc.contour + " if still listed.",
+				"shared/", "transcripts", "absolute links in accounts/<account>", "dangle", "intact in shared/",
+				g.in.short(a.Dir), mvCmd,
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("refusal missing %q:\n%s", want, text)
+				}
+			}
+			if strings.Contains(text, "rm ") || strings.Contains(text, "rm -") {
+				t.Errorf("refusal must not suggest rm:\n%s", text)
+			}
+
+			if err := os.MkdirAll(base, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(a.Dir, dst); err != nil {
+				t.Fatal(err)
+			}
+			if said, err := g.migrate("rollback"); err != nil {
+				t.Fatalf("migrate rollback after moving dir aside: %v\n%s", err, strings.Join(said, "\n"))
+			}
+			if there(g.to.Root) {
+				t.Errorf("panel root remained after clean rollback: %s", g.to.Root)
+			}
+			if got := g.read(filepath.Join(dst, "shared", tc.relFile)); got != tc.body {
+				t.Errorf("transcript in moved shared/ changed: got %q, want %q", got, tc.body)
+			}
+			after := g.snapshot()
+			for p := range after {
+				if withinRoot(base, p) {
+					delete(after, p)
+				}
+			}
+			if d := diff(before, after); len(d) > 0 {
+				t.Errorf("rollback left unexpected changes:\n%s", strings.Join(d, "\n"))
+			}
+		})
+	}
+}
+
+func TestMigrateRollbackProceedsWithoutClaudeCodexContours(t *testing.T) {
+	g := newMoveRig(t)
+	for _, rel := range []string{".claude/settings.json", ".codex/config.toml", ".gemini/config/mcp_config.json"} {
+		g.write(filepath.Join(g.home, rel), "{}", 0o600)
+	}
+	before := g.snapshot()
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	// g.in.Local is testpanel.Guard(t): rollback must not touch the panel.
+	if said, err := g.migrate("rollback"); err != nil {
+		t.Fatalf("rollback without claude/codex contours failed: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	if d := diff(before, g.snapshot()); len(d) > 0 {
+		t.Errorf("rollback left the machine changed:\n%s", strings.Join(d, "\n"))
+	}
+}
+
+func TestMigrateRollbackListsAllObstaclesInOrder(t *testing.T) {
+	g := newMoveRig(t)
+	claudeWork, panel := g.setupClaudeWork(t)
+	before := g.snapshot()
+	if _, err := g.migrate("apply"); err != nil {
+		t.Fatal(err)
+	}
+	g.applyContourMove(claudeWork)
+
+	teamClaude, _ := g.makeUnmovedContour("team", "claude", "one", filepath.Join("projects", "-home-u-team", "t.jsonl"), "team\n")
+	opsCodex, _ := g.makeUnmovedContour("ops", "codex", "c1", filepath.Join("sessions", "2026", "12", "26", "r.jsonl"), "ops\n")
+	agy, err := contourhome.Of(g.to.Root, "work", "agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agy.Make("w"); err != nil {
+		t.Fatal(err)
+	}
+	g.write(filepath.Join(agy.Account("w"), "config", "mcp_config.json"), "{}", 0o600)
+
+	panel.mu.Lock()
+	panel.view.Profiles = append(panel.view.Profiles, mapContour{
+		ID: 3, Name: "team",
+		Accounts: []mapAccount{{ID: 201, Agent: "claude", Name: "one"}},
+	})
+	panel.view.Profiles[1].Accounts = append(panel.view.Profiles[1].Accounts, mapAccount{ID: 202, Agent: "agy", Name: "w"})
+	panel.mu.Unlock()
+
+	said, err := g.assertRollbackUnchanged(panel)
+	text := failureText(said, err)
+	for _, want := range []string{
+		"contour work, claude, account work: moved from " + g.in.short(claudeWork),
+		"contour team, claude, account one: " + g.in.short(teamClaude.Dir),
+		"contour ops, codex, account c1: " + g.in.short(opsCodex.Dir),
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("combined refusal missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "agy") {
+		t.Errorf("combined refusal must not list agy as an obstacle:\n%s", text)
+	}
+	var f *Failed
+	if !errors.As(err, &f) {
+		t.Fatalf("expected *Failed, got %T: %v", err, err)
+	}
+	fixText := strings.Join(f.Fix, "\n")
+	header := "In each directory below, shared/ holds conversation history and transcripts;"
+	if got := strings.Count(fixText, header); got != 1 {
+		t.Errorf("expected shared/ header once, got %d:\n%s", got, fixText)
+	}
+	idx := func(sub string) int {
+		i := strings.Index(fixText, sub)
+		if i < 0 {
+			t.Fatalf("fix missing %q:\n%s", sub, fixText)
+		}
+		return i
+	}
+	iRollback := idx("./install.sh contour rollback " + g.in.short(claudeWork))
+	iDeleteTeam := idx("On the panel's Accounts screen, delete account one of claude in contour team")
+	iDeleteOps := idx("On the panel's Accounts screen, delete account c1 of codex in contour ops")
+	iHeader := idx(header)
+	iMoveTeam := idx("Move " + g.in.short(teamClaude.Dir))
+	iMoveOps := idx("Move " + g.in.short(opsCodex.Dir))
+	iRepeat := idx("Then run ./install.sh migrate rollback again.")
+	if !(iRollback < iDeleteOps && iDeleteOps < iHeader &&
+		iRollback < iDeleteTeam && iDeleteTeam < iHeader &&
+		iHeader < iMoveOps && iHeader < iMoveTeam &&
+		iMoveOps < iRepeat && iMoveTeam < iRepeat) {
+		t.Errorf("fix lines out of order:\n%s", fixText)
+	}
+	if strings.Contains(text, "rm ") || strings.Contains(text, "rm -") {
+		t.Errorf("combined refusal must not suggest rm:\n%s", text)
+	}
+	if !there(agy.Account("w")) {
+		t.Error("refused rollback touched agy home")
+	}
+
+	g.rollbackContourMove(claudeWork)
+	panel.mu.Lock()
+	panel.view.Profiles[2].Accounts = nil
+	panel.mu.Unlock()
+	for _, item := range []struct {
+		dir, contour, agent string
+	}{
+		{teamClaude.Dir, "team", "claude"},
+		{opsCodex.Dir, "ops", "codex"},
+	} {
+		base, dst := g.in.asidePath(g.to.Root, item.contour, item.agent)
+		if err := os.MkdirAll(base, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(item.dir, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if said, err := g.migrate("rollback"); err != nil {
+		t.Fatalf("migrate rollback after resolving obstacles: %v\n%s", err, strings.Join(said, "\n"))
+	}
+	keptAgy, _ := filepath.Glob(filepath.Join(g.in.f().InstallDir, "backups", "contour-accounts", "work-agy", "*", "w"))
+	if len(keptAgy) != 1 || g.read(filepath.Join(keptAgy[0], "config", "mcp_config.json")) != "{}" {
+		t.Errorf("agy account was not moved into backups: %v", keptAgy)
+	}
+	if !slices.Contains(panel.changes(), "DELETE /api/accounts/202 ") {
+		t.Errorf("agy account was not deleted from map: %v", panel.changes())
+	}
+	asideBase, _ := g.in.asidePath(g.to.Root, "team", "claude")
+	after := g.snapshot()
+	for p := range after {
+		if withinRoot(asideBase, p) {
+			delete(after, p)
+		}
+	}
+	if d := diff(before, after); len(d) > 0 {
+		t.Errorf("rollback left the machine changed:\n%s", strings.Join(d, "\n"))
+	}
+}
+
 func TestMigrateRollbackGivesEveryByteBack(t *testing.T) {
 	g := newMoveRig(t)
 	before := g.snapshot()

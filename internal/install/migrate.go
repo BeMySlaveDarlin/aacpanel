@@ -2,10 +2,12 @@ package install
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"aacpanel/internal/contourhome"
 	"aacpanel/internal/hostcfg"
 )
 
@@ -671,13 +674,18 @@ func unheld(n int) string {
 	return fmt.Sprintf("%s of the move %s not hold", count(n, "check"), map[bool]string{true: "does", false: "do"}[n == 1])
 }
 
-// migrateRollbackSteps undo a move while its links are there: the accounts
-// of agy out of the root while the panel still reads it, the marker, so
-// nothing is sent to the root any more, then what names the pieces, the
-// pieces themselves, the directories, and the record.
+// migrateRollbackSteps undo a move while its links are there: refuse before
+// any change while claude or codex working contours or moved homes remain in
+// the root, then take the accounts of agy out while the panel still reads it,
+// remove the marker so nothing is sent to the root any more, restore what
+// names the pieces, move the pieces back, remove empty contour directories
+// and the layout directories, and drop the record.
 func (in *Install) migrateRollbackSteps(rec migrateRecord, to panelLayout) []*Step {
 	host := to.thing(thingHost).Path
 	var steps []*Step
+	if len(in.movedContours()) > 0 || len(claudeCodexContours(to.Root)) > 0 {
+		steps = append(steps, in.migrateBeforeBackStep(to.Root))
+	}
 	if len(agyHomes(to.Root)) > 0 {
 		steps = append(steps, in.agyBackStep(to.Root))
 	}
@@ -734,6 +742,9 @@ func (in *Install) migrateRollbackSteps(rec migrateRecord, to panelLayout) []*St
 	}
 	return append(steps, &Step{ID: migrateStep + "-forget", Title: "The record of the move", Undo: UndoKind,
 		Apply: func(r *Run) error {
+			if err := cleanEmptyContours(to.Root); err != nil {
+				return err
+			}
 			for i := len(rec.dirs) - 1; i >= 0; i-- {
 				if err := undoDir(r, rec.dirs[i]); err != nil {
 					return err
@@ -843,6 +854,160 @@ func changedSince(e Entry, refs []refChange) (bool, error) {
 		return false, err
 	}
 	return !bytes.Equal(have, want), nil
+}
+
+type movedContour struct{ old, contour, agent, account string }
+
+// movedContours are the homes contour apply recorded moving into the root,
+// ordered by contour, agent and old path.
+func (in *Install) movedContours() []movedContour {
+	var out []movedContour
+	for _, e := range in.manifest() {
+		if e.Kind != string(ContourMoved) {
+			continue
+		}
+		contour, _ := url.PathUnescape(metaValue(e.Meta, "contour"))
+		account, _ := url.PathUnescape(metaValue(e.Meta, "account"))
+		out = append(out, movedContour{
+			old:     e.Target,
+			contour: contour,
+			agent:   metaValue(e.Meta, "agent"),
+			account: account,
+		})
+	}
+	slices.SortFunc(out, func(a, b movedContour) int {
+		return cmp.Or(cmp.Compare(a.contour, b.contour), cmp.Compare(a.agent, b.agent), cmp.Compare(a.old, b.old))
+	})
+	return out
+}
+
+type contourDisk struct {
+	contour, agent, dir string
+	accounts            []string
+}
+
+// claudeCodexContours lists non-empty claude and codex directories under
+// contours/ of root. agy is left out: agyBackStep handles it separately.
+func claudeCodexContours(root string) []contourDisk {
+	if root == "" {
+		return nil
+	}
+	held, err := os.ReadDir(filepath.Join(root, contourhome.Dir))
+	if err != nil {
+		return nil
+	}
+	var out []contourDisk
+	for _, c := range held {
+		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
+			continue
+		}
+		for _, agent := range []string{"claude", "codex"} {
+			a, err := contourhome.Of(root, c.Name(), agent)
+			if err != nil {
+				continue
+			}
+			if st, err := os.Lstat(a.Dir); err != nil || !st.IsDir() || emptyOrNone(a.Dir) {
+				continue
+			}
+			var accounts []string
+			entries, _ := os.ReadDir(filepath.Join(a.Dir, "accounts"))
+			for _, e := range entries {
+				if e.IsDir() && contourhome.Name(e.Name()) == nil {
+					accounts = append(accounts, e.Name())
+				}
+			}
+			out = append(out, contourDisk{contour: c.Name(), agent: agent, dir: a.Dir, accounts: accounts})
+		}
+	}
+	return out
+}
+
+// cleanEmptyContours removes empty claude, codex, contour and contours/
+// directories left after moving contours out of root. Non-empty directories,
+// such as an agy account kept by the panel, stay untouched.
+func cleanEmptyContours(root string) error {
+	base := filepath.Join(root, contourhome.Dir)
+	held, err := os.ReadDir(base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, c := range held {
+		if !c.IsDir() || contourhome.Name(c.Name()) != nil {
+			continue
+		}
+		cdir := filepath.Join(base, c.Name())
+		if err := removeEmpty(filepath.Join(cdir, "claude"), filepath.Join(cdir, "codex"), cdir); err != nil {
+			return err
+		}
+	}
+	return removeEmpty(base)
+}
+
+func accountWord(names []string) string {
+	if len(names) == 1 {
+		return "account " + names[0]
+	}
+	return "accounts " + strings.Join(names, ", ")
+}
+
+func (in *Install) asidePath(root, contour, agent string) (base, dst string) {
+	base = filepath.Join(in.home(), "aacpanel-contours-aside")
+	if withinRoot(root, base) {
+		base = root + "-contours-aside"
+	}
+	return base, filepath.Join(base, contour+"-"+agent)
+}
+
+func (in *Install) migrateBeforeBackStep(root string) *Step {
+	return &Step{ID: migrateStep + "-before-back", Title: "Before the move back",
+		Apply: func(r *Run) error { return in.migrateBeforeBack(r, root) }}
+}
+
+// migrateBeforeBack refuses rollback before any change while moved homes or
+// claude/codex working contours remain in the root, collecting all obstacles
+// from the manifest and disk without touching the panel.
+func (in *Install) migrateBeforeBack(r *Run, root string) error {
+	moved := in.movedContours()
+	disks := claudeCodexContours(root)
+	if len(moved) == 0 && len(disks) == 0 {
+		return nil
+	}
+	var rollbackFix, deleteFix, moveFix []string
+	for _, m := range moved {
+		r.Say(Stop, fmt.Sprintf("contour %s, %s, account %s: moved from %s",
+			m.contour, m.agent, m.account, in.short(m.old)))
+		rollbackFix = append(rollbackFix, fmt.Sprintf("Roll back contour %s (%s, account %s): ./install.sh contour rollback %s",
+			m.contour, m.agent, m.account, in.short(m.old)))
+	}
+	for _, d := range disks {
+		if slices.ContainsFunc(moved, func(m movedContour) bool { return m.contour == d.contour && m.agent == d.agent }) {
+			continue
+		}
+		if len(d.accounts) > 0 {
+			r.Say(Stop, fmt.Sprintf("contour %s, %s, %s: %s",
+				d.contour, d.agent, accountWord(d.accounts), in.short(d.dir)))
+			deleteFix = append(deleteFix, fmt.Sprintf("On the panel's Accounts screen, delete %s of %s in contour %s if still listed.",
+				accountWord(d.accounts), d.agent, d.contour))
+		} else {
+			r.Say(Stop, fmt.Sprintf("contour %s, %s: %s", d.contour, d.agent, in.short(d.dir)))
+		}
+		base, dst := in.asidePath(root, d.contour, d.agent)
+		moveFix = append(moveFix, fmt.Sprintf("Move %s out of %s: mkdir -p %s && mv %s %s",
+			in.short(d.dir), in.short(root), shellQuote(base), shellQuote(d.dir), shellQuote(dst)))
+	}
+	fix := slices.Concat(rollbackFix, deleteFix)
+	if len(moveFix) > 0 {
+		fix = append(fix, "In each directory below, shared/ holds conversation history and transcripts; after the move, absolute links in accounts/<account> will dangle while the data stays intact in shared/:")
+		fix = append(fix, moveFix...)
+	}
+	fix = append(fix, "Then run ./install.sh migrate rollback again.")
+	return &Failed{
+		Diagnosis: "migrate rollback stopped: claude or codex contours remain in " + in.short(root),
+		Fix:       fix,
+	}
 }
 
 // undoRewrote gives a rewritten file back byte for byte; one that was not
