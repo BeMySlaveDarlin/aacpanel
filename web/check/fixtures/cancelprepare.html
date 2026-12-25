@@ -12,7 +12,7 @@
 // of the panel over a fake service that lays the phase of a preparation on the
 // row, as /api/host does, without a newer read of the host.
 import { h, render } from "preact";
-import { useCallback, useState } from "preact/hooks";
+import { useCallback, useEffect, useState } from "preact/hooks";
 import { html } from "/src/html.js";
 import { GateHost } from "/src/actions/gate.js";
 import { setLiveSessions } from "/src/actions/registry.js";
@@ -64,10 +64,14 @@ const card = (name) => cards.querySelector(`.sc[data-name="${name}"]`);
 const word = (name) => text(card(name).querySelector(".scsay"));
 
 let waits = null;
+let heard = false;
 function Cards() {
     const [snapshot, setSnapshot] = useState(read);
     const refresh = useCallback(async () => setSnapshot(read()), []);
     waits = useCatchUp(snapshot, refresh);
+    // The waits hear of a press from an effect, and effects run after the
+    // frame is drawn: a press before that is one nobody waits for.
+    useEffect(() => { heard = true; }, []);
     setLiveSessions(snapshot.sessions);
     return html`<${CardPieHost} snapshot=${snapshot} exec=${exec} wait=${waits} onTerm=${null}>
         ${snapshot.sessions.map((s) => html`<${SessionCard} key=${s.session} s=${s} limits=${null} wait=${waits} exec=${exec} />`)}
@@ -89,7 +93,12 @@ async function ask(key, way = "") {
     }
     gate().querySelector(".btnrow .btn:last-child").click();
     // The phase is on the screen: the press may hold the card no longer.
-    await until(() => card("lab").dataset.kind === "queued" && !waits.of(key, "lab"), `the queued ${key} with no wait over it`);
+    try {
+        await until(() => card("lab").dataset.kind === "queued" && !waits.of(key, "lab"), `the queued ${key} with no wait over it`);
+    } catch (err) {
+        throw new Error(`${err.message}: the card ${card("lab").dataset.kind}, the sheet ${gate() ? "open" : "closed"}, `
+            + `sent ${JSON.stringify(sent)}, the wait ${JSON.stringify(waits.of(key, "lab"))}, history ${JSON.stringify(history.state)}`);
+    }
     return { slot, word: word("lab") };
 }
 
@@ -141,7 +150,7 @@ const desk = () => ({
 window.done = (async () => {
     const out = {};
     render(h(ToastHost, null, h(GateHost, null, h(Cards))), cards);
-    await until(() => card("lab") && waits, "the cards");
+    await until(() => card("lab") && heard, "the cards");
     out.restart = await around("restart", "Restart as auto-restart");
     out.close = await around("close");
 
