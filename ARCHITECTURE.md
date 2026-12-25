@@ -3817,7 +3817,16 @@ Only the service writes to the database. The executor does not reach it at all.
 installer's manifest — a line a change to the machine, written before the
 change — the journals of its runs and the copies of the files it changed lie in
 `${XDG_STATE_HOME:-~/.local/state}/aacpanel-install`, and uninstall takes back
-what the manifest lists and nothing else. The executor's state beside it, in
+what the manifest lists. Once compose has switched containers, an update
+removes the untagged images it replaced: the local build and pulls owned by
+the manifest. Pulls present before installation stay outside that ownership.
+Uninstall also recovers untagged builds whose Compose project and service
+labels both identify the panel. A tag or any container keeps an image in
+place; deletion never forces or prunes parent images. Unidentified dangling
+images stay, with one count and a command to list them in the report.
+Uninstall ignores images labelled for other Compose projects or services.
+Panel images that could not be removed are named individually with their
+removal commands. The executor's state beside it, in
 `~/.local/state/aacpanel`, is the panel's and none of the installer's. A fresh
 install creates the configuration directories as the user and publishes the
 layout marker after them, before a host process starts; its uninstall walks

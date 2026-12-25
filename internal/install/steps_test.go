@@ -1272,7 +1272,8 @@ func TestARebuildTakesAwayTheImageItReplaced(t *testing.T) {
 			image := []string{"docker", "image", "inspect", "--format", "{{.Id}}", "aacpanel-aacpanel"}
 			g.says(image, "sha256:old\n")
 			g.says([]string{"docker", "image", "inspect", "--format", "{{len .RepoTags}}", "sha256:old"}, tc.tags+"\n")
-			rm := []string{"docker", "image", "rm", "sha256:old"}
+			g.says([]string{"docker", "ps", "-aq", "--filter", "ancestor=sha256:old"}, "")
+			rm := []string{"docker", "image", "rm", "--no-prune", "sha256:old"}
 			if tc.refused != "" {
 				g.fails(rm, tc.refused)
 			} else {
@@ -1300,7 +1301,7 @@ func TestARebuildTakesAwayTheImageItReplaced(t *testing.T) {
 			case !tried && at >= 0:
 				t.Errorf("an image that is not a nameless leftover of the panel is removed: %q", g.m.Ran)
 			}
-			if said := slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "docker image rm sha256:old") }); said != (tc.refused != "") {
+			if said := slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "docker image rm --no-prune sha256:old") }); said != (tc.refused != "") {
 				t.Errorf("the notes of the run read %q", notes)
 			}
 		})

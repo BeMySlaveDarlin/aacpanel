@@ -151,6 +151,7 @@ func (in *Install) newKeys(r *Run, env map[string]string) []string {
 func (in *Install) updateStep() *Step {
 	return &Step{ID: "update", Title: "Pull the images",
 		Apply: func(r *Run) error {
+			in.replacedImages = nil
 			services := append([]string{"socket-proxy", "aacpanel-db"}, in.S.partServices()...)
 			refs, err := r.Exec(Cmd{Argv: in.docker(append([]string{"compose", "config", "--images"}, services...)...), Dir: in.clone(), Limit: time.Minute})
 			if err != nil {
@@ -177,6 +178,9 @@ func (in *Install) updateStep() *Step {
 					}
 					if id != old {
 						r.Change(ref + " image pulled")
+						if e, owned := r.First(Image, ref); old != "" && owned && metaHas(e.Meta, "pulled") {
+							in.replacedImages = append(in.replacedImages, old)
+						}
 					}
 				}
 			}

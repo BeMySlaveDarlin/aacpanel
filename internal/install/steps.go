@@ -38,12 +38,13 @@ type Install struct {
 	Update      bool
 	UpdatedFrom string
 
-	viaGroup     bool      // docker goes through sg: the root part added the group this run
-	agentStarted bool      // the root part enabled the collector this run, on this tree
-	agentUnit    bool      // the root part put a new unit of the collector in place
-	hostChanged  bool      // host.env was rewritten under running processes, in place or by the root part
-	execChanged  bool      // the executor's binary was replaced
-	restarted    time.Time // when the collector was restarted
+	viaGroup       bool      // docker goes through sg: the root part added the group this run
+	agentStarted   bool      // the root part enabled the collector this run, on this tree
+	agentUnit      bool      // the root part put a new unit of the collector in place
+	hostChanged    bool      // host.env was rewritten under running processes, in place or by the root part
+	execChanged    bool      // the executor's binary was replaced
+	restarted      time.Time // when the collector was restarted
+	replacedImages []string  // owned pulls whose tags moved, removed after compose up
 }
 
 // The steps of the machine, in the order a run takes them.

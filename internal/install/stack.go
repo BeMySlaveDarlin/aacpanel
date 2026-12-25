@@ -600,8 +600,12 @@ func (in *Install) stackStep() *Step {
 				return err
 			}
 			if before != "" && after != before {
-				in.dropReplaced(r, before)
+				dropReplaced(r, in.docker, before)
 			}
+			for _, id := range in.replacedImages {
+				dropReplaced(r, in.docker, id)
+			}
+			in.replacedImages = nil
 			return nil
 		},
 		Verify: func(r *Run) error {
@@ -612,23 +616,6 @@ func (in *Install) stackStep() *Step {
 			return in.panelUp(r, env)
 		},
 		Undo: UndoKind,
-	}
-}
-
-// dropReplaced removes the image the panel ran on before a build gave its
-// tag to a new one. Left without a name, it is nothing uninstall could find,
-// as it takes the image by its tag: every update would leave an image of the
-// panel on the machine for good. It goes once up has moved the panel off it;
-// one that carries a name again, or that a container still uses, is not the
-// panel's alone and stays.
-func (in *Install) dropReplaced(r *Run, id string) {
-	tags, err := r.Exec(Cmd{Argv: in.docker("image", "inspect", "--format", "{{len .RepoTags}}", id), Limit: time.Minute})
-	if err != nil || strings.TrimSpace(tags) != "0" {
-		return
-	}
-	_, err = r.Exec(Cmd{Argv: in.docker("image", "rm", id), Limit: time.Minute})
-	if err != nil && !gone(err, "no such image") {
-		r.Say(Note, "the image the panel ran on before is left, docker would not remove it: docker image rm "+id)
 	}
 }
 

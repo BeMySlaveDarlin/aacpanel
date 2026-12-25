@@ -60,9 +60,10 @@ type Removal struct {
 	// Host is the name the person types to delete data.
 	Host string
 
-	purge   []string
-	paths   hostpaths.Paths
-	hostEnv map[string]string
+	purge      []string
+	paths      hostpaths.Paths
+	hostEnv    map[string]string
+	imagesLeft []string
 }
 
 // NewRemoval reads the manifest into a removal. A thing written more than
@@ -799,6 +800,7 @@ func (rm *Removal) docker(r *Run) error {
 			return fail("the image "+e.Target+" was not removed", err)
 		}
 	}
+	rm.oldImages(r)
 	return nil
 }
 
@@ -942,7 +944,7 @@ func removeAllBut(dir, keep string) error {
 // Left is U8: what uninstall leaves on the machine, with the command that
 // deletes each, and what it never touches.
 func (rm *Removal) Left() []string {
-	var out []string
+	out := slices.Clone(rm.imagesLeft)
 	if !rm.Purges("db") {
 		for _, e := range rm.of(Volume) {
 			out = append(out, "the volume "+e.Target+": docker volume rm "+e.Target)

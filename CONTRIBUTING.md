@@ -304,6 +304,17 @@ the data, the traces compared — on a pull request that touches the installer o
 what it puts on the machine, and once a week. `act` does not run that job: its
 containers have no systemd.
 
+The fresh path also replaces the panel and database images with disposable
+builds on overlay2, starts their containers, and runs update. It checks both
+the removal commands in the installer journal and the absence of the old
+image ids, before the final comparison of traces. This exercises cleanup of
+a replaced build and an owned pull even when the registry tag stays put.
+
+Uninstall groups dangling images of unknown ownership into one count and a
+listing command. Images labelled for other Compose projects or services are
+omitted; panel images left after a failed removal are named individually
+with their removal commands.
+
 ---
 
 ## What is expected of a change

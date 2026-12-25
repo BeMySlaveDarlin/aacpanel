@@ -102,6 +102,33 @@ jobs:
           deploy/stand/traces.sh starts > "$TRACES/starts-after"
           diff -u "$TRACES/starts-before" "$TRACES/starts-after"
 
+      # Registry tags need not move during a CI run. Give each image a
+      # disposable replacement, used by its container, so update must take
+      # the untagged ids away rather than rely on containerd doing it.
+      - name: replaced build and pull leave no images on overlay2
+        if: matrix.path == 'fresh'
+        run: |
+          test "$(docker info --format '{{.Driver}}')" = overlay2
+          git checkout -q -B ci-head
+          git config branch.ci-head.remote .
+          git config branch.ci-head.merge refs/heads/ci-head
+          for ref in aacpanel-aacpanel postgres:18-alpine; do
+            printf 'FROM %s\nLABEL io.aacpanel.install-test=replaced\n' "$ref" |
+              docker build --provenance=false -t "$ref" -
+          done
+          docker compose up -d --no-build aacpanel aacpanel-db
+          old_panel=$(docker image inspect --format '{{.Id}}' aacpanel-aacpanel)
+          old_db=$(docker image inspect --format '{{.Id}}' postgres:18-alpine)
+          ./install.sh update --yes --plain
+          for id in "$old_panel" "$old_db"; do
+            grep -F "docker image rm --no-prune $id" "${XDG_STATE_HOME:-$HOME/.local/state}"/aacpanel-install/log/*.log
+            if docker image inspect "$id" >/dev/null 2>&1; then
+              echo "the replaced image is left: $id"
+              exit 1
+            fi
+          done
+          ./install.sh check
+
       # The newest release before this commit, installed by its own
       # installer: its configuration lies at the places of layout 0.
       - name: the previous release
