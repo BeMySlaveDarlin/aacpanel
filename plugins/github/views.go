@@ -61,19 +61,35 @@ func (p *githubPlugin) invalidateRepo(repo string) {
 	}
 }
 
-// loadSnapshot reads the pull requests of a search plan across repoList, kept
-// by repositories and plan: the chip and a view filtered by Mine ask the same
-// plan and share one request.
-func (p *githubPlugin) loadSnapshot(ctx context.Context, repoList []string, plan prPlan) (*ghSearchSnapshot, error) {
-	key := "snapshot:" + strings.Join(repoList, ",") + "|" + plan.key()
-	if cached, ok := p.cache.Get(key); ok {
-		return cached.(*ghSearchSnapshot), nil
+func snapshotKey(repoList []string, plan prPlan) string {
+	return "snapshot:" + strings.Join(repoList, ",") + "|" + plan.key()
+}
+
+func (p *githubPlugin) cachedSnapshot(repoList []string, plan prPlan, scope snapshotScope) (*ghSearchSnapshot, bool) {
+	if cached, ok := p.cache.Get(snapshotKey(repoList, plan)); ok {
+		if snap := cached.(*ghSearchSnapshot); snap.Scope >= scope {
+			return snap, true
+		}
 	}
-	snap, err := p.gh.SearchPRs(ctx, repoList, plan.searches, plan.filterFields)
+	return nil, false
+}
+
+// loadSnapshot reads the pull requests of a search plan across repoList, kept
+// by repositories and plan: a cached snapshot of a broader scope serves
+// narrower callers (chip -> prs -> runs) with no extra request.
+func (p *githubPlugin) loadSnapshot(ctx context.Context, repoList []string, plan prPlan, scope snapshotScope) (*ghSearchSnapshot, error) {
+	if snap, ok := p.cachedSnapshot(repoList, plan, scope); ok {
+		return snap, nil
+	}
+	searches := plan.searches
+	if scope == scopeBranches {
+		searches = plan.authorSearches()
+	}
+	snap, err := p.gh.SearchPRs(ctx, repoList, searches, plan.filterFields && scope >= scopePRs, scope)
 	if err != nil {
 		return nil, err
 	}
-	p.cache.Set(key, snap, "*")
+	p.cache.Set(snapshotKey(repoList, plan), snap, "*")
 	return snap, nil
 }
 
@@ -271,7 +287,7 @@ func (p *githubPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	if err != nil {
 		return nil, err
 	}
-	snap, err := p.loadSnapshot(ctx, repoList, planPRSearches(minePRSet, repoList))
+	snap, err := p.loadSnapshot(ctx, repoList, planPRSearches(minePRSet, repoList), scopeChip)
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +371,7 @@ func (p *githubPlugin) prListing(ctx context.Context, repoArg string, set sdk.Fi
 		return list, nil
 	}
 	plan := planPRSearches(set, narrowed)
-	snap, err := p.loadSnapshot(ctx, narrowed, plan)
+	snap, err := p.loadSnapshot(ctx, narrowed, plan, scopePRs)
 	if err != nil {
 		return nil, err
 	}
@@ -450,11 +466,77 @@ func (p *githubPlugin) viewRuns(ctx context.Context, rawArgs json.RawMessage) (*
 	return list.Result("No workflow runs found.", applied), nil
 }
 
+// loadRuns fetches the latest runs of each repository with rq, reading cache
+// hits without waiting on sem. sem, when non-nil, bounds combined upstream
+// requests with a concurrent snapshot GraphQL call.
+func (p *githubPlugin) loadRuns(ctx context.Context, repoList []string, rq runQuery, sem chan struct{}) ([]repoData, error) {
+	return fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
+		runKey := "runs:" + strings.ToLower(full) + ":" + rq.key()
+		if cached, ok := p.cache.Get(runKey); ok {
+			return repoData{runs: cached.([]ghWorkflowRun)}
+		}
+		if sem != nil {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return repoData{err: ctx.Err()}
+			}
+		}
+		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, rq, 10)
+		if err != nil {
+			return repoData{err: err}
+		}
+		p.cache.Set(runKey, runs, full)
+		return repoData{runs: runs}
+	})
+}
+
+func (p *githubPlugin) loadRunsWithSnapshot(ctx context.Context, repoList []string, plan prPlan, rq runQuery) (*ghSearchSnapshot, []repoData, error) {
+	sem := make(chan struct{}, max(1, maxRepoConcurrency))
+	gctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Reserve a slot synchronously so the GraphQL query starts immediately and
+	// never queues behind REST workers while keeping total concurrency capped.
+	sem <- struct{}{}
+	var (
+		snap    *ghSearchSnapshot
+		snapErr error
+		wg      sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer func() { <-sem }()
+		snap, snapErr = p.loadSnapshot(gctx, repoList, plan, scopeBranches)
+		if snapErr != nil {
+			cancel()
+		}
+	}()
+	results, runsErr := p.loadRuns(gctx, repoList, rq, sem)
+	if runsErr != nil {
+		cancel()
+	}
+	wg.Wait()
+	if snapErr != nil && !errors.Is(snapErr, context.Canceled) {
+		return nil, nil, snapErr
+	}
+	if runsErr != nil {
+		return nil, nil, runsErr
+	}
+	if snapErr != nil {
+		return nil, nil, snapErr
+	}
+	return snap, results, nil
+}
+
 // runListing reads the latest runs of each repository with what GitHub
 // filters runs on, and checks every token on them. Involves reads the open
 // pull requests of the people it names, for the branches they come from: the
-// viewer's are the chip's snapshot. A branch the view names is the branch of
-// a pull request card, whoever's it is, so Involves does not narrow it; the
+// viewer's are the chip's snapshot. When the REST query does not need viewer,
+// it overlaps the GraphQL request. A branch the view names is the branch of a
+// pull request card, whoever's it is, so Involves does not narrow it; the
 // other tokens do.
 func (p *githubPlugin) runListing(ctx context.Context, repoArg, branch string, set sdk.FilterSet) (*sdk.FilteredList, error) {
 	if branch != "" {
@@ -470,38 +552,44 @@ func (p *githubPlugin) runListing(ctx context.Context, repoArg, branch string, s
 	}
 	viewer := ""
 	var branches involvedBranches
+	var results []repoData
+	rawRQ := runQueryFor(set, branch)
 	involves := set.Only(fieldInvolves)
 	switch {
+	case len(involves.Tokens) > 0 && rawRQ.Actor != sdk.FilterMe:
+		plan := planPRSearches(involves, repoList)
+		if snap, ok := p.cachedSnapshot(repoList, plan, scopeBranches); ok {
+			viewer = snap.Viewer
+			branches = branchAuthors(snap.PRs)
+			results, err = p.loadRuns(ctx, repoList, rawRQ, nil)
+		} else {
+			var snap *ghSearchSnapshot
+			snap, results, err = p.loadRunsWithSnapshot(ctx, repoList, plan, rawRQ)
+			if err == nil {
+				viewer = snap.Viewer
+				branches = branchAuthors(snap.PRs)
+			}
+		}
 	case len(involves.Tokens) > 0:
-		snap, err := p.loadSnapshot(ctx, repoList, planPRSearches(involves, repoList))
-		if err != nil {
-			return nil, err
+		var snap *ghSearchSnapshot
+		snap, err = p.loadSnapshot(ctx, repoList, planPRSearches(involves, repoList), scopeBranches)
+		if err == nil {
+			viewer = snap.Viewer
+			branches = branchAuthors(snap.PRs)
+			results, err = p.loadRuns(ctx, repoList, runQueryFor(set.ResolveMe(viewer), branch), nil)
 		}
-		viewer = snap.Viewer
-		branches = branchAuthors(snap.PRs)
 	case set.UsesMe():
-		if viewer, err = p.gh.ViewerLogin(ctx); err != nil {
-			return nil, err
+		viewer, err = p.gh.ViewerLogin(ctx)
+		if err == nil {
+			results, err = p.loadRuns(ctx, repoList, runQueryFor(set.ResolveMe(viewer), branch), nil)
 		}
+	default:
+		results, err = p.loadRuns(ctx, repoList, rawRQ, nil)
 	}
-	resolved := set.ResolveMe(viewer)
-	rq := runQueryFor(resolved, branch)
-
-	results, err := fetchRepos(ctx, repoList, func(ctx context.Context, full, owner, name string) repoData {
-		runKey := "runs:" + strings.ToLower(full) + ":" + rq.key()
-		if cached, ok := p.cache.Get(runKey); ok {
-			return repoData{runs: cached.([]ghWorkflowRun)}
-		}
-		runs, err := p.gh.ListWorkflowRuns(ctx, owner, name, rq, 10)
-		if err != nil {
-			return repoData{err: err}
-		}
-		p.cache.Set(runKey, runs, full)
-		return repoData{runs: runs}
-	})
 	if err != nil {
 		return nil, err
 	}
+	resolved := set.ResolveMe(viewer)
 
 	list := &sdk.FilteredList{Title: "CI/CD Runs"}
 	if branch != "" {

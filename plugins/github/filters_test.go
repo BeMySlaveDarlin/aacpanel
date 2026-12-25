@@ -14,7 +14,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"aacpanel/internal/plugin"
 	"aacpanel/plugins/sdk"
@@ -495,6 +497,12 @@ func TestGitHubFilterMineKeepsTheChipRequest(t *testing.T) {
 	if strings.Contains(gql[0].query, "assignees(") {
 		t.Fatal("Mine must not ask for the fields only filter tokens read")
 	}
+	if strings.Contains(gql[0].query, "contexts(last:") || strings.Contains(gql[0].query, "defaultBranchRef") {
+		t.Fatalf("cold Mine PRs must omit contexts and defaultBranchRef:\n%s", gql[0].query)
+	}
+	if !strings.Contains(gql[0].query, "statusCheckRollup") || !strings.Contains(gql[0].query, "r0:") || !strings.Contains(gql[0].query, "r1:") {
+		t.Fatalf("cold Mine PRs must keep statusCheckRollup and repo aliases:\n%s", gql[0].query)
+	}
 	if !slices.Equal(mine.ids(), []string{"acme/beta#2", "acme/alpha#1"}) || !slices.Equal(mine.active(), []string{builtinMine}) {
 		t.Fatalf("Mine rows %v active %v", mine.ids(), mine.active())
 	}
@@ -510,10 +518,33 @@ func TestGitHubFilterMineKeepsTheChipRequest(t *testing.T) {
 	if _, err := app.viewChip(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
+	if gql, rest := fake.calls(); len(gql) != 1 || len(rest) != 0 {
+		t.Fatalf("chip after cold PRs sent %d GraphQL and %v REST requests, want 1 upgrade", len(gql), rest)
+	} else if !strings.Contains(gql[0].query, "contexts(last:") || !strings.Contains(gql[0].query, "defaultBranchRef") {
+		t.Fatalf("chip upgrade must request contexts and defaultBranchRef:\n%s", gql[0].query)
+	}
+	fake.reset()
+	_ = callList(t, app.viewPRs, nil, m)
+	if _, err := app.viewChip(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
 	if gql, rest := fake.calls(); len(gql)+len(rest) != 0 {
-		t.Fatalf("chip after Mine sent %d GraphQL and %v REST requests, want 0", len(gql), rest)
+		t.Fatalf("warm PRs and chip after upgrade sent %d GraphQL and %v REST requests, want 0", len(gql), rest)
 	}
 
+	// chip -> prs -> runs shares a single GraphQL request.
+	seqApp := newFilterTestApp(t, fake.srv.URL, twoRepos())
+	fake.reset()
+	if _, err := seqApp.viewChip(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	_ = callList(t, seqApp.viewPRs, nil, m)
+	_ = callList(t, seqApp.viewRuns, nil, m)
+	if gql, rest := fake.calls(); len(gql) != 1 || len(rest) != 2 {
+		t.Fatalf("chip -> prs -> runs sent %d GraphQL and %d REST requests (%v), want 1 and 2", len(gql), len(rest), rest)
+	}
+
+	fake.reset()
 	authored := callList(t, app.viewPRs, map[string]any{"filter": map[string]any{"saved": builtinAuthored}}, m)
 	gql, _ = fake.calls()
 	if len(gql) != 1 || !sameMap(searchVars(t, gql[0]), map[string]string{"search": "is:pr is:open author:@me repo:acme/alpha repo:acme/beta"}) {
@@ -903,4 +934,293 @@ func TestGitHubFilterValues(t *testing.T) {
 			t.Fatalf("filter_values(%v) = %v, want bad_filter", bad, err)
 		}
 	}
+}
+
+func TestGitHubRunsOverlapAndGraphQLScope(t *testing.T) {
+	const delay = 150 * time.Millisecond
+	repos := []string{"acme/alpha", "acme/beta", "acme/gamma"}
+	settings := map[string]any{"repos": []any{"acme/alpha", "acme/beta", "acme/gamma"}}
+
+	var (
+		gqlActive    atomic.Int64
+		restActive   atomic.Int64
+		sawOverlap   atomic.Bool
+		inFlight     atomic.Int64
+		peakInFlight atomic.Int64
+		rest429Repo  atomic.Value
+		gqlNullMode  atomic.Int64 // 0=ok, 1=r2 null, 2=all null
+		mu           sync.Mutex
+		gqlQueries   []string
+		restPaths    []string
+	)
+	rest429Repo.Store("")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := peakInFlight.Load()
+			if cur <= prev || peakInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		isGQL := r.URL.Path == "/graphql"
+		if isGQL {
+			gqlActive.Add(1)
+			defer gqlActive.Add(-1)
+			if restActive.Load() > 0 {
+				sawOverlap.Store(true)
+			}
+		} else {
+			restActive.Add(1)
+			defer restActive.Add(-1)
+			if gqlActive.Load() > 0 {
+				sawOverlap.Store(true)
+			}
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if isGQL {
+			raw, _ := io.ReadAll(r.Body)
+			var req struct {
+				Query string `json:"query"`
+			}
+			_ = json.Unmarshal(raw, &req)
+			mu.Lock()
+			gqlQueries = append(gqlQueries, req.Query)
+			mu.Unlock()
+			prs := []map[string]any{
+				{
+					"number": 1, "title": "Auth", "isDraft": false,
+					"url": "https://github.com/acme/alpha/pull/1", "updatedAt": "2026-12-19T10:15:00Z",
+					"headRefName": "feat/auth", "baseRefName": "main",
+					"author": map[string]any{"login": "dev"}, "repository": map[string]any{"nameWithOwner": "acme/alpha"},
+				},
+				{
+					"number": 2, "title": "Beta", "isDraft": false,
+					"url": "https://github.com/acme/beta/pull/2", "updatedAt": "2026-12-19T10:16:00Z",
+					"headRefName": "feat/beta", "baseRefName": "main",
+					"author": map[string]any{"login": "dev"}, "repository": map[string]any{"nameWithOwner": "acme/beta"},
+				},
+			}
+			mode := gqlNullMode.Load()
+			if mode == 2 {
+				prs = nil
+			}
+			data := map[string]any{"viewer": map[string]any{"login": "dev"}}
+			for k, v := range evalGraphQLSearchFields(raw, "dev", prs) {
+				data[k] = v
+			}
+			var errs []map[string]any
+			for i, full := range repos {
+				alias := fmt.Sprintf("r%d", i)
+				if mode == 2 || (mode == 1 && i == 2) {
+					data[alias] = nil
+					errs = append(errs, map[string]any{"message": "unavailable", "path": []any{alias}})
+					continue
+				}
+				data[alias] = map[string]any{
+					"nameWithOwner": full,
+					"defaultBranchRef": map[string]any{
+						"name":   "main",
+						"target": map[string]any{"committedDate": "2026-12-19T09:00:00Z"},
+					},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "errors": errs})
+			return
+		}
+		mu.Lock()
+		restPaths = append(restPaths, r.URL.Path+"?"+r.URL.RawQuery)
+		mu.Unlock()
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/repos/"), "/")
+		if len(parts) >= 3 && parts[2] == "actions" {
+			repo := parts[0] + "/" + parts[1]
+			if repo == rest429Repo.Load().(string) {
+				http.Error(w, `{"message":"rate limit"}`, http.StatusTooManyRequests)
+				return
+			}
+			runs := []map[string]any{
+				{"id": 100, "name": "CI", "display_title": "CI " + repo, "head_branch": "main", "head_sha": "abc123", "status": "completed", "conclusion": "success", "updated_at": "2026-12-19T10:10:00Z", "actor": map[string]any{"login": "dev"}},
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"workflow_runs": runs})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	reset := func() {
+		sawOverlap.Store(false)
+		peakInFlight.Store(0)
+		mu.Lock()
+		gqlQueries, restPaths = nil, nil
+		mu.Unlock()
+	}
+	snapshot := func() ([]string, []string, bool, int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(gqlQueries), slices.Clone(restPaths), sawOverlap.Load(), peakInFlight.Load()
+	}
+
+	t.Run("cold runs overlaps trimmed GraphQL and REST", func(t *testing.T) {
+		app := newFilterTestApp(t, srv.URL, settings)
+		reset()
+		start := time.Now()
+		list := callList(t, app.viewRuns, nil, nil)
+		elapsed := time.Since(start)
+		gql, rest, overlap, peak := snapshot()
+		if !overlap {
+			t.Fatal("expected GraphQL and REST to overlap on cold viewRuns")
+		}
+		if elapsed >= 260*time.Millisecond {
+			t.Fatalf("cold viewRuns took %v, want < 260ms (sequential is >= 300ms)", elapsed)
+		}
+		if len(gql) != 1 || len(rest) != 3 {
+			t.Fatalf("got %d GraphQL and %d REST (%v), want 1 and 3", len(gql), len(rest), rest)
+		}
+		if peak > int64(maxRepoConcurrency) {
+			t.Fatalf("peakInFlight = %d, exceeds %d", peak, maxRepoConcurrency)
+		}
+		for _, banned := range []string{"defaultBranchRef", "contexts(last:", "statusCheckRollup", "reviewRequests", "review:"} {
+			if strings.Contains(gql[0], banned) {
+				t.Fatalf("runs GraphQL query must omit %q:\n%s", banned, gql[0])
+			}
+		}
+		for _, want := range []string{"r0:", "r1:", "r2:", "mine:"} {
+			if !strings.Contains(gql[0], want) {
+				t.Fatalf("runs GraphQL query must keep %q:\n%s", want, gql[0])
+			}
+		}
+		if len(list.Items) != 3 {
+			t.Fatalf("unexpected runs ids: %v", list.ids())
+		}
+
+		// Warm repeat costs zero upstream requests.
+		reset()
+		if _, err := app.viewRuns(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if gql, rest, _, _ := snapshot(); len(gql)+len(rest) != 0 {
+			t.Fatalf("warm viewRuns made %d GraphQL and %d REST requests", len(gql), len(rest))
+		}
+	})
+
+	t.Run("cold prs trims contexts and warms runs", func(t *testing.T) {
+		app := newFilterTestApp(t, srv.URL, settings)
+		reset()
+		if _, err := app.viewPRs(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		gql, rest, _, _ := snapshot()
+		if len(gql) != 1 || len(rest) != 0 {
+			t.Fatalf("cold viewPRs made %d GraphQL and %d REST", len(gql), len(rest))
+		}
+		if strings.Contains(gql[0], "contexts(last:") || strings.Contains(gql[0], "defaultBranchRef") {
+			t.Fatalf("cold viewPRs must omit contexts and defaultBranchRef:\n%s", gql[0])
+		}
+		if !strings.Contains(gql[0], "statusCheckRollup") || !strings.Contains(gql[0], "state") || !strings.Contains(gql[0], "r2:") {
+			t.Fatalf("cold viewPRs must keep rollup.state and repo aliases:\n%s", gql[0])
+		}
+		reset()
+		if _, err := app.viewRuns(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if gql, rest, _, _ := snapshot(); len(gql) != 0 || len(rest) != 3 {
+			t.Fatalf("viewRuns after viewPRs made %d GraphQL and %d REST, want 0 and 3", len(gql), len(rest))
+		}
+	})
+
+	t.Run("chip warms prs and runs with one GraphQL", func(t *testing.T) {
+		app := newFilterTestApp(t, srv.URL, settings)
+		reset()
+		if _, err := app.viewChip(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		gql, rest, _, _ := snapshot()
+		if len(gql) != 1 || len(rest) != 0 {
+			t.Fatalf("cold viewChip made %d GraphQL and %d REST", len(gql), len(rest))
+		}
+		if !strings.Contains(gql[0], "contexts(last:") || !strings.Contains(gql[0], "defaultBranchRef") {
+			t.Fatalf("viewChip must request contexts and defaultBranchRef:\n%s", gql[0])
+		}
+		reset()
+		if _, err := app.viewPRs(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if gql, rest, _, _ := snapshot(); len(gql)+len(rest) != 0 {
+			t.Fatalf("viewPRs after viewChip made %d GraphQL and %d REST", len(gql), len(rest))
+		}
+		reset()
+		if _, err := app.viewRuns(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if gql, rest, _, _ := snapshot(); len(gql) != 0 || len(rest) != 3 {
+			t.Fatalf("viewRuns after viewChip+viewPRs made %d GraphQL and %d REST, want 0 and 3", len(gql), len(rest))
+		}
+	})
+
+	t.Run("actor=@me waits for viewer without overlap", func(t *testing.T) {
+		app := newFilterTestApp(t, srv.URL, settings)
+		reset()
+		raw, _ := json.Marshal(filterArg("", tok(fieldInvolves, "=", sdk.FilterMe), tok(fieldActor, "=", sdk.FilterMe)))
+		if _, err := app.viewRuns(context.Background(), raw); err != nil {
+			t.Fatalf("viewRuns actor=@me: %v", err)
+		}
+		gql, rest, overlap, _ := snapshot()
+		if overlap {
+			t.Fatal("actor=@me must wait for GraphQL viewer before sending REST")
+		}
+		if len(gql) != 1 || len(rest) != 3 {
+			t.Fatalf("got %d GraphQL and %d REST", len(gql), len(rest))
+		}
+		for _, p := range rest {
+			if !strings.Contains(p, "actor=dev") || strings.Contains(p, "@me") {
+				t.Fatalf("expected resolved actor=dev in %q", p)
+			}
+		}
+	})
+
+	t.Run("partial failure isolates 429 and null repo alias", func(t *testing.T) {
+		gqlNullMode.Store(1)
+		rest429Repo.Store("acme/gamma")
+		defer func() {
+			gqlNullMode.Store(0)
+			rest429Repo.Store("")
+		}()
+		app := newFilterTestApp(t, srv.URL, settings)
+		if _, err := app.viewChip(context.Background(), nil); err != nil {
+			t.Fatalf("viewChip partial fail: %v", err)
+		}
+		prs := callList(t, app.viewPRs, nil, nil)
+		if !slices.Equal(prs.ids(), []string{"acme/beta#2", "acme/alpha#1"}) {
+			t.Fatalf("viewPRs partial ids = %v", prs.ids())
+		}
+		runs := callList(t, app.viewRuns, nil, nil)
+		if !slices.Equal(runs.ids(), []string{"acme/alpha#100", "acme/beta#100"}) {
+			t.Fatalf("viewRuns partial ids = %v", runs.ids())
+		}
+	})
+
+	t.Run("all repos failing reports error in every view", func(t *testing.T) {
+		gqlNullMode.Store(2)
+		defer gqlNullMode.Store(0)
+		app := newFilterTestApp(t, srv.URL, settings)
+		for name, fn := range map[string]func(context.Context, json.RawMessage) (*sdk.CallResult, error){
+			"viewPRs":  app.viewPRs,
+			"viewRuns": app.viewRuns,
+			"viewChip": app.viewChip,
+		} {
+			_, err := fn(context.Background(), nil)
+			if err == nil || !strings.Contains(err.Error(), "all 3 repositories failed") {
+				t.Fatalf("%s error = %v, want 'all 3 repositories failed'", name, err)
+			}
+		}
+	})
 }

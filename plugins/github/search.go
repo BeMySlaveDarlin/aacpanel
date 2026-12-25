@@ -10,7 +10,18 @@ import (
 	"aacpanel/plugins/sdk"
 )
 
+// snapshotScope orders how much of a GraphQL snapshot a caller reads. A cached
+// snapshot at a broader scope serves narrower callers with no extra request.
+type snapshotScope uint8
+
+const (
+	scopeBranches snapshotScope = iota + 1
+	scopePRs
+	scopeChip
+)
+
 type ghSearchSnapshot struct {
+	Scope       snapshotScope
 	Viewer      string
 	PRs         []ghSearchPR
 	Repos       []ghSearchRepo
@@ -264,14 +275,17 @@ const prFilterFields = `
 // awaiting their review across repoList, and default branch check rollups in
 // a single GraphQL request.
 func (c *ghClient) SearchPRsAndChip(ctx context.Context, repoList []string) (*ghSearchSnapshot, error) {
-	return c.SearchPRs(ctx, repoList, planPRSearches(minePRSet, repoList).searches, false)
+	return c.SearchPRs(ctx, repoList, planPRSearches(minePRSet, repoList).searches, false, scopeChip)
 }
 
 // SearchPRs fetches viewer login, the nodes of searches across repoList
-// merged without duplicates, and default branch check rollups in a single
-// GraphQL request. filterFields adds assignees, labels, and milestones to the
-// nodes.
-func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []prSearch, filterFields bool) (*ghSearchSnapshot, error) {
+// merged without duplicates, and repository checks in a single GraphQL
+// request. scope selects the fields read (scopeBranches for run author
+// matching, scopePRs for pull request rows, scopeChip for full check contexts
+// and default branch rollups); repository aliases stay present in every scope
+// so total-failure detection works uniformly. filterFields adds assignees,
+// labels, and milestones to pull request nodes.
+func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []prSearch, filterFields bool, scope snapshotScope) (*ghSearchSnapshot, error) {
 	var varDefs []string
 	var repoSelections []string
 	searchSelections := make([]string, 0, len(searches))
@@ -284,7 +298,7 @@ func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []
 		}`, s.alias, s.variable))
 	}
 	extraFields := ""
-	if filterFields {
+	if filterFields && scope >= scopePRs {
 		extraFields = prFilterFields
 	}
 	aliasToRepo := make(map[string]string, len(repoList))
@@ -302,7 +316,8 @@ func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []
 		varDefs = append(varDefs, "$"+ov+": String!", "$"+nv+": String!")
 		vars[ov] = owner
 		vars[nv] = name
-		repoSelections = append(repoSelections, fmt.Sprintf(`%s: repository(owner: $%s, name: $%s) {
+		if scope == scopeChip {
+			repoSelections = append(repoSelections, fmt.Sprintf(`%s: repository(owner: $%s, name: $%s) {
 			nameWithOwner
 			defaultBranchRef {
 				name
@@ -327,14 +342,39 @@ func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []
 				}
 			}
 		}`, alias, ov, nv))
+		} else {
+			repoSelections = append(repoSelections, fmt.Sprintf(`%s: repository(owner: $%s, name: $%s) {
+			nameWithOwner
+		}`, alias, ov, nv))
+		}
 	}
 
-	query := fmt.Sprintf(`query(%s) {
-		viewer { login }
-		%s
-		%s
-	}
-	fragment prFields on PullRequest {
+	var prFields string
+	switch scope {
+	case scopeBranches:
+		prFields = `
+		number headRefName
+		author { login }
+		repository { nameWithOwner }`
+	case scopePRs:
+		prFields = fmt.Sprintf(`
+		number title isDraft url updatedAt headRefName baseRefName
+		author { login }
+		repository { nameWithOwner }
+		reviewRequests(first: 20) {
+			nodes { requestedReviewer { ... on User { login } } }
+		}%s
+		commits(last: 1) {
+			nodes {
+				commit {
+					statusCheckRollup {
+						state
+					}
+				}
+			}
+		}`, extraFields)
+	default:
+		prFields = fmt.Sprintf(`
 		number title isDraft url updatedAt headRefName baseRefName
 		author { login }
 		repository { nameWithOwner }
@@ -360,8 +400,16 @@ func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []
 					}
 				}
 			}
-		}
-	}`, strings.Join(varDefs, ", "), strings.Join(searchSelections, "\n\t\t"), strings.Join(repoSelections, "\n"), extraFields)
+		}`, extraFields)
+	}
+
+	query := fmt.Sprintf(`query(%s) {
+		viewer { login }
+		%s
+		%s
+	}
+	fragment prFields on PullRequest {%s
+	}`, strings.Join(varDefs, ", "), strings.Join(searchSelections, "\n\t\t"), strings.Join(repoSelections, "\n"), prFields)
 
 	var raw struct {
 		Data   map[string]json.RawMessage `json:"data"`
@@ -378,6 +426,7 @@ func (c *ghClient) SearchPRs(ctx context.Context, repoList []string, searches []
 	}
 
 	snap := &ghSearchSnapshot{
+		Scope:       scope,
 		FailedRepos: make(map[string]error),
 	}
 	if rawViewer, ok := raw.Data["viewer"]; ok && len(rawViewer) > 0 {

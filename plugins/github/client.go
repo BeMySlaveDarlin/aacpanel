@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	pluginVersion  = "0.4.0"
+	pluginVersion  = "0.5.0"
 	defaultAPIBase = "https://api.github.com"
 	envAPIBase     = "AACP_GITHUB_API_URL"
 	userAgent      = "aacpanel-plugin-github/" + pluginVersion

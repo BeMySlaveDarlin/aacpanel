@@ -1175,8 +1175,8 @@ func TestGitLabPluginEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rawManifest, &mDoc); err != nil {
 		t.Fatal(err)
 	}
-	if mDoc["version"] != "0.2.0" {
-		t.Fatalf("version = %v, want 0.2.0", mDoc["version"])
+	if mDoc["version"] != "0.3.0" {
+		t.Fatalf("version = %v, want 0.3.0", mDoc["version"])
 	}
 	if netList, ok := mDoc["network"].([]any); !ok || len(netList) != 0 {
 		t.Fatalf("GitLab manifest.network must be empty, got %v", mDoc["network"])

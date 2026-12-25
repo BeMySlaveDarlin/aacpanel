@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"aacpanel/internal/plugin"
 	"aacpanel/plugins/sdk"
@@ -929,4 +931,224 @@ func TestGitLabFilterValues(t *testing.T) {
 			t.Fatalf("filter_values(%v) = %v, want bad_filter", bad, err)
 		}
 	}
+}
+
+func TestGitLabChipAndPipelinesOverlap(t *testing.T) {
+	const delay = 150 * time.Millisecond
+	projects := []string{"group/alpha", "group/beta", "group/gamma"}
+
+	var (
+		gqlActive    atomic.Int64
+		restActive   atomic.Int64
+		sawOverlap   atomic.Bool
+		inFlight     atomic.Int64
+		peakInFlight atomic.Int64
+		gqlStatus    atomic.Int64
+		rest429Proj  atomic.Value // "" | "group/gamma" | "*"
+		mu           sync.Mutex
+		gqlCount     int
+		restPaths    []string
+	)
+	gqlStatus.Store(http.StatusOK)
+	rest429Proj.Store("")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := peakInFlight.Load()
+			if cur <= prev || peakInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		ep := r.URL.EscapedPath()
+		isGQL := ep == "/api/graphql"
+		if isGQL {
+			gqlActive.Add(1)
+			defer gqlActive.Add(-1)
+			if restActive.Load() > 0 {
+				sawOverlap.Store(true)
+			}
+		} else {
+			restActive.Add(1)
+			defer restActive.Add(-1)
+			if gqlActive.Load() > 0 {
+				sawOverlap.Store(true)
+			}
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if isGQL {
+			mu.Lock()
+			gqlCount++
+			mu.Unlock()
+			if st := int(gqlStatus.Load()); st != http.StatusOK {
+				http.Error(w, `{"message":"Unauthorized"}`, st)
+				return
+			}
+			raw, _ := io.ReadAll(r.Body)
+			fixtures := []fakeGLMRFixture{
+				{IID: 1, Title: "Alpha MR", State: "opened", SourceBranch: "feat/a", TargetBranch: "main", WebURL: testURLA + "/group/alpha/-/merge_requests/1", UpdatedAt: "2026-12-19T10:15:00Z", ProjectPath: "group/alpha", Author: "dev"},
+				{IID: 2, Title: "Beta MR", State: "opened", SourceBranch: "feat/b", TargetBranch: "main", WebURL: testURLA + "/group/beta/-/merge_requests/2", UpdatedAt: "2026-12-19T10:16:00Z", ProjectPath: "group/beta", Author: "alice", Reviewers: []string{"dev"}},
+			}
+			_ = json.NewEncoder(w).Encode(evalGitLabGraphQL(raw, "dev", fixtures, nil))
+			return
+		}
+		mu.Lock()
+		restPaths = append(restPaths, ep+"?"+r.URL.RawQuery)
+		mu.Unlock()
+		rest, ok := strings.CutPrefix(ep, "/api/v4/projects/")
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		rawID, kind, _ := strings.Cut(rest, "/")
+		proj, _ := url.PathUnescape(rawID)
+		if kind != "pipelines" {
+			http.NotFound(w, r)
+			return
+		}
+		if mode := rest429Proj.Load().(string); mode == "*" || mode == proj {
+			http.Error(w, `{"message":"429 Too Many Requests"}`, http.StatusTooManyRequests)
+			return
+		}
+		ref := "main"
+		if proj == "group/alpha" {
+			ref = "feat/a"
+		}
+		pls := []map[string]any{
+			{"id": 100, "iid": 1, "name": "CI", "ref": ref, "sha": "abc123", "status": "success", "source": "push", "updated_at": "2026-12-19T10:10:00Z"},
+		}
+		_ = json.NewEncoder(w).Encode(pls)
+	}))
+	defer srv.Close()
+
+	reset := func() {
+		sawOverlap.Store(false)
+		peakInFlight.Store(0)
+		mu.Lock()
+		gqlCount, restPaths = 0, nil
+		mu.Unlock()
+	}
+	snapshot := func() (int, []string, bool, int64) {
+		mu.Lock()
+		defer mu.Unlock()
+		return gqlCount, slices.Clone(restPaths), sawOverlap.Load(), peakInFlight.Load()
+	}
+
+	t.Run("cold chip overlaps MR and pipelines and warms mrs and pipelines", func(t *testing.T) {
+		app := newGLFilterTestApp(t, srv.URL, projects...)
+		reset()
+		start := time.Now()
+		if _, err := app.viewChip(context.Background(), nil); err != nil {
+			t.Fatalf("viewChip: %v", err)
+		}
+		elapsed := time.Since(start)
+		gql, rest, overlap, peak := snapshot()
+		if !overlap {
+			t.Fatal("expected GraphQL and REST to overlap on cold viewChip")
+		}
+		if elapsed >= 260*time.Millisecond {
+			t.Fatalf("cold viewChip took %v, want < 260ms (sequential is >= 300ms)", elapsed)
+		}
+		if gql != 1 || len(rest) != 3 {
+			t.Fatalf("got %d GraphQL and %d REST (%v), want 1 and 3", gql, len(rest), rest)
+		}
+		if peak > int64(maxProjectConcurrency) {
+			t.Fatalf("peakInFlight = %d, exceeds %d", peak, maxProjectConcurrency)
+		}
+
+		// Warm mrs and pipelines after chip cost zero requests.
+		reset()
+		_ = callGLList(t, app.viewMRs, nil, nil)
+		_ = callGLList(t, app.viewPipelines, nil, nil)
+		if gql, rest, _, _ := snapshot(); gql+len(rest) != 0 {
+			t.Fatalf("viewMRs+viewPipelines after viewChip made %d GraphQL and %d REST requests", gql, len(rest))
+		}
+	})
+
+	t.Run("cold pipelines overlaps MR and pipelines", func(t *testing.T) {
+		app := newGLFilterTestApp(t, srv.URL, projects...)
+		reset()
+		start := time.Now()
+		list := callGLList(t, app.viewPipelines, nil, nil)
+		elapsed := time.Since(start)
+		gql, rest, overlap, peak := snapshot()
+		if !overlap {
+			t.Fatal("expected GraphQL and REST to overlap on cold viewPipelines")
+		}
+		if elapsed >= 260*time.Millisecond {
+			t.Fatalf("cold viewPipelines took %v, want < 260ms (sequential is >= 300ms)", elapsed)
+		}
+		if gql != 1 || len(rest) != 3 {
+			t.Fatalf("got %d GraphQL and %d REST, want 1 and 3", gql, len(rest))
+		}
+		if peak > int64(maxProjectConcurrency) {
+			t.Fatalf("peakInFlight = %d, exceeds %d", peak, maxProjectConcurrency)
+		}
+		if len(list.Items) != 3 {
+			t.Fatalf("viewPipelines got %d items, want 3", len(list.Items))
+		}
+	})
+
+	t.Run("user=@me waits for viewer without overlap", func(t *testing.T) {
+		app := newGLFilterTestApp(t, srv.URL, projects...)
+		reset()
+		raw, _ := json.Marshal(glFilterArg("", glTok(fieldInvolves, "=", sdk.FilterMe), glTok(fieldUser, "=", sdk.FilterMe)))
+		if _, err := app.viewPipelines(context.Background(), raw); err != nil {
+			t.Fatalf("viewPipelines user=@me: %v", err)
+		}
+		gql, rest, overlap, _ := snapshot()
+		if overlap {
+			t.Fatal("user=@me must wait for GraphQL viewer before sending REST")
+		}
+		if gql != 1 || len(rest) != 3 {
+			t.Fatalf("got %d GraphQL and %d REST", gql, len(rest))
+		}
+		for _, p := range rest {
+			if !strings.Contains(p, "username=dev") || strings.Contains(p, "@me") {
+				t.Fatalf("expected resolved username=dev in %q", p)
+			}
+		}
+	})
+
+	t.Run("partial failure isolates 429 on one project", func(t *testing.T) {
+		rest429Proj.Store("group/gamma")
+		defer rest429Proj.Store("")
+		app := newGLFilterTestApp(t, srv.URL, projects...)
+		if _, err := app.viewChip(context.Background(), nil); err != nil {
+			t.Fatalf("viewChip partial fail: %v", err)
+		}
+		list := callGLList(t, app.viewPipelines, nil, nil)
+		if !slices.Equal(list.ids(), []string{"group/alpha#100", "group/beta#100"}) {
+			t.Fatalf("viewPipelines partial ids = %v", list.ids())
+		}
+	})
+
+	t.Run("whole failure on 401 GraphQL or 429 all projects", func(t *testing.T) {
+		gqlStatus.Store(http.StatusUnauthorized)
+		app := newGLFilterTestApp(t, srv.URL, projects...)
+		if _, err := app.viewChip(context.Background(), nil); err == nil {
+			t.Fatal("viewChip expected error on 401 GraphQL")
+		}
+		if _, err := app.viewPipelines(context.Background(), nil); err == nil {
+			t.Fatal("viewPipelines expected error on 401 GraphQL")
+		}
+		gqlStatus.Store(http.StatusOK)
+		rest429Proj.Store("*")
+		defer rest429Proj.Store("")
+		app2 := newGLFilterTestApp(t, srv.URL, projects...)
+		if _, err := app2.viewChip(context.Background(), nil); err == nil {
+			t.Fatal("viewChip expected error when all projects return 429")
+		}
+		if _, err := app2.viewPipelines(context.Background(), nil); err == nil {
+			t.Fatal("viewPipelines expected error when all projects return 429")
+		}
+	})
 }

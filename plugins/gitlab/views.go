@@ -94,6 +94,17 @@ func (p *gitlabPlugin) loadGlobalMRs(ctx context.Context, baseURL string) (viewe
 	return snap.viewer, snap.mrs, nil
 }
 
+func (p *gitlabPlugin) cachedMRs(baseURL string, projectList []string, set sdk.FilterSet) (*globalMRSnapshot, bool) {
+	key := "mrs:" + baseURL + ":" + strings.Join(projectList, ",") + ":" + set.Key()
+	if set.Equal(mineMRSet) {
+		key = "global_mrs:" + baseURL
+	}
+	if cached, ok := p.cache.Get(key); ok {
+		return cached.(*globalMRSnapshot), true
+	}
+	return nil, false
+}
+
 // loadMRs reads the merge requests of a filter, kept by projects and filter.
 // Mine is the chip's snapshot. Involves reads each person's authored and
 // review-requested merge requests, one request per person; without Involves,
@@ -161,6 +172,31 @@ func uniqueMRs(mrs []glMR) []glMR {
 // one list per user named in users, kept per project and query: the chip and
 // a view asking the same query share them.
 func (p *gitlabPlugin) loadPipelinesCached(ctx context.Context, baseURL string, projectList []string, pq pipelineQuery, users []string) ([]projectData, error) {
+	return p.loadPipelinesCachedWithSem(ctx, baseURL, projectList, pq, users, nil)
+}
+
+func (p *gitlabPlugin) fetchPipelines(ctx context.Context, baseURL, proj string, q pipelineQuery, sem chan struct{}) ([]glPipeline, error) {
+	plKey := "pipelines:" + strings.ToLower(proj) + ":" + q.key()
+	if cached, ok := p.cache.Get(plKey); ok {
+		return cached.([]glPipeline), nil
+	}
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, q, 10)
+	if err != nil {
+		return nil, err
+	}
+	p.cache.Set(plKey, pipelines, proj)
+	return pipelines, nil
+}
+
+func (p *gitlabPlugin) loadPipelinesCachedWithSem(ctx context.Context, baseURL string, projectList []string, pq pipelineQuery, users []string, sem chan struct{}) ([]projectData, error) {
 	if len(users) == 0 {
 		users = []string{""}
 	}
@@ -169,16 +205,10 @@ func (p *gitlabPlugin) loadPipelinesCached(ctx context.Context, baseURL string, 
 		for _, user := range users {
 			q := pq
 			q.Username = user
-			plKey := "pipelines:" + strings.ToLower(proj) + ":" + q.key()
-			if cached, ok := p.cache.Get(plKey); ok {
-				out = append(out, cached.([]glPipeline)...)
-				continue
-			}
-			pipelines, err := p.gl.ListPipelines(ctx, baseURL, proj, q, 10)
+			pipelines, err := p.fetchPipelines(ctx, baseURL, proj, q, sem)
 			if err != nil {
 				return projectData{}, err
 			}
-			p.cache.Set(plKey, pipelines, proj)
 			out = append(out, pipelines...)
 		}
 		if len(users) > 1 {
@@ -191,6 +221,52 @@ func (p *gitlabPlugin) loadPipelinesCached(ctx context.Context, baseURL string, 
 		}
 		return projectData{pipelines: out}, nil
 	})
+}
+
+func (p *gitlabPlugin) loadMRsAndPipelines(ctx context.Context, baseURL string, projectList []string, involves sdk.FilterSet, pq pipelineQuery, users []string) (*globalMRSnapshot, []projectData, error) {
+	if cached, ok := p.cachedMRs(baseURL, projectList, involves); ok {
+		projects, err := p.loadPipelinesCachedWithSem(ctx, baseURL, projectList, pq, users, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		return cached, projects, nil
+	}
+	sem := make(chan struct{}, max(1, maxProjectConcurrency))
+	gctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// Reserve a slot synchronously so the GraphQL query starts immediately and
+	// never queues behind project REST workers while keeping total concurrency capped.
+	sem <- struct{}{}
+	var (
+		snap  *globalMRSnapshot
+		mrErr error
+		wg    sync.WaitGroup
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer func() { <-sem }()
+		snap, mrErr = p.loadMRs(gctx, baseURL, projectList, involves)
+		if mrErr != nil {
+			cancel()
+		}
+	}()
+	projects, plErr := p.loadPipelinesCachedWithSem(gctx, baseURL, projectList, pq, users, sem)
+	if plErr != nil {
+		cancel()
+	}
+	wg.Wait()
+	if mrErr != nil && !errors.Is(mrErr, context.Canceled) {
+		return nil, nil, mrErr
+	}
+	if plErr != nil {
+		return nil, nil, plErr
+	}
+	if mrErr != nil {
+		return nil, nil, mrErr
+	}
+	return snap, projects, nil
 }
 
 func (p *gitlabPlugin) resolveTarget(filter string) (baseURL string, projects []string, err error) {
@@ -410,10 +486,11 @@ func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 	if err != nil {
 		return nil, err
 	}
-	viewer, globalMRs, err := p.loadGlobalMRs(ctx, baseURL)
+	snap, projects, err := p.loadMRsAndPipelines(ctx, baseURL, projectList, mineMRSet, pipelineQuery{}, nil)
 	if err != nil {
 		return nil, err
 	}
+	viewer, globalMRs := snap.viewer, snap.mrs
 	allowed := make(map[string]bool, len(projectList))
 	for _, proj := range projectList {
 		allowed[strings.ToLower(proj)] = true
@@ -436,10 +513,6 @@ func (p *gitlabPlugin) viewChip(ctx context.Context, _ json.RawMessage) (*sdk.Ca
 		if rev && !mine && !approvedByViewer(mr, viewer) {
 			reviewWaiting = true
 		}
-	}
-	projects, err := p.loadPipelinesCached(ctx, baseURL, projectList, pipelineQuery{}, nil)
-	if err != nil {
-		return nil, err
 	}
 	ciFailed := 0
 	ciActive := 0
@@ -627,26 +700,41 @@ func (p *gitlabPlugin) pipelineListing(ctx context.Context, projectArg, branch s
 	}
 	viewer := ""
 	var authors map[string]map[string][]string
-	switch involves := set.Only(fieldInvolves); {
+	var results []projectData
+	rawUsers := set.Values(fieldUser, sdk.FilterOpIs)
+	involves := set.Only(fieldInvolves)
+	switch {
+	case len(involves.Tokens) > 0 && !slices.Contains(rawUsers, sdk.FilterMe):
+		var snap *globalMRSnapshot
+		snap, results, err = p.loadMRsAndPipelines(ctx, baseURL, projectList, involves, pipelineQueryFor(set, branch), rawUsers)
+		if err == nil {
+			viewer = snap.viewer
+			authors = branchAuthors(snap.mrs)
+		}
 	case len(involves.Tokens) > 0:
-		snap, err := p.loadMRs(ctx, baseURL, projectList, involves)
-		if err != nil {
-			return nil, err
+		var snap *globalMRSnapshot
+		snap, err = p.loadMRs(ctx, baseURL, projectList, involves)
+		if err == nil {
+			viewer = snap.viewer
+			authors = branchAuthors(snap.mrs)
+			resolved := set.ResolveMe(viewer)
+			results, err = p.loadPipelinesCached(ctx, baseURL, projectList, pipelineQueryFor(resolved, branch), resolved.Values(fieldUser, sdk.FilterOpIs))
 		}
-		viewer = snap.viewer
-		authors = branchAuthors(snap.mrs)
 	case set.UsesMe():
-		u, err := p.gl.Viewer(ctx, baseURL)
-		if err != nil {
-			return nil, err
+		var u *glUser
+		u, err = p.gl.Viewer(ctx, baseURL)
+		if err == nil {
+			viewer = u.Username
+			resolved := set.ResolveMe(viewer)
+			results, err = p.loadPipelinesCached(ctx, baseURL, projectList, pipelineQueryFor(resolved, branch), resolved.Values(fieldUser, sdk.FilterOpIs))
 		}
-		viewer = u.Username
+	default:
+		results, err = p.loadPipelinesCached(ctx, baseURL, projectList, pipelineQueryFor(set, branch), rawUsers)
 	}
-	resolved := set.ResolveMe(viewer)
-	results, err := p.loadPipelinesCached(ctx, baseURL, projectList, pipelineQueryFor(resolved, branch), resolved.Values(fieldUser, sdk.FilterOpIs))
 	if err != nil {
 		return nil, err
 	}
+	resolved := set.ResolveMe(viewer)
 
 	list := &sdk.FilteredList{Title: "CI/CD Pipelines"}
 	if branch != "" {

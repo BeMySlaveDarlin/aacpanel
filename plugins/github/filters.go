@@ -231,6 +231,21 @@ func (pl prPlan) key() string {
 	return strings.Join(parts, "|")
 }
 
+// authorSearches keeps only the author searches of an Involves plan; run
+// filtering checks PR branch authors and never reads review-requested PRs.
+func (pl prPlan) authorSearches() []prSearch {
+	out := make([]prSearch, 0, len(pl.searches))
+	for _, s := range pl.searches {
+		if strings.HasPrefix(s.alias, "mine") {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return pl.searches
+	}
+	return out
+}
+
 // planPRSearches builds the searches of a filter. Involves is two searches
 // per person, authored and review-requested; the first pair keeps the
 // aliases of the snapshot the chip reads, so Mine and the chip share one

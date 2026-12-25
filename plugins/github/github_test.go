@@ -580,8 +580,8 @@ func TestGitHubPluginEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadManifest: %v", err)
 	}
-	if manifest.Version != "0.4.0" {
-		t.Fatalf("manifest.Version = %q, want 0.4.0", manifest.Version)
+	if manifest.Version != "0.5.0" {
+		t.Fatalf("manifest.Version = %q, want 0.5.0", manifest.Version)
 	}
 
 	stateDir := t.TempDir()
@@ -1177,14 +1177,14 @@ func TestGitHubPluginClosePRCacheInvalidation(t *testing.T) {
 	})
 	ctx := context.Background()
 
-	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
-		t.Fatalf("cold view_prs failed: res=%+v err=%v", res, err)
-	}
 	if res, err := c.CallTool(ctx, "view_chip", nil); err != nil || res.IsError {
-		t.Fatalf("warm view_chip failed: res=%+v err=%v", res, err)
+		t.Fatalf("cold view_chip failed: res=%+v err=%v", res, err)
+	}
+	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
+		t.Fatalf("warm view_prs failed: res=%+v err=%v", res, err)
 	}
 	if got := gqlHits.Load(); got != 1 {
-		t.Fatalf("expected 1 GraphQL call after cold view_prs + warm view_chip, got %d", got)
+		t.Fatalf("expected 1 GraphQL call after cold view_chip + warm view_prs, got %d", got)
 	}
 	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
 		t.Fatalf("cached view_prs failed: res=%+v err=%v", res, err)
@@ -1205,17 +1205,17 @@ func TestGitHubPluginClosePRCacheInvalidation(t *testing.T) {
 		t.Fatalf("unexpected close_pr request: path=%q body=%q", gotPath, gotBody)
 	}
 
-	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
-		t.Fatalf("post-close view_prs failed: res=%+v err=%v", res, err)
-	}
-	if got := gqlHits.Load(); got != 2 {
-		t.Fatalf("expected view_prs after close_pr to re-fetch network (2 total), got %d", got)
-	}
 	if res, err := c.CallTool(ctx, "view_chip", nil); err != nil || res.IsError {
 		t.Fatalf("post-close view_chip failed: res=%+v err=%v", res, err)
 	}
 	if got := gqlHits.Load(); got != 2 {
-		t.Fatalf("expected view_chip to share fresh snapshot after close_pr (2 total), got %d", got)
+		t.Fatalf("expected view_chip after close_pr to re-fetch network (2 total), got %d", got)
+	}
+	if res, err := c.CallTool(ctx, "view_prs", nil); err != nil || res.IsError {
+		t.Fatalf("post-close view_prs failed: res=%+v err=%v", res, err)
+	}
+	if got := gqlHits.Load(); got != 2 {
+		t.Fatalf("expected view_prs to share fresh snapshot after close_pr (2 total), got %d", got)
 	}
 }
 
