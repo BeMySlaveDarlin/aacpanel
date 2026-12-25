@@ -184,10 +184,13 @@ type Sender struct {
 	prefs   DevicePrefs
 	journal Journal
 
-	ready chan struct{}
-	once  sync.Once
-	keys  *Keys
-	wait  func(context.Context, time.Duration) bool
+	ready    chan struct{}
+	once     sync.Once
+	keys     *Keys
+	wait     func(context.Context, time.Duration) bool
+	devMu    sync.Mutex
+	byDev    map[int64]chan deviceDelivery
+	deviceWG sync.WaitGroup
 }
 
 // UsePrefs plugs in per-device push choices checked before each delivery.
@@ -223,6 +226,14 @@ func New(store Store, contact string) *Sender {
 	}
 }
 
+type deviceDelivery struct {
+	ctx     context.Context
+	sub     Subscription
+	m       Message
+	payload []byte
+	done    chan struct{}
+}
+
 // Run brings up the keys and serves the queue.
 func (s *Sender) Run(ctx context.Context) {
 	if err := s.loadKeys(ctx); err != nil {
@@ -232,22 +243,102 @@ func (s *Sender) Run(ctx context.Context) {
 		return
 	}
 
-	var done sync.WaitGroup
+	var dispatchWG sync.WaitGroup
 	for range workers {
-		done.Add(1)
+		dispatchWG.Add(1)
 		go func() {
-			defer done.Done()
+			defer dispatchWG.Done()
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case m := <-s.queue:
-					s.deliver(ctx, m)
+					s.dispatch(ctx, m, false)
 				}
 			}
 		}()
 	}
-	done.Wait()
+	dispatchWG.Wait()
+	s.deviceWG.Wait()
+}
+
+// enqueue hands one message to its device's own queue and lazy goroutine so a
+// hung endpoint never pins shared workers or delays other devices.
+func (s *Sender) enqueue(item deviceDelivery) {
+	id := item.sub.Device
+	s.devMu.Lock()
+	if s.byDev == nil {
+		s.byDev = map[int64]chan deviceDelivery{}
+	}
+	q, ok := s.byDev[id]
+	if !ok {
+		q = make(chan deviceDelivery, queueSize)
+		s.byDev[id] = q
+		s.deviceWG.Add(1)
+		go s.runDevice(id, q)
+	}
+	select {
+	case q <- item:
+	default:
+		log.Printf("notify: device %d push queue is full, dropping %q", id, item.m.Title)
+		if item.done != nil {
+			close(item.done)
+		}
+	}
+	s.devMu.Unlock()
+}
+
+func (s *Sender) runDevice(device int64, q chan deviceDelivery) {
+	defer s.deviceWG.Done()
+	for {
+		select {
+		case d := <-q:
+			if d.ctx.Err() == nil {
+				s.deliverTo(d.ctx, d.sub, d.m, d.payload)
+			}
+			if d.done != nil {
+				close(d.done)
+			}
+		default:
+			s.devMu.Lock()
+			if len(q) == 0 {
+				if s.byDev[device] == q {
+					delete(s.byDev, device)
+				}
+				s.devMu.Unlock()
+				return
+			}
+			s.devMu.Unlock()
+		}
+	}
+}
+
+func (s *Sender) dispatch(ctx context.Context, m Message, wait bool) func() {
+	targets, payload := s.prepare(ctx, m)
+	if len(targets) == 0 {
+		return nil
+	}
+	var done []chan struct{}
+	if wait {
+		done = make([]chan struct{}, len(targets))
+	}
+	for i, sub := range targets {
+		item := deviceDelivery{ctx: ctx, sub: sub, m: m, payload: payload}
+		if wait {
+			ch := make(chan struct{})
+			done[i] = ch
+			item.done = ch
+		}
+		s.enqueue(item)
+	}
+	if !wait {
+		return nil
+	}
+	return func() {
+		for _, ch := range done {
+			<-ch
+		}
+	}
 }
 
 func (s *Sender) loadKeys(ctx context.Context) error {
@@ -357,16 +448,16 @@ func (s *Sender) devicePrefs(ctx context.Context, subs []Subscription) map[int64
 	return got
 }
 
-func (s *Sender) deliver(ctx context.Context, m Message) {
+func (s *Sender) prepare(ctx context.Context, m Message) ([]Subscription, []byte) {
 	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	subs, err := s.store.Subscriptions(listCtx)
 	cancel()
 	if err != nil {
 		log.Printf("notify: the subscription list: %v", err)
-		return
+		return nil, nil
 	}
 	if len(subs) == 0 {
-		return
+		return nil, nil
 	}
 
 	prefsByDevice := s.devicePrefs(ctx, subs)
@@ -384,16 +475,19 @@ func (s *Sender) deliver(ctx context.Context, m Message) {
 		targets = append(targets, sub)
 	}
 	if len(targets) == 0 {
-		return
+		return nil, nil
 	}
 	payload, err := payloadOf(m)
 	if err != nil {
 		log.Printf("notify: assembling the notification: %v", err)
-		return
+		return nil, nil
 	}
+	return targets, payload
+}
 
-	for _, sub := range targets {
-		s.deliverTo(ctx, sub, m, payload)
+func (s *Sender) deliver(ctx context.Context, m Message) {
+	if wait := s.dispatch(ctx, m, true); wait != nil {
+		wait()
 	}
 }
 
@@ -441,8 +535,11 @@ func (s *Sender) deliverTo(ctx context.Context, sub Subscription, m Message, pay
 			if retryAfter > 0 {
 				pause = min(retryAfter, retryCap)
 			}
-			log.Printf("notify: device %d, answer %d, retrying in %s", sub.Device, status, pause)
 			s.note(ctx, sub.Device, fmt.Sprintf("answer %d", status))
+			if attempt == attempts {
+				break
+			}
+			log.Printf("notify: device %d, answer %d, retrying in %s", sub.Device, status, pause)
 			if !s.sleep(ctx, pause) {
 				return
 			}
@@ -462,6 +559,9 @@ func (s *Sender) deliverTo(ctx context.Context, sub Subscription, m Message, pay
 			return
 		}
 
+		if attempt == attempts {
+			break
+		}
 		if !s.sleep(ctx, retryPause) {
 			return
 		}

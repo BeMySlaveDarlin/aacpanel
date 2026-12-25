@@ -485,3 +485,205 @@ func TestDeliverChecksEachDevicePrefsInOneLookup(t *testing.T) {
 		t.Fatalf("fail-open hits = dev1:%d dev2:%d, want 1/1", got("/push/1"), got("/push/2"))
 	}
 }
+
+func TestDeliverDoesNotWaitForHungDevice(t *testing.T) {
+	release := make(chan struct{})
+	dev1Hit := make(chan struct{}, 1)
+	dev2Done := make(chan struct{}, 1)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/push/1" {
+			select {
+			case dev1Hit <- struct{}{}:
+			default:
+			}
+			<-release
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		select {
+		case dev2Done <- struct{}{}:
+		default:
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	sub1, _ := testSubscription(t)
+	sub1.Device, sub1.Endpoint = 1, srv.URL+"/push/1"
+	sub2, _ := testSubscription(t)
+	sub2.Device, sub2.Endpoint = 2, srv.URL+"/push/2"
+
+	s := New(&memStore{subs: []Subscription{sub1, sub2}}, "mailto:owner@example.net")
+	s.UseHTTPClient(srv.Client())
+	s.client.Timeout = 5 * time.Second
+	if err := s.loadKeys(context.Background()); err != nil {
+		t.Fatalf("the keys: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.deliver(context.Background(), testMessage())
+	}()
+
+	select {
+	case <-dev1Hit:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("device 1 was never contacted")
+	}
+
+	select {
+	case <-dev2Done:
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		<-done
+		t.Fatal("hung device 1 blocked delivery to healthy device 2")
+	}
+
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("deliver did not finish after releasing device 1")
+	}
+}
+
+func TestRunDoesNotStarveHealthyDeviceAcrossMessages(t *testing.T) {
+	release := make(chan struct{})
+	dev1Hit := make(chan struct{}, 1)
+	var mu sync.Mutex
+	dev2Hits := 0
+	allDev2 := make(chan struct{})
+	total := workers * 2
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/push/1" {
+			select {
+			case dev1Hit <- struct{}{}:
+			default:
+			}
+			<-release
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		mu.Lock()
+		dev2Hits++
+		if dev2Hits == total {
+			close(allDev2)
+		}
+		mu.Unlock()
+	}))
+	t.Cleanup(srv.Close)
+
+	sub1, _ := testSubscription(t)
+	sub1.Device, sub1.Endpoint = 1, srv.URL+"/push/1"
+	sub2, _ := testSubscription(t)
+	sub2.Device, sub2.Endpoint = 2, srv.URL+"/push/2"
+
+	s := New(&memStore{subs: []Subscription{sub1, sub2}}, "mailto:owner@example.net")
+	s.UseHTTPClient(srv.Client())
+	s.client.Timeout = 5 * time.Second
+	if err := s.loadKeys(context.Background()); err != nil {
+		t.Fatalf("the keys: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		s.Run(ctx)
+	}()
+
+	for range total {
+		s.Send(testMessage())
+	}
+
+	select {
+	case <-dev1Hit:
+	case <-time.After(time.Second):
+		cancel()
+		close(release)
+		t.Fatal("device 1 was never contacted")
+	}
+
+	select {
+	case <-allDev2:
+	case <-time.After(time.Second):
+		cancel()
+		close(release)
+		<-runDone
+		mu.Lock()
+		got := dev2Hits
+		mu.Unlock()
+		t.Fatalf("device 2 got only %d/%d messages while device 1 hung", got, total)
+	}
+
+	cancel()
+	close(release)
+	select {
+	case <-runDone:
+	case <-time.After(time.Second):
+		t.Fatal("Run did not exit after cancellation and release")
+	}
+}
+
+type failingRoundTripper struct{ err error }
+
+func (f failingRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, f.err
+}
+
+func TestDeliverDoesNotSleepAfterFinalFailedAttempt(t *testing.T) {
+	cases := []struct {
+		name      string
+		status    int
+		retryHdr  string
+		transport bool
+		wantWait  time.Duration
+	}{
+		{name: "429 Retry-After 60s", status: http.StatusTooManyRequests, retryHdr: "60", wantWait: time.Minute},
+		{name: "500 server error", status: http.StatusInternalServerError, wantWait: retryPause},
+		{name: "transport error", transport: true, wantWait: retryPause},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			s, _, _ := stand(t, func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if tc.retryHdr != "" {
+					w.Header().Set("Retry-After", tc.retryHdr)
+				}
+				w.WriteHeader(tc.status)
+			})
+			if tc.transport {
+				calls = 0
+				s.client = &http.Client{Transport: failingRoundTripper{err: http.ErrHandlerTimeout}}
+			}
+			var waits []time.Duration
+			s.wait = func(_ context.Context, d time.Duration) bool {
+				waits = append(waits, d)
+				return true
+			}
+
+			s.deliver(context.Background(), testMessage())
+
+			if tc.transport {
+				if len(waits) != attempts-1 {
+					t.Fatalf("waits = %v, want %d pauses (no sleep after final attempt)", waits, attempts-1)
+				}
+			} else if calls != attempts {
+				t.Fatalf("calls = %d, want %d", calls, attempts)
+			}
+			if len(waits) != attempts-1 {
+				t.Fatalf("waits = %v, want %d pauses (no sleep after final attempt)", waits, attempts-1)
+			}
+			for i, d := range waits {
+				if d != tc.wantWait {
+					t.Fatalf("wait[%d] = %s, want %s", i, d, tc.wantWait)
+				}
+			}
+		})
+	}
+}
