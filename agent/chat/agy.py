@@ -13,10 +13,12 @@ the feed parser dispatches records directly without extra out-of-band hints.
 """
 
 import base64
+import collections
 import json
 import os
 import re
 import stat
+import threading
 import urllib.parse
 
 import contours
@@ -993,21 +995,81 @@ def _turn_busy(record, prev_busy):
     return prev_busy
 
 
+# Cached context facts and pending asks keyed by transcript path and file signature.
+_context_cache = collections.OrderedDict()
+_ask_cache = collections.OrderedDict()
+_cache_lock = threading.Lock()
+_touched = set()
+_ask_touched = set()
+MAX_CONTEXTS = 256
+
+
+def begin_pass():
+    """Starts tracking which agy transcripts are visited in the current collection pass."""
+    with _cache_lock:
+        _touched.clear()
+        _ask_touched.clear()
+
+
+def sweep():
+    """Drops cached agy entries not visited since begin_pass()."""
+    with _cache_lock:
+        for cache, keep in ((_context_cache, _touched), (_ask_cache, _ask_touched)):
+            for path in list(cache):
+                if path not in keep:
+                    del cache[path]
+            keep.clear()
+
+
+def _present_context(facts):
+    """Builds a context response from raw facts, resolving model limits from the current catalog."""
+    raw_model = facts["rawModel"]
+    model, effort = split_model(raw_model)
+    limit, known = models.limit_for(raw_model) if raw_model else (0, False)
+    return {
+        "tokens": facts["tokens"], "limit": limit, "limitKnown": known,
+        "at": facts["at"], "lastTurnAt": facts["lastTurnAt"],
+        "model": model, "effort": effort,
+        "stale": facts["stale"], "busy": facts["busy"],
+    }
+
+
+def _cached(cache, keep, path, load):
+    try:
+        st = os.stat(path)
+    except OSError:
+        with _cache_lock:
+            cache.pop(path, None)
+        return False, None
+    sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    with _cache_lock:
+        hit = cache.get(path)
+        if hit and hit[0] == sig:
+            cache.move_to_end(path)
+            keep.add(path)
+            return True, hit[1]
+    try:
+        value = load(st.st_size)
+    except OSError:
+        with _cache_lock:
+            cache.pop(path, None)
+        return False, None
+    with _cache_lock:
+        cache[path] = (sig, value)
+        cache.move_to_end(path)
+        keep.add(path)
+        while len(cache) > MAX_CONTEXTS:
+            cache.popitem(last=False)
+    return True, value
+
+
 def context(path):
     """Returns context fill, model, effort, timestamps and busy flag from an agy transcript tail."""
-    try:
-        size = os.path.getsize(path)
-    except OSError:
-        return None
-    out = None
-    for back in TAIL_STEPS + (size,):
-        start = max(0, size - back)
-        cur = {
-            "tokens": 0, "limit": 0, "limitKnown": False, "at": "",
-            "lastTurnAt": "", "rawModel": "", "model": "", "effort": "",
-            "stale": False, "busy": False,
-        }
-        try:
+    def load(size):
+        out = None
+        for back in TAIL_STEPS + (size,):
+            start = max(0, size - back)
+            cur = {"tokens": 0, "at": "", "lastTurnAt": "", "rawModel": "", "stale": False, "busy": False}
             with open(path, "rb") as f:
                 if start:
                     f.seek(start)
@@ -1037,18 +1099,13 @@ def context(path):
                         elif at and not cur["at"]:
                             cur["at"] = at
                     cur["busy"] = _turn_busy(rec, cur["busy"])
-        except OSError:
-            return None
-        out = cur
-        if (cur["at"] and cur["rawModel"] and cur["lastTurnAt"]) or start == 0:
-            break
-    if out is None:
-        return None
-    raw_model = out.pop("rawModel")
-    out["model"], out["effort"] = split_model(raw_model)
-    if raw_model:
-        out["limit"], out["limitKnown"] = models.limit_for(raw_model)
-    return out
+            out = cur
+            if (cur["at"] and cur["rawModel"] and cur["lastTurnAt"]) or start == 0:
+                break
+        return out
+
+    ok, facts = _cached(_context_cache, _touched, path, load)
+    return _present_context(facts) if ok and facts is not None else None
 
 
 def _normalize_ask_questions(raw_questions):
@@ -1092,16 +1149,12 @@ def pending_ask(path):
     its GENERIC result once answered or skipped. Reading the tail lets the panel
     show the interactive Ask card without installing hooks into the agy home.
     """
-    try:
-        size = os.path.getsize(path)
-    except OSError:
-        return None
-    start = max(0, size - TAIL_STEPS[1])
-    pending = None
-    pending_index = -1
-    pending_id = ""
-    seen_generics = 0
-    try:
+    def load(size):
+        start = max(0, size - TAIL_STEPS[1])
+        pending = None
+        pending_index = -1
+        pending_id = ""
+        seen_generics = 0
         with open(path, "rb") as f:
             if start:
                 f.seek(start)
@@ -1151,6 +1204,7 @@ def pending_ask(path):
                     seen_generics += 1
                     if matched:
                         pending = None
-    except OSError:
-        return None
-    return pending
+        return dict(pending) if pending is not None else None
+
+    ok, pending = _cached(_ask_cache, _ask_touched, path, load)
+    return dict(pending) if ok and pending is not None else None

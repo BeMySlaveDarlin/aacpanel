@@ -27,7 +27,7 @@ class SnapshotWake(unittest.TestCase):
             return SimpleNamespace(start=lambda: None)
 
         def wait(timeout):
-            self.assertEqual(timeout, agent.INTERVAL)
+            self.assertGreater(timeout, agent.SESSIONS_EVERY, "the tick would write a second snapshot beside each pass")
             self.assertIs(threads[0]["target"], loop.sessions_worker)
             shared, _, event = threads[0]["args"]
             self.assertIs(event, publish, "the session reader cannot wake the publisher")

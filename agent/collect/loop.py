@@ -75,7 +75,10 @@ def main():
     threading.Thread(target=usage_link.worker, daemon=True).start()
 
     while True:
-        publish.wait(agent.INTERVAL)
+        # The session pass sets the pace, so its rows go out as soon as they are
+        # read. A tick of the same length would write a second snapshot beside
+        # each pass; the longer one keeps the metrics going when a pass is stuck.
+        publish.wait(2 * agent.INTERVAL)
         publish.clear()
         now = time.monotonic()
         elapsed = max(now - prev_at, 0.001)

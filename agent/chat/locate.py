@@ -91,8 +91,14 @@ def claude_path(session_id, profile=None):
     """Returns the claude transcript found by its uuid."""
     if not UUID_RE.match(session_id or ""):
         return ""
+    dirs = tuple(dirs_for(profile))
+    key = ("claude", session_id, dirs)
+    with _found_lock:
+        path = _found.get(key)
+    if path and os.path.isfile(path):
+        return path
     name = f"{session_id}.jsonl"
-    for root in dirs_for(profile):
+    for root in dirs:
         try:
             projects = os.listdir(root)
         except OSError:
@@ -100,6 +106,10 @@ def claude_path(session_id, profile=None):
         for project in projects:
             path = os.path.join(root, project, name)
             if os.path.isfile(path):
+                with _found_lock:
+                    if len(_found) >= FOUND_MAX:
+                        _found.clear()
+                    _found[key] = path
                 return path
     return ""
 

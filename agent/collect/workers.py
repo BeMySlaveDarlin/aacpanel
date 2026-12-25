@@ -3,6 +3,7 @@ import sys
 import time
 
 import chat
+import ctx
 import held
 import models
 import seen
@@ -18,18 +19,19 @@ def sessions_worker(shared, lock, publish):
     while True:
         # Clear before reading so a wake during the pass requests another one.
         seen.SESSIONS_WAKE.clear()
-        try:
-            chat.observe_names()
-        except Exception as e:  # noqa: BLE001
-            print(f"aacpanel-agent: the names of the sessions: {e}", file=sys.stderr, flush=True)
-        # A readiness received during this read must wait for the next
-        # snapshot; dating its end could make an earlier idle look fresh.
-        started = int(time.time())
-        try:
-            data = sessions()
-        except Exception as e:  # noqa: BLE001
-            data = {"sessions": [], "notes": [f"the session collector crashed: {e}"]}
-            print(f"aacpanel-agent: the sessions: {e}", file=sys.stderr, flush=True)
+        with held.snapshot(), ctx.snapshot():
+            try:
+                chat.observe_names()
+            except Exception as e:  # noqa: BLE001
+                print(f"aacpanel-agent: the names of the sessions: {e}", file=sys.stderr, flush=True)
+            # A readiness received during this read must wait for the next
+            # snapshot; dating its end could make an earlier idle look fresh.
+            started = int(time.time())
+            try:
+                data = sessions()
+            except Exception as e:  # noqa: BLE001
+                data = {"sessions": [], "notes": [f"the session collector crashed: {e}"]}
+                print(f"aacpanel-agent: the sessions: {e}", file=sys.stderr, flush=True)
         with lock:
             shared["at"] = started
             shared["sessions"] = data.get("sessions", [])

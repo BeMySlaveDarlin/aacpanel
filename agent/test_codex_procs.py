@@ -422,6 +422,44 @@ class LongTurn(Procs):
         found = codex.context(self.rollout)
         self.assertEqual((found["model"], found["effort"]), ("gpt-6-luna", "low"))
 
+    def test_unchanged_rollout_is_cached_and_evicted_by_sweep(self):
+        import builtins
+        from unittest.mock import patch
+        # Fill past TAIL_STEPS with no token_count so the first read scans the whole file.
+        filler = [{"timestamp": "2026-10-10T12:20:00.000Z", "type": "response_item",
+                   "payload": {"type": "function_call_output", "call_id": f"c-{n}", "output": "x" * 1000}}
+                  for n in range(1200)]
+        self.write(filler)
+        codex.begin_pass()
+        first = codex.context(self.rollout)
+        opens = []
+        real_open = builtins.open
+
+        def spy(file, *args, **kwargs):
+            if os.fspath(file) == self.rollout:
+                opens.append(file)
+            return real_open(file, *args, **kwargs)
+
+        with patch.object(builtins, "open", spy):
+            second = codex.context(self.rollout)
+        self.assertEqual(second, first)
+        self.assertEqual(opens, [], "unchanged rollout must hit cache")
+
+        # Replacing the rollout with a new file invalidates the cache.
+        tmp = self.rollout + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"timestamp": "2026-10-10T12:40:00.000Z", "type": "event_msg",
+                                "payload": {"type": "token_count",
+                                            "info": {"last_token_usage": {"input_tokens": 77777},
+                                                     "model_context_window": 258400}}}) + "\n")
+        os.replace(tmp, self.rollout)
+        self.assertEqual(codex.context(self.rollout)["tokens"], 77777)
+
+        codex.begin_pass()
+        codex.sweep()
+        self.assertNotIn(self.rollout, codex._context_cache)
+        self.assertNotIn(self.rollout, codex._settings)
+
 
 class McpServer(Procs):
     """Codex as an MCP server of a claude session: a thread for every call of its tool, all of them the session's."""

@@ -465,5 +465,61 @@ class TmuxPanelSessions(AgyLiveBase):
                          {OUTSIDE_SID: True, PIDLOCK_SID: True, self.TMUX_SID: True})
 
 
+class TranscriptCache(AgyLiveBase):
+    def test_unchanged_transcript_hits_cache_and_resolves_fresh_limits(self):
+        import builtins
+        from unittest.mock import patch
+        import models
+
+        lines = [
+            {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+             "created_at": "2026-10-10T12:00:00Z", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"},
+            {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T12:00:05Z", "model": "gemini-4-neon-low",
+             "input_tokens": 20_000, "cache_read_tokens": 10_000, "output_tokens": 486, "content": "ok"},
+        ]
+        # Pad past 1 MiB without another USER_INPUT so context() expands to the whole file on first read.
+        filler = {"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                  "created_at": "2026-10-10T12:01:00Z", "content": "log " * 300}
+        lines.extend([filler] * 1000)
+        tpath, _ = self.make_conv(self.personal, OUTSIDE_SID, lines=lines)
+
+        agy.begin_pass()
+        first = agy.context(tpath)
+        ask_first = agy.pending_ask(tpath)
+        opens = []
+        real_open = builtins.open
+
+        def spy(file, *args, **kwargs):
+            if os.fspath(file) == tpath:
+                opens.append(file)
+            return real_open(file, *args, **kwargs)
+
+        with patch.object(builtins, "open", spy):
+            self.assertEqual(agy.context(tpath), first)
+            self.assertEqual(agy.pending_ask(tpath), ask_first)
+        self.assertEqual(opens, [], "unchanged agy transcript must hit both caches")
+
+        # Limit lookup must stay dynamic after a cache hit.
+        with patch.object(models, "limit_for", return_value=(512_000, True)):
+            refreshed = agy.context(tpath)
+        self.assertEqual((refreshed["limit"], refreshed["limitKnown"]), (512_000, True))
+
+        # Replacing the file invalidates cached facts.
+        tmp = tpath + ".new"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+                                "created_at": "2026-10-10T12:05:00Z", "model": "gemini-4-neon-low",
+                                "input_tokens": 99_000, "cache_read_tokens": 0, "output_tokens": 0,
+                                "content": "new"}) + "\n")
+        os.replace(tmp, tpath)
+        self.assertEqual(agy.context(tpath)["tokens"], 99_000)
+
+        agy.begin_pass()
+        agy.sweep()
+        self.assertNotIn(tpath, agy._context_cache)
+        self.assertNotIn(tpath, agy._ask_cache)
+
+
 if __name__ == "__main__":
     unittest.main()

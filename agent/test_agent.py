@@ -399,3 +399,66 @@ class Sessions(unittest.TestCase):
         self.rows({"session": "aacpanel", "sessionId": UUID_A})
         row = agent.sessions()["sessions"][0]
         self.assertEqual(row["remote"], "https://claude.ai/code/session_01AaaaBbbbCcccDdddEeeeFf")
+
+
+class PassDeduplicationAndTimers(unittest.TestCase):
+    def test_observe_and_sessions_read_session_files_and_proc_once_per_pass(self):
+        import builtins
+        import archive
+        import chat
+        import held
+        from collect import live
+
+        root = test_barrier.tmp_path(prefix="single-pass-")
+        self.addCleanup(shutil.rmtree, root, True)
+        sessions_dir = os.path.join(root, "sessions")
+        proc_dir = os.path.join(root, "proc")
+        os.makedirs(sessions_dir)
+        os.makedirs(proc_dir)
+        with open(os.path.join(proc_dir, "stat"), "w", encoding="utf-8") as f:
+            f.write("cpu 0 0 0 0\nbtime 1791640000\n")
+        pid = 7001
+        pdir = os.path.join(proc_dir, str(pid))
+        os.makedirs(os.path.join(pdir, "fd"))
+        with open(os.path.join(pdir, "comm"), "w", encoding="utf-8") as f:
+            f.write("claude\n")
+        with open(os.path.join(pdir, "cmdline"), "wb") as f:
+            f.write(b"claude\0")
+        with open(os.path.join(pdir, "stat"), "w", encoding="utf-8") as f:
+            f.write(f"{pid} (claude) S 1 " + " ".join(["0"] * 17) + " 500 0 0\n")
+        sfile = os.path.join(sessions_dir, f"{pid}.json")
+        with open(sfile, "w", encoding="utf-8") as f:
+            json.dump({"pid": pid, "sessionId": UUID_A, "cwd": "/opt/x", "name": "lab", "procStart": "500"}, f)
+
+        old_live, old_sessions, old_proc = archive.LIVE, agent.CLAUDE_SESSIONS, ctx.PROC
+        archive.LIVE = sessions_dir
+        agent.CLAUDE_SESSIONS = sessions_dir
+        ctx.PROC = proc_dir
+        self.addCleanup(setattr, archive, "LIVE", old_live)
+        self.addCleanup(setattr, agent, "CLAUDE_SESSIONS", old_sessions)
+        self.addCleanup(setattr, ctx, "PROC", old_proc)
+
+        file_opens = [0]
+        proc_scans = [0]
+        real_open = builtins.open
+        real_listdir = os.listdir
+
+        def spy_open(file, *args, **kwargs):
+            if os.fspath(file) == sfile:
+                file_opens[0] += 1
+            return real_open(file, *args, **kwargs)
+
+        def spy_listdir(path="."):
+            if os.fspath(path) == proc_dir:
+                proc_scans[0] += 1
+            return real_listdir(path)
+
+        with patch.object(builtins, "open", spy_open), \
+                patch.object(os, "listdir", spy_listdir), \
+                patch.object(chat, "claude_path", return_value=""), \
+                patch.object(held, "stream_dir", return_value=os.path.join(root, "stream")):
+            with held.snapshot(), ctx.snapshot():
+                chat.observe_names()
+                live.sessions()
+        self.assertEqual(file_opens[0], 1, "sessions/*.json must be parsed once per pass")
+        self.assertLessEqual(proc_scans[0], 1, "/proc must be listed at most once per pass")

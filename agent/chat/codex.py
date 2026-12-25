@@ -20,11 +20,13 @@ a card that opens the agent's thread by its id. Of those calls, the ones of
 the second set of codex's tools for agents are written as the raw records of
 the model alone, and the feed reads them there.
 """
+import collections
 import datetime as dt
 import glob
 import json
 import os
 import shlex
+import threading
 
 import contours
 import held
@@ -248,6 +250,35 @@ TAIL_MARKS = (b"token_count", b"task_started", b"task_complete", b"turn_aborted"
 TURN_ENDS = ("task_complete", "turn_aborted")
 
 
+# Cached context readings keyed by rollout path and file signature.
+_context_cache = collections.OrderedDict()
+_cache_lock = threading.Lock()
+_touched = set()
+MAX_CONTEXTS = 256
+
+
+def _drop(path):
+    with _cache_lock:
+        _context_cache.pop(path, None)
+        _settings.pop(path, None)
+
+
+def begin_pass():
+    """Starts tracking visited codex rollouts for the current pass."""
+    with _cache_lock:
+        _touched.clear()
+
+
+def sweep():
+    """Drops cached codex rollout entries not visited since begin_pass()."""
+    with _cache_lock:
+        for cache in (_context_cache, _settings):
+            for path in list(cache):
+                if path not in _touched:
+                    del cache[path]
+        _touched.clear()
+
+
 def context(path):
     """Returns how full the context of a thread is: tokens, the window and when, from its rollout.
 
@@ -263,9 +294,18 @@ def context(path):
     the tail.
     """
     try:
-        size = os.path.getsize(path)
+        st = os.stat(path)
     except OSError:
+        _drop(path)
         return None
+    sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    with _cache_lock:
+        hit = _context_cache.get(path)
+        if hit and hit[0] == sig:
+            _context_cache.move_to_end(path)
+            _touched.add(path)
+            return dict(hit[1])
+    size = st.st_size
     for back in TAIL_STEPS + (size,):
         start = max(0, size - back)
         out = {"tokens": 0, "limit": 0, "at": "", "model": "", "effort": "", "turn": ""}
@@ -280,12 +320,19 @@ def context(path):
                         continue
                     _take(raw, out)
         except OSError:
+            _drop(path)
             return None
         if out["at"] or start == 0:
             break
     if not out["model"] and start:
-        out["model"], out["effort"] = _settings_before(path, start, size)
+        out["model"], out["effort"] = _settings_before(path, start, st)
     out["busy"] = out.pop("turn") == "on"
+    with _cache_lock:
+        _context_cache[path] = (sig, dict(out))
+        _context_cache.move_to_end(path)
+        _touched.add(path)
+        while len(_context_cache) > MAX_CONTEXTS:
+            _context_cache.popitem(last=False)
     return out
 
 
@@ -300,16 +347,18 @@ MAX_SETTINGS = 256
 SETTINGS_MARK = b"turn_context"
 
 
-def _settings_before(path, end, size):
+def _settings_before(path, end, st):
     """Returns the model and the effort of the last turn_context that starts before end, read on from the last look.
 
-    A rollout shorter than the place the look stopped at is another file,
-    read from its start. A line not written whole yet is read at the next
+    A rollout replaced or shorter than the place the look stopped at is another
+    file, read from its start. A line not written whole yet is read at the next
     look.
     """
-    known = _settings.get(path)
-    if known is None or known["pos"] > size:
-        known = {"pos": 0, "model": "", "effort": ""}
+    file_id = (st.st_dev, st.st_ino)
+    with _cache_lock:
+        known = _settings.get(path)
+    if known is None or known.get("id") != file_id or known["pos"] > st.st_size:
+        known = {"id": file_id, "pos": 0, "model": "", "effort": ""}
     if known["pos"] < end:
         known = dict(known)
         try:
@@ -325,9 +374,10 @@ def _settings_before(path, end, size):
                         break
         except OSError:
             return "", ""
-        if path not in _settings and len(_settings) >= MAX_SETTINGS:
-            _settings.clear()
-        _settings[path] = known
+        with _cache_lock:
+            if path not in _settings and len(_settings) >= MAX_SETTINGS:
+                _settings.clear()
+            _settings[path] = known
     return known["model"], known["effort"]
 
 
@@ -955,11 +1005,13 @@ def crew(path, known=None):
     parent — is passed by.
     """
     try:
-        size = os.path.getsize(path)
+        st = os.stat(path)
     except OSError:
         return known
-    if known is None or known["pos"] > size:
-        known = {"pos": 0, "agents": {}, RAW_CALLS: {}, OWN: own(path).get(OWN, ""), "asked": None}
+    file_id = (st.st_dev, st.st_ino)
+    size = st.st_size
+    if known is None or known.get("id") != file_id or known["pos"] > size:
+        known = {"id": file_id, "pos": 0, "agents": {}, RAW_CALLS: {}, OWN: own(path).get(OWN, ""), "asked": None}
     if known["pos"] == size:
         return known
     known = {**known, "agents": dict(known["agents"]), RAW_CALLS: dict(known[RAW_CALLS])}

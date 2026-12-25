@@ -1,5 +1,4 @@
 """Live sessions: where their files are, what they are busy with and what goes into the snapshot."""
-import json
 import os
 import socket
 
@@ -69,21 +68,15 @@ def session_files():
     roles, pins, accounts, opened keys and resource readings follow /clear
     even when claude does not rewrite sessions/<pid>.json.
     """
+    sources = tuple(sessions_sources())
+    cache = ctx.pass_cache()
+    key = ("session_files", sources)
+    if cache is not None and key in cache:
+        return cache[key]
     holders = held.claude_by_pid()
     out = []
-    for profile, config_dir, root in sessions_sources():
-        try:
-            names = os.listdir(root)
-        except OSError:
-            continue
-        for name in names:
-            if not name.endswith(".json"):
-                continue
-            try:
-                with open(os.path.join(root, name)) as f:
-                    data = json.load(f)
-            except (OSError, json.JSONDecodeError):
-                continue
+    for profile, config_dir, root in sources:
+        for _, data in archive.live_entries(root):
             if _alive(data) and data.get("kind") != "bg":
                 hold = holders.get(data.get("pid"))
                 if hold is not None and isinstance(hold.get("sessionId"), str) and hold["sessionId"]:
@@ -93,6 +86,8 @@ def session_files():
                 out.append((contours.contour_of(own), own, data))
             else:
                 out.append((profile, config_dir, data))
+    if cache is not None:
+        cache[key] = out
     return out
 
 
@@ -323,11 +318,12 @@ def permission_of(s, hold, state):
 
 def sessions():
     """Returns the live sessions for the snapshot."""
-    with held.snapshot():
+    with held.snapshot(), ctx.snapshot():
         return _collect_sessions()
 
 
 def _collect_sessions():
+    ctx.begin_pass()
     try:
         data = ctx.sessions()
     except Exception as e:  # noqa: BLE001
@@ -516,6 +512,7 @@ def _collect_sessions():
             row["res"] = readings[sid]
     data["sessions"].extend(agy_rows)
     data["sessions"].extend(data.pop("agy", None) or [])
+    ctx.sweep_caches()
     # The service finds the project of a session by its directory and does
     # not see the disk. A worktree kept beside its repository may lie under a
     # directory the walk of the projects stops at, so the repository a session

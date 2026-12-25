@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Context fill of live sessions."""
+import contextlib
 import datetime as dt
 import glob
 import json
 import os
 import re
+import threading
 
 import agy_archive
 import agy_state
@@ -18,6 +20,7 @@ import held
 import models
 import pins
 import roles
+import sesstate
 from chat import agy as agy_chat, codex
 from sesstate import ordered_agents
 from sesstate.background import ACTIVE
@@ -48,23 +51,55 @@ PROC = "/proc"
 # in, by its name; launcher.ParentEnv.
 PARENT_VAR = "AACP_PARENT"
 
+_scan = threading.local()
+
+
+def pass_cache():
+    """Returns the per-pass lookup cache dict when inside snapshot(), or None."""
+    return getattr(_scan, "data", None)
+
+
+@contextlib.contextmanager
+def snapshot():
+    """Shares session files, /proc scans and process stats across one collection pass."""
+    if getattr(_scan, "data", None) is not None:
+        yield
+        return
+    _scan.data = {}
+    try:
+        with archive.live_snapshot():
+            yield
+    finally:
+        _scan.data = None
+
+
+def _proc_stat(pid):
+    """Returns (ppid, start_ticks) from /proc/<pid>/stat, cached for the current pass."""
+    cache = pass_cache()
+    key = ("stat", PROC, pid)
+    if cache is not None and key in cache:
+        return cache[key]
+    try:
+        with open(f"{PROC}/{pid}/stat") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        parsed = (int(fields[1]), fields[19])
+    except (OSError, IndexError, ValueError):
+        parsed = None
+    if cache is not None:
+        cache[key] = parsed
+    return parsed
+
 
 def proc_start(pid):
     """Returns the start time of a process in ticks, from /proc/<pid>/stat."""
-    try:
-        with open(f"{PROC}/{pid}/stat") as f:
-            return f.read().rsplit(")", 1)[1].split()[19]
-    except (OSError, IndexError):
-        return None
+    info = _proc_stat(pid)
+    return info[1] if info is not None else None
 
 
 def parent_pid(pid):
     """Returns the parent of a process, or None when it is gone."""
-    try:
-        with open(f"{PROC}/{pid}/stat") as f:
-            return int(f.read().rsplit(")", 1)[1].split()[1])
-    except (OSError, IndexError, ValueError):
-        return None
+    info = _proc_stat(pid)
+    return info[0] if info is not None else None
 
 
 def proc_args(pid):
@@ -181,14 +216,22 @@ def _oneshot(pid, sid=None):
 
 def _boot_time():
     """Returns when the machine was booted, in epoch seconds, or None when it is not told."""
+    cache = pass_cache()
+    key = ("btime", PROC)
+    if cache is not None and key in cache:
+        return cache[key]
+    boot = None
     try:
         with open(f"{PROC}/stat") as f:
             for row in f:
                 if row.startswith("btime "):
-                    return float(row.split()[1])
+                    boot = float(row.split()[1])
+                    break
     except (OSError, IndexError, ValueError):
-        return None
-    return None
+        boot = None
+    if cache is not None:
+        cache[key] = boot
+    return boot
 
 
 def started_at(pid):
@@ -222,39 +265,29 @@ def live_sessions():
 def _live_sessions():
     holders = held.claude_by_pid()
     out = []
-    files = []
     for root in archive.live_dirs():
-        try:
-            files.extend(glob.glob(os.path.join(root, "*.json")))
-        except OSError:
-            continue
-    for path in sorted(files):
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            continue
-        pid, sid, cwd = data.get("pid"), data.get("sessionId"), data.get("cwd") or ""
-        if not pid or not sid or not cwd:
-            continue
-        start = proc_start(pid)
-        if start is None or (data.get("procStart") and str(data["procStart"]) != start):
-            continue
-        hold = holders.get(pid)
-        if hold is not None and isinstance(hold.get("sessionId"), str) and hold["sessionId"]:
-            sid = hold["sessionId"]
-        if _oneshot(pid, sid) or data.get("kind") not in (None, "", "interactive", "bg"):
-            continue
-        name = data.get("name") or os.path.basename(cwd.rstrip("/")) or cwd
-        out.append({
-            "name": name, "sessionId": sid, "cwd": cwd, "pid": pid,
-            "transcript": chat.claude_path(sid),
-            "procStartedAt": started_at(pid),
-            # The catalogue of a background session is its account's.
-            **({"transport": "bg", "configDir": own_config(data, os.path.dirname(os.path.dirname(path)),
-                                                           os.path.dirname(path))}
-               if data.get("kind") == "bg" else {}),
-        })
+        for path, data in archive.live_entries(root):
+            pid, sid, cwd = data.get("pid"), data.get("sessionId"), data.get("cwd") or ""
+            if not pid or not sid or not cwd:
+                continue
+            start = proc_start(pid)
+            if start is None or (data.get("procStart") and str(data["procStart"]) != start):
+                continue
+            hold = holders.get(pid)
+            if hold is not None and isinstance(hold.get("sessionId"), str) and hold["sessionId"]:
+                sid = hold["sessionId"]
+            if _oneshot(pid, sid) or data.get("kind") not in (None, "", "interactive", "bg"):
+                continue
+            name = data.get("name") or os.path.basename(cwd.rstrip("/")) or cwd
+            out.append({
+                "name": name, "sessionId": sid, "cwd": cwd, "pid": pid,
+                "transcript": chat.claude_path(sid),
+                "procStartedAt": started_at(pid),
+                # The catalogue of a background session is its account's.
+                **({"transport": "bg", "configDir": own_config(data, os.path.dirname(os.path.dirname(path)),
+                                                               os.path.dirname(path))}
+                   if data.get("kind") == "bg" else {}),
+            })
     return out
 
 
@@ -313,7 +346,7 @@ def _mode(found):
 
 def _row(live):
     transcript = live["transcript"]
-    found = archive.scan(transcript) if transcript else {}
+    found = sesstate.SHARED.scan(transcript) if transcript else {}
     model, effort = _model_and_effort(found, live["sessionId"])
     limit, known = archive.limit_for(model)
     started = found.get("startedAt") or _iso(live["procStartedAt"])
@@ -555,6 +588,7 @@ def codex_sessions(held_by=None):
 # What the rollouts of codex threads say of the agents they started, by the
 # rollout: read on at every look, as a claude transcript is for its agents.
 _crews = {}
+_crews_touched = set()
 MAX_CREWS = 256
 
 # How the panel says an agent of a codex thread stands, by the word codex says
@@ -604,6 +638,26 @@ CREW_IDLE = "idle"
 # Where the rollout of an agent's own thread lies, by the thread: found once,
 # since a rollout does not move.
 _agent_rollouts = {}
+_agent_rollouts_touched = set()
+
+
+def begin_pass():
+    """Marks the start of a collection pass so unvisited caches can be pruned at the end."""
+    _crews_touched.clear()
+    _agent_rollouts_touched.clear()
+    codex.begin_pass()
+    agy_chat.begin_pass()
+
+
+def sweep_caches():
+    """Drops cached codex and agy entries not visited since begin_pass()."""
+    for cache, keep in ((_crews, _crews_touched), (_agent_rollouts, _agent_rollouts_touched)):
+        for key in list(cache):
+            if key not in keep:
+                del cache[key]
+        keep.clear()
+    codex.sweep()
+    agy_chat.sweep()
 
 
 def _agent_rollout(parent, agent):
@@ -616,6 +670,7 @@ def _agent_rollout(parent, agent):
     """
     known = _agent_rollouts.get(agent["id"])
     if known:
+        _agent_rollouts_touched.add(agent["id"])
         return known
     sessions = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(parent))))
     try:
@@ -630,6 +685,7 @@ def _agent_rollout(parent, agent):
             if len(_agent_rollouts) >= MAX_CREWS:
                 _agent_rollouts.clear()
             _agent_rollouts[agent["id"]] = found[-1]
+            _agent_rollouts_touched.add(agent["id"])
             return found[-1]
     return ""
 
@@ -644,6 +700,7 @@ def _crew(path):
     if path not in _crews and len(_crews) >= MAX_CREWS:
         _crews.clear()
     _crews[path] = found
+    _crews_touched.add(path)
     return found
 
 
@@ -897,6 +954,26 @@ def _codex_process(pid, followed):
     return out
 
 
+def _pids_by_comm():
+    """Walks PROC once per pass and groups numeric pids for codex and agy."""
+    cache = pass_cache()
+    key = ("proc_comms", PROC)
+    if cache is not None and key in cache:
+        return cache[key]
+    grouped = {CODEX: [], AGY: []}
+    try:
+        pids = sorted(int(name) for name in os.listdir(PROC) if name.isdigit())
+    except OSError:
+        pids = []
+    for pid in pids:
+        comm = _comm(pid)
+        if comm in grouped:
+            grouped[comm].append(pid)
+    if cache is not None:
+        cache[key] = grouped
+    return grouped
+
+
 def codex_processes():
     """Returns the live codex processes of the user whose threads no executor follows, one for each such thread.
 
@@ -906,12 +983,8 @@ def codex_processes():
     is a run of codex exec or a thread of codex as an MCP server, and the
     claude session and the role it was started with.
     """
-    try:
-        pids = [int(name) for name in os.listdir(PROC) if name.isdigit()]
-    except OSError:
-        return []
     followed = {data.get("sessionId") for data in held.codex_threads()}
-    return [found for pid in sorted(pids) for found in _codex_process(pid, followed)]
+    return [found for pid in _pids_by_comm()[CODEX] for found in _codex_process(pid, followed)]
 
 
 def _driven(proc):
@@ -1048,27 +1121,12 @@ def _with_context(agent, found, model=""):
 # How a run of codex exec that is over stands among the agents.
 CODEX_DONE = "done"
 
-# What the rollouts of runs that are over say of their context, by the size
-# and the time of the file: a run that is over writes no more, and a session
-# lists dozens of them on every reading of its state.
-_contexts = {}
+# Cache cap for looked-up conversation names.
 MAX_CONTEXTS = 512
 
 
 def _context_over(path):
-    try:
-        st = os.stat(path)
-    except OSError:
-        return {}
-    key = (st.st_size, st.st_mtime_ns)
-    hit = _contexts.get(path)
-    if hit and hit[0] == key:
-        return hit[1]
-    found = codex.context(path) or {}
-    if len(_contexts) >= MAX_CONTEXTS:
-        _contexts.clear()
-    _contexts[path] = (key, found)
-    return found
+    return codex.context(path) or {}
 
 
 def codex_run_over(run):
@@ -1418,16 +1476,18 @@ def agy_tmux_processes():
     """Returns panel-launched interactive agy sessions running in tmux."""
     if not contours.served(AGY):
         return []
-    try:
-        pids = [int(name) for name in os.listdir(PROC) if name.isdigit()]
-    except OSError:
-        return []
+    cache = pass_cache()
+    key = ("agy_tmux", PROC)
+    if cache is not None and key in cache:
+        return cache[key]
     held_pids = {d.get("pid") for d in held.agy_sessions() if isinstance(d.get("pid"), int)}
     out = []
-    for pid in sorted(pids):
+    for pid in _pids_by_comm()[AGY]:
         found = _agy_panel_tmux_proc(pid, held_pids)
         if found is not None:
             out.append(found)
+    if cache is not None:
+        cache[key] = out
     return out
 
 
@@ -1642,10 +1702,6 @@ def agy_processes():
     """Returns external agy conversations of the current user not held by any live holder or panel tmux."""
     if not contours.served(AGY):
         return []
-    try:
-        pids = [int(name) for name in os.listdir(PROC) if name.isdigit()]
-    except OSError:
-        return []
     live_held = held.agy_sessions()
     held_pids = {d.get("pid") for d in live_held if isinstance(d.get("pid"), int)}
     held_sids = {d.get("sessionId") for d in live_held if isinstance(d.get("sessionId"), str)}
@@ -1653,7 +1709,7 @@ def agy_processes():
         held_pids.add(proc["pid"])
         if proc["sessionId"]:
             held_sids.add(proc["sessionId"])
-    return [found for pid in sorted(pids) for found in _agy_process(pid, held_pids, held_sids)]
+    return [found for pid in _pids_by_comm()[AGY] for found in _agy_process(pid, held_pids, held_sids)]
 
 
 def live_agy_transcript(sid, contour=None):
@@ -1732,22 +1788,23 @@ def sessions():
     state to take off, and the rest are rows of their own under codex. External
     agy processes no holder keeps go under agy as read-only outside rows.
     """
-    lives = live_sessions()
-    owners = {live["pid"]: {"session": live["name"], "sessionId": live["sessionId"]}
-              for live in lives if live.get("pid")}
-    procs = codex_live(lives)
-    runs = codex_runs(procs)
-    agy_procs = agy_processes()
-    rows = []
-    for live in lives:
-        row = _row(live)
-        row.update(lineage(live.get("pid"), owners))
-        if live.get("transport") == "bg":
-            row.update(claude_bg.row(live))
-        if runs.get(live["sessionId"]):
-            row["codexRuns"] = runs[live["sessionId"]]
-        rows.append(row)
-    rows.sort(key=lambda r: -r["pct"])
-    return {"sessions": rows, "notes": [], "codex": codex_own_rows(procs),
-            "agy": agy_own_rows(agy_procs, owners),
-            "accountRuns": codex_account_runs(procs)}
+    with snapshot():
+        lives = live_sessions()
+        owners = {live["pid"]: {"session": live["name"], "sessionId": live["sessionId"]}
+                  for live in lives if live.get("pid")}
+        procs = codex_live(lives)
+        runs = codex_runs(procs)
+        agy_procs = agy_processes()
+        rows = []
+        for live in lives:
+            row = _row(live)
+            row.update(lineage(live.get("pid"), owners))
+            if live.get("transport") == "bg":
+                row.update(claude_bg.row(live))
+            if runs.get(live["sessionId"]):
+                row["codexRuns"] = runs[live["sessionId"]]
+            rows.append(row)
+        rows.sort(key=lambda r: -r["pct"])
+        return {"sessions": rows, "notes": [], "codex": codex_own_rows(procs),
+                "agy": agy_own_rows(agy_procs, owners),
+                "accountRuns": codex_account_runs(procs)}

@@ -1,9 +1,11 @@
 """State of a claude session: background commands, subagents, artifacts, sent files."""
 
+import collections
 import json
 import os
 import threading
 
+import archive
 import contours
 
 from .artifacts import (ARTIFACT_PUBLISH, ARTIFACT_URL_RE, DOC_EXT,  # noqa: F401
@@ -79,53 +81,78 @@ def _let_go_before_birth(state):
     calls.older_than(state, _stamp(state.born) if state.born else "")
 
 
-def read(path, state=None, size=None, born=None):
-    """Returns the state of a transcript, reading a ready state on from its position.
-
-    Born is when the process of the session started, in epoch seconds: the
-    subagents spawned and the background work started before it died with
-    the process that ran them.
-    """
-    if size is None:
-        size = os.path.getsize(path)
-    if state is None or state.pos > size:
-        state = State()
-    if born:
-        state.born = born
-    if state.pos < size:
-        _read_talk(state, path, size)
-    # The transcripts of the subagents are read whether the session's own grew
-    # or not: a session waiting for its agents writes nothing while they start
-    # and finish the work it is waiting for.
-    _read_subs(state, path)
-    if state.bg:
-        background.fill(state, background_meta(path))
-    workflows.fill(state, path)
-    _let_go_before_birth(state)
-    return state
+MAX_STATES = 256
+EDGE_BYTES = 1024
 
 
-def _read_talk(state, path, size):
-    """Reads the transcript of the session on from where the last pass stopped."""
-    with open(path, encoding="utf-8", errors="replace") as f:
+def _head_edge_match(f, pos, head, edge):
+    """Checks whether the file prefix and the bytes ending at pos still match the cached read."""
+    if pos == 0:
+        return True
+    f.seek(0)
+    if f.read(len(head)) != head:
+        return False
+    f.seek(pos - len(edge))
+    return f.read(len(edge)) == edge
+
+
+def _advance_talk(state, path, st):
+    """Reads completed transcript lines from the last byte offset, resetting on replacement or rewrite."""
+    sig = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+    if state is not None and state.sig == sig:
+        return state
+    with open(path, "rb") as f:
+        fst = os.fstat(f.fileno())
+        if (state is None or state.sig is None
+                or state.sig[:2] != (fst.st_dev, fst.st_ino)
+                or fst.st_size < state.pos
+                or (fst.st_size == state.pos and state.sig[3] != fst.st_mtime_ns)
+                or not _head_edge_match(f, state.pos, state.head, state.edge)):
+            state = State()
         f.seek(state.pos)
-        for line in f:
-            if not line.endswith("\n"):
+        state.scan_tail = None
+        trailing = 0
+        advanced = False
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                trailing = len(raw)
+                text = raw.decode("utf-8", "replace").strip()
+                if text:
+                    try:
+                        record = json.loads(text)
+                    except ValueError:
+                        record = None
+                    if isinstance(record, dict):
+                        tail_scan = dict(state.scan)
+                        archive.take_record(tail_scan, record, with_prompts=False)
+                        state.scan_tail = tail_scan
                 break
-            state.pos += len(line.encode("utf-8"))
+            if state.pos < EDGE_BYTES:
+                state.head += raw[:EDGE_BYTES - state.pos]
+            state.edge = (state.edge + raw)[-EDGE_BYTES:]
+            state.pos += len(raw)
+            advanced = True
+            line = raw.decode("utf-8", "replace")
             try:
                 record = json.loads(line)
             except ValueError:
                 continue
             if not isinstance(record, dict):
                 continue
+            archive.take_record(state.scan, record, with_prompts=False)
             _mark_reported(state, record)
             _drop_terminated(state, record)
             try:
                 _feed_record(state, record, line)
             except (AttributeError, TypeError, ValueError):
                 continue
+    state.sig = (fst.st_dev, fst.st_ino, state.pos + trailing, fst.st_mtime_ns)
+    if advanced:
+        state.talk_dirty = True
+    return state
 
+
+def _refresh_agents(state, path):
     names = team_names(path)
     if names is not None:
         for gone in [name for name in state.agents if name not in names]:
@@ -146,6 +173,31 @@ def _read_talk(state, path, size):
         agent["limitKnown"] = known["limitKnown"]
         if known["text"]:
             agent["text"] = known["text"]
+
+
+def read(path, state=None, size=None, born=None, _stat=None):
+    """Returns the state of a transcript, reading a ready state on from its position.
+
+    Born is when the process of the session started, in epoch seconds: the
+    subagents spawned and the background work started before it died with
+    the process that ran them.
+    """
+    st = _stat if _stat is not None else os.stat(path)
+    state = _advance_talk(state, path, st)
+    if born:
+        state.born = born
+    if state.talk_dirty:
+        _refresh_agents(state, path)
+        state.talk_dirty = False
+    # The transcripts of the subagents are read whether the session's own grew
+    # or not: a session waiting for its agents writes nothing while they start
+    # and finish the work it is waiting for.
+    _read_subs(state, path)
+    if state.bg:
+        background.fill(state, background_meta(path))
+    workflows.fill(state, path)
+    _let_go_before_birth(state)
+    return state
 
 
 def _read_subs(state, path):
@@ -188,18 +240,39 @@ class Cache:
     """Parsed states of live sessions, keyed by transcript path."""
 
     def __init__(self):
-        self._states = {}
+        self._states = collections.OrderedDict()
         self._lock = threading.Lock()
 
-    def state(self, path, born=None):
+    def _put(self, path, state):
+        self._states[path] = state
+        self._states.move_to_end(path)
+        while len(self._states) > MAX_STATES:
+            self._states.popitem(last=False)
+
+    def _load(self, path, full=False, born=None):
         try:
-            size = os.path.getsize(path)
+            st = os.stat(path)
         except OSError:
+            with self._lock:
+                self._states.pop(path, None)
             return None
         with self._lock:
-            state = read(path, self._states.get(path), size, born)
-            self._states[path] = state
+            try:
+                state = (read(path, self._states.get(path), born=born, _stat=st)
+                         if full else _advance_talk(self._states.get(path), path, st))
+            except OSError:
+                self._states.pop(path, None)
+                return None
+            self._put(path, state)
             return state
+
+    def scan(self, path):
+        """Returns the transcript context summary, advancing only over new bytes."""
+        state = self._load(path)
+        return state.summary() if state is not None else {}
+
+    def state(self, path, born=None):
+        return self._load(path, full=True, born=born)
 
     def of(self, path):
         """Returns the state for the panel, or None when there is no transcript."""

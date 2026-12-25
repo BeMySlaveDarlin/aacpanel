@@ -200,6 +200,25 @@ class Forecast(unittest.TestCase):
                 window = self.readings([(NOW - 1200, 10), (NOW - 600, 20), (NOW, 30)], reset=reset)
                 self.assertNotIn("forecast", window)
 
+    def test_unchanged_history_is_not_rewritten(self):
+        self.claude(NOW, 20)
+        self.collect(NOW)
+        replaces = []
+        real_replace = os.replace
+
+        def spy(src, dst):
+            replaces.append(dst)
+            return real_replace(src, dst)
+
+        with patch("collect.forecast.os.replace", spy):
+            self.collect(NOW)
+        self.assertEqual(replaces, [], "unchanged limits-history.json must not be rewritten")
+
+        self.claude(NOW + 60, 25)
+        with patch("collect.forecast.os.replace", spy):
+            self.collect(NOW + 60)
+        self.assertEqual(replaces, [self.history])
+
 
 class AccountLimits(unittest.TestCase):
     """The limits of the homes of accounts in the working contours of the panel's root."""

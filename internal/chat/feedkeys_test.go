@@ -63,6 +63,8 @@ var notTheFeed = map[string]string{
 	"codex.py:_take":            "how full the context of a codex thread is, for its row in the snapshot",
 	"codex.py:_settings_before": "the model a codex thread last named before the tail of its rollout, for its row in the snapshot",
 
+	"agy.py:_present_context":         "how full the context of an agy conversation is, for its row in the snapshot",
+	"agy.py:_cached":                  "the readings of agy transcripts kept between passes, by the path",
 	"agy.py:reader":                   "the initial state a reader of an agy transcript starts with",
 	"agy.py:_cutoff:state":            "the reader state keeping pending agy tool calls",
 	"agy.py:_parse_ask_answers":       "temporary slot maps while parsing ask_question answers into an asked card",

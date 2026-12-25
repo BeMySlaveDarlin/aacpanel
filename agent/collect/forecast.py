@@ -23,10 +23,19 @@ class History:
         self.path = path
         self.now = now
         self.windows = {}
+        self._loaded = None
         try:
             with open(path, encoding="utf-8") as f:
-                rows = json.load(f)
-        except (OSError, ValueError):
+                raw = f.read()
+        except OSError:
+            return
+        except ValueError:
+            self._loaded = ""
+            return
+        self._loaded = raw
+        try:
+            rows = json.loads(raw)
+        except ValueError:
             return
         if not isinstance(rows, list):
             return
@@ -90,8 +99,12 @@ class History:
         window["forecast"] = forecast
 
     def save(self):
+        payload = json.dumps([{"key": list(key), **entry} for key, entry in self.windows.items()])
+        if payload == self._loaded or (self._loaded is None and not self.windows):
+            return
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump([{"key": key, **entry} for key, entry in self.windows.items()], f)
+            f.write(payload)
         os.replace(tmp, self.path)
+        self._loaded = payload

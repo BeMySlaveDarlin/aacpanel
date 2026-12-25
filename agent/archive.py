@@ -1,5 +1,6 @@
 """Archive of sessions: claude's conversations straight from the transcripts, codex's threads and agy's conversations beside them."""
 
+import contextlib
 import datetime
 import glob
 import json
@@ -16,6 +17,47 @@ import paths
 
 PROJECTS = os.environ.get("AACP_CLAUDE_PROJECTS")
 LIVE = os.environ.get("AACP_CLAUDE_SESSIONS")
+_live_cache = threading.local()
+
+
+@contextlib.contextmanager
+def live_snapshot():
+    """Caches parsed session JSON files per directory for one pass."""
+    if getattr(_live_cache, "dirs", None) is not None:
+        yield
+        return
+    _live_cache.dirs = {}
+    try:
+        yield
+    finally:
+        _live_cache.dirs = None
+
+
+def live_entries(root):
+    """Returns sorted (path, data) pairs for JSON files in root, cached during live_snapshot()."""
+    key = os.path.normpath(root)
+    dirs = getattr(_live_cache, "dirs", None)
+    if dirs is not None and key in dirs:
+        return dirs[key]
+    out = []
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        names = []
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(root, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict):
+            out.append((path, data))
+    if dirs is not None:
+        dirs[key] = out
+    return out
 
 
 def profile_dirs():
@@ -195,23 +237,19 @@ class Index:
 
     def observe(self):
         """Remembers the names of live sessions while they are alive."""
-        for path in self.live_files():
-            try:
-                with open(path, encoding="utf-8") as f:
-                    data = json.load(f)
-            except (OSError, ValueError):
-                continue
-            sid, name = data.get("sessionId"), data.get("name")
-            if not sid or not isinstance(name, str) or not name:
-                continue
-            if name.startswith("tmp-"):
-                continue
-            if daemon_helper(data):
-                continue
-            with self.lock:
-                if self.names.get(sid) != name:
-                    self.names[sid] = name
-                    self.dirty = True
+        for root in live_dirs():
+            for _, data in live_entries(root):
+                sid, name = data.get("sessionId"), data.get("name")
+                if not sid or not isinstance(name, str) or not name:
+                    continue
+                if name.startswith("tmp-"):
+                    continue
+                if daemon_helper(data):
+                    continue
+                with self.lock:
+                    if self.names.get(sid) != name:
+                        self.names[sid] = name
+                        self.dirty = True
         for data in held.agy_sessions():
             sid, name = data.get("sessionId"), data.get("name")
             if not sid or not isinstance(name, str) or not name or name.startswith("tmp-"):
@@ -572,16 +610,69 @@ def prompt_of(record):
     return text if len(text) <= PROMPT_MAX else text[:PROMPT_MAX - 1].rstrip() + "…"
 
 
-def scan(path):
-    """Returns everything the archive card needs, in one pass over the transcript."""
+def empty_scan(with_prompts=True):
+    """Returns an empty transcript summary dict."""
     out = {
         "cwd": "", "model": "", "effort": "", "mode": "",
         "startedAt": "", "lastAt": "", "lastRequestAt": "", "lastTurnAt": "",
         "tokens": 0, "tokensMax": 0, "tokensIn": 0, "tokensOut": 0,
         "messages": 0, "compacts": 0,
         "stale": False,
-        "prompts": [],
     }
+    if with_prompts:
+        out["prompts"] = []
+    return out
+
+
+def take_record(out, record, with_prompts=True):
+    """Folds one parsed transcript record into a summary dict from empty_scan()."""
+    stamp = record.get("timestamp")
+    if stamp:
+        if not out["startedAt"]:
+            out["startedAt"] = stamp
+        out["lastAt"] = stamp
+    if not out["cwd"] and record.get("cwd"):
+        out["cwd"] = record["cwd"]
+    if record.get("isCompactSummary"):
+        out["compacts"] += 1
+        out["stale"] = out["tokens"] > 0
+    if record.get("type") in ("user", "assistant"):
+        out["messages"] += 1
+    if with_prompts:
+        said = prompt_of(record)
+        if said:
+            out["prompts"] = (out["prompts"] + [said])[-PROMPTS_KEPT:]
+    out["effort"] = record.get("effort") or out["effort"]
+    out["mode"] = record.get("permissionMode") or out["mode"]
+    message = record.get("message") or {}
+    content = message.get("content")
+    # Tool results and compact summaries continue the current turn;
+    # messages, including panel instructions and pictures, start one.
+    if (record.get("type") == "user" and not record.get("isMeta")
+            and not record.get("isCompactSummary")
+            and (isinstance(content, str) and content.strip()
+                 or isinstance(content, list) and any(
+                     isinstance(b, dict) and b.get("type") in ("text", "image") for b in content)
+                 and not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content))):
+        out["lastTurnAt"] = stamp or out["lastTurnAt"]
+    usage = message.get("usage")
+    if not usage or message.get("model") == "<synthetic>":
+        return
+    total = (usage.get("input_tokens", 0)
+             + usage.get("cache_creation_input_tokens", 0)
+             + usage.get("cache_read_input_tokens", 0))
+    out["tokens"] = total
+    out["tokensMax"] = max(out["tokensMax"], total)
+    out["tokensIn"] += total
+    out["tokensOut"] += usage.get("output_tokens", 0)
+    out["lastRequestAt"] = stamp or out["lastRequestAt"]
+    out["model"] = message.get("model") or out["model"]
+    out["stale"] = False
+
+
+def scan(path):
+    """Returns everything the archive card needs, in one pass over the transcript."""
+    out = empty_scan(with_prompts=True)
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             line = line.strip()
@@ -593,47 +684,7 @@ def scan(path):
                 continue
             if not isinstance(record, dict):
                 continue
-            stamp = record.get("timestamp")
-            if stamp:
-                if not out["startedAt"]:
-                    out["startedAt"] = stamp
-                out["lastAt"] = stamp
-            if not out["cwd"] and record.get("cwd"):
-                out["cwd"] = record["cwd"]
-            if record.get("isCompactSummary"):
-                out["compacts"] += 1
-                out["stale"] = out["tokens"] > 0
-            if record.get("type") in ("user", "assistant"):
-                out["messages"] += 1
-            said = prompt_of(record)
-            if said:
-                out["prompts"] = (out["prompts"] + [said])[-PROMPTS_KEPT:]
-            out["effort"] = record.get("effort") or out["effort"]
-            out["mode"] = record.get("permissionMode") or out["mode"]
-            message = record.get("message") or {}
-            content = message.get("content")
-            # Tool results and compact summaries continue the current turn;
-            # messages, including panel instructions and pictures, start one.
-            if (record.get("type") == "user" and not record.get("isMeta")
-                    and not record.get("isCompactSummary")
-                    and (isinstance(content, str) and content.strip()
-                         or isinstance(content, list) and any(
-                             isinstance(b, dict) and b.get("type") in ("text", "image") for b in content)
-                         and not any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content))):
-                out["lastTurnAt"] = stamp or out["lastTurnAt"]
-            usage = message.get("usage")
-            if not usage or message.get("model") == "<synthetic>":
-                continue
-            total = (usage.get("input_tokens", 0)
-                     + usage.get("cache_creation_input_tokens", 0)
-                     + usage.get("cache_read_input_tokens", 0))
-            out["tokens"] = total
-            out["tokensMax"] = max(out["tokensMax"], total)
-            out["tokensIn"] += total
-            out["tokensOut"] += usage.get("output_tokens", 0)
-            out["lastRequestAt"] = stamp or out["lastRequestAt"]
-            out["model"] = message.get("model") or out["model"]
-            out["stale"] = False
+            take_record(out, record, with_prompts=True)
     return out
 
 

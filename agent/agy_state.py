@@ -66,8 +66,6 @@ _STEP_STATUS = {
     "failed": "dropped",
 }
 
-_SUB_CONTEXT_CACHE = {}
-_SUB_CONTEXT_LOCK = threading.Lock()
 MAX_SUB_CONTEXTS = 512
 
 
@@ -124,24 +122,8 @@ def _sub_transcript_path(parent_path, sub_id, log_uri):
 
 
 def _sub_context(path):
-    """Reads a subagent's transcript context cached by (size, mtime)."""
-    if not path:
-        return None
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    key = (st.st_size, st.st_mtime_ns)
-    with _SUB_CONTEXT_LOCK:
-        hit = _SUB_CONTEXT_CACHE.get(path)
-        if hit and hit[0] == key:
-            return hit[1]
-    found = agy.context(path)
-    with _SUB_CONTEXT_LOCK:
-        if len(_SUB_CONTEXT_CACHE) >= MAX_SUB_CONTEXTS:
-            _SUB_CONTEXT_CACHE.clear()
-        _SUB_CONTEXT_CACHE[path] = (key, found)
-    return found
+    """Reads a subagent's transcript context via agy's shared cache."""
+    return agy.context(path) if path else None
 
 
 def _prune_done_tasks(tasks, task_seen=None):

@@ -572,5 +572,157 @@ class Lineage(unittest.TestCase):
         self.assertTrue(rows["acme-e8"].get("outside"))
 
 
+class IncrementalRow(unittest.TestCase):
+    """Incremental context scans match full archive.scan across byte appends, replacements and eviction."""
+
+    def setUp(self):
+        self.dir = test_barrier.tmp_path(prefix="ctx-inc-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.models = os.path.join(self.dir, "session-models")
+        self.addCleanup(setattr, ctx, "SESSION_MODELS", ctx.SESSION_MODELS)
+        ctx.SESSION_MODELS = self.models
+        self.cache = sesstate.Cache()
+        self.old_shared = sesstate.SHARED
+        sesstate.SHARED = self.cache
+        self.addCleanup(setattr, sesstate, "SHARED", self.old_shared)
+
+    def live(self, transcript, sid=UUID_A):
+        return {"name": "lab", "sessionId": sid, "cwd": "/opt/x",
+                "transcript": transcript, "procStartedAt": None}
+
+    def ref_row(self, path, sid=UUID_A):
+        saved = sesstate.SHARED
+        sesstate.SHARED = type("_Full", (), {"scan": staticmethod(archive.scan)})()
+        try:
+            return ctx._row(self.live(path, sid))
+        finally:
+            sesstate.SHARED = saved
+
+    def test_byte_by_byte_append_matches_full_scan_at_every_offset(self):
+        records = [
+            {"type": "permission-mode", "permissionMode": "default"},
+            {"type": "user", "timestamp": "2026-08-24T10:00:00Z", "cwd": "/opt/x",
+             "message": {"content": "Start task — café 日本語 🚀"}},
+            {"type": "assistant", "timestamp": "2026-08-24T10:00:01Z", "effort": "high",
+             "message": {"model": "claude-opus-5",
+                         "content": [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}],
+                         "usage": {"input_tokens": 1_000, "cache_creation_input_tokens": 2_000,
+                                   "cache_read_input_tokens": 50_000, "output_tokens": 300}}},
+            {"type": "user", "timestamp": "2026-08-24T10:00:02Z",
+             "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]}},
+            {"type": "assistant", "timestamp": "2026-08-24T10:00:03Z",
+             "message": {"model": "<synthetic>", "usage": usage(9_999),
+                         "content": [{"type": "text", "text": "Overloaded"}]}},
+            {"type": "permission-mode", "permissionMode": "acceptEdits"},
+            {"type": "user", "timestamp": "2026-08-24T10:01:00Z", "isCompactSummary": True,
+             "message": {"content": "summary"}},
+            {"type": "assistant", "timestamp": "2026-08-24T10:02:00Z",
+             "message": {"model": "claude-opus-5",
+                         "usage": {"input_tokens": 500, "cache_creation_input_tokens": 0,
+                                   "cache_read_input_tokens": 12_000, "output_tokens": 150}}},
+        ]
+        raw = "".join(line(r) for r in records).encode("utf-8")
+        path = os.path.join(self.dir, f"{UUID_A}.jsonl")
+        for end in range(1, len(raw) + 1):
+            with open(path, "wb") as f:
+                f.write(raw[:end])
+            # Advance mtime so in-place rewrites of the same size are checked properly.
+            st = os.stat(path)
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+            got = ctx._row(self.live(path))
+            want = self.ref_row(path)
+            self.assertEqual(got, want, f"mismatch at byte offset {end}")
+
+    def test_unchanged_file_hits_cache_without_opening_transcript(self):
+        import builtins
+        from unittest.mock import patch
+        path = os.path.join(self.dir, f"{UUID_A}.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(line({"type": "assistant", "timestamp": "2026-08-24T10:00:00Z",
+                          "message": {"model": "claude-opus-5", "usage": usage(100_000)}}))
+        first = ctx._row(self.live(path))
+        opens = []
+        real_open = builtins.open
+
+        def spy(file, *args, **kwargs):
+            if os.fspath(file) == path:
+                opens.append(file)
+            return real_open(file, *args, **kwargs)
+
+        with patch.object(builtins, "open", spy):
+            second = ctx._row(self.live(path))
+        self.assertEqual(second, first)
+        self.assertEqual(opens, [], "unchanged transcript must be served from cache")
+
+    def test_replace_rewrite_truncate_and_clear_match_full_scan(self):
+        path = os.path.join(self.dir, f"{UUID_A}.jsonl")
+        def dump(target, *records):
+            with open(target, "w", encoding="utf-8") as f:
+                for r in records:
+                    f.write(line(r))
+
+        r1 = {"type": "assistant", "timestamp": "2026-08-24T10:00:00Z",
+              "message": {"model": "claude-opus-5", "usage": usage(111_000)}}
+        r2 = {"type": "assistant", "timestamp": "2026-08-24T10:00:05Z",
+              "message": {"model": "claude-opus-5", "usage": usage(222_000)}}
+        r3 = {"type": "assistant", "timestamp": "2026-08-24T10:00:09Z",
+              "message": {"model": "claude-opus-5", "usage": usage(333_000)}}
+        r4 = {"type": "assistant", "timestamp": "2026-08-24T10:00:12Z",
+              "message": {"model": "claude-opus-5", "usage": usage(444_000)}}
+
+        dump(path, r1, r2)
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+
+        # Atomic replacement with the exact same byte size.
+        tmp = path + ".new"
+        dump(tmp, r3, r4)
+        self.assertEqual(os.path.getsize(tmp), os.path.getsize(path))
+        os.replace(tmp, path)
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+
+        # In-place rewrite with the same inode and same byte size.
+        st = os.stat(path)
+        dump(path, r1, r4)
+        self.assertEqual(os.path.getsize(path), st.st_size)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 10_000_000))
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+
+        # Atomic replacement that keeps head/edge at the old offset and grows,
+        # altering only the middle record (caught solely by dev/ino).
+        pad = "p" * (sesstate.EDGE_BYTES + 64)
+        r1_pad = {**r1, "pad": pad}
+        r3_pad = {**r3, "pad": pad}
+        dump(path, r1_pad, r2, r3_pad)
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+        dump(tmp, r1_pad, r4, r3_pad, r2)
+        self.assertNotEqual(os.stat(tmp).st_ino, os.stat(path).st_ino)
+        os.replace(tmp, path)
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+
+        # In-place rewrite that grows the same inode while changing the prefix.
+        dump(path, r2, r3, r4)
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+
+        # Truncation.
+        dump(path, r1)
+        self.assertEqual(ctx._row(self.live(path)), self.ref_row(path))
+
+        # /clear moves the live session to a new transcript and forgets the old one.
+        path_b = os.path.join(self.dir, f"{UUID_B}.jsonl")
+        dump(path_b, r4)
+        self.assertEqual(ctx._row(self.live(path_b, UUID_B)), self.ref_row(path_b, UUID_B))
+        self.cache.forget({path_b})
+        self.assertEqual(list(self.cache._states), [path_b])
+
+    def test_scan_cache_is_bounded_by_max_states(self):
+        limit = sesstate.MAX_STATES
+        for i in range(limit + 10):
+            p = os.path.join(self.dir, f"s-{i}.jsonl")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(line({"type": "user", "timestamp": "2026-08-24T10:00:00Z", "message": {"content": "hi"}}))
+            self.cache.scan(p)
+        self.assertLessEqual(len(self.cache._states), limit)
+
+
 if __name__ == "__main__":
     unittest.main()

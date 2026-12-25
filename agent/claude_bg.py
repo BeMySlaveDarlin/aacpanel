@@ -6,7 +6,7 @@ import threading
 import time
 
 TIMEOUT = 3
-INTERVAL = float(os.environ.get("AACP_SESSIONS_INTERVAL", "6"))
+INTERVAL = float(os.environ.get("AACP_SESSIONS_INTERVAL", os.environ.get("AACP_INTERVAL", "5")))
 _cache = {}
 _lock = threading.Lock()
 

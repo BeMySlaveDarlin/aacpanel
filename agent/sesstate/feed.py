@@ -4,6 +4,8 @@ import collections
 import os
 import re
 
+import archive
+
 from .artifacts import (ARTIFACT_URL_RE, DOC_TOOLS, SENT_TOOLS, _artifact, _document,
                         _sent, result_text)
 from .limits import MAX_ITEMS, _short
@@ -52,8 +54,18 @@ class State:
         self.heard = ""
         self.cwd = ""
         self.pos = 0
+        self.scan = archive.empty_scan(with_prompts=False)
+        self.scan_tail = None
+        self.sig = None
+        self.head = b""
+        self.edge = b""
+        self.talk_dirty = False
         self.subs = {}
         self.born = None
+
+    def summary(self):
+        """Returns the transcript context summary, including a valid trailing line without a newline."""
+        return dict(self.scan_tail or self.scan)
 
     def snapshot(self):
         """Returns what goes outside: the live first, then the finished, each newest first."""

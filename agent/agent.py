@@ -13,7 +13,7 @@ CLAUDE_SESSIONS = os.environ.get("AACP_CLAUDE_SESSIONS")
 LIMITS_PATH = os.environ.get("AACP_LIMITS")
 SESSION_STATE = sesstate.SHARED
 INTERVAL = float(os.environ.get("AACP_INTERVAL", "5"))
-SESSIONS_EVERY = float(os.environ.get("AACP_SESSIONS_INTERVAL", "6"))
+SESSIONS_EVERY = float(os.environ.get("AACP_SESSIONS_INTERVAL", str(INTERVAL)))
 
 DISK_EVERY = float(os.environ.get("AACP_DISK_SCAN_INTERVAL", "60"))
 
