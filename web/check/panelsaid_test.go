@@ -77,11 +77,10 @@ type panelSaidRun struct {
 	SecretSaved string      `json:"secretSaved"`
 	SecretRaw   string      `json:"secretRaw"`
 	Answers     []struct {
-		N        string `json:"n"`
-		Question string `json:"question"`
-		Answer   string `json:"answer"`
-		Note     string `json:"note"`
-		Faint    bool   `json:"faint"`
+		Question string   `json:"question"`
+		Answers  []string `json:"answers"`
+		Open     string   `json:"open"`
+		Note     string   `json:"note"`
 	} `json:"answers"`
 	BriefRows []string `json:"briefRows"`
 	BriefRaw  string   `json:"briefRaw"`
@@ -363,14 +362,14 @@ func panelBriefOpensItsAnswers(t *testing.T, _ panelSamples, got panelSaidRun) {
 		t.Fatalf("the brief opened %d answers, not seven: %+v", len(got.Answers), got.Answers)
 	}
 	first := got.Answers[0]
-	if first.N != "01" || first.Question != "Where the answer to a brief stands" ||
-		first.Answer != "B · A card where the message stands" || first.Note != "opens on a tap, like a letter" || first.Faint {
+	if first.Question != "01 · Where the answer to a brief stands" ||
+		!reflect.DeepEqual(first.Answers, []string{"B · A card where the message stands"}) || first.Note != "opens on a tap, like a letter" || first.Open != "" {
 		t.Errorf("the first answer reads %+v", first)
 	}
-	if skipped := got.Answers[2]; skipped.Answer != "skipped" || !skipped.Faint {
+	if skipped := got.Answers[2]; skipped.Open != "Skipped" || len(skipped.Answers) != 0 {
 		t.Errorf("a skipped question reads %+v", skipped)
 	}
-	if none := got.Answers[5]; none.Answer != "no answer" || !none.Faint {
+	if none := got.Answers[5]; none.Open != "No answer" || len(none.Answers) != 0 {
 		t.Errorf("a question without an answer reads %+v", none)
 	}
 	if want := []string{"Fold the answers", "What the session got", "Open the brief"}; !reflect.DeepEqual(got.BriefRows, want) {

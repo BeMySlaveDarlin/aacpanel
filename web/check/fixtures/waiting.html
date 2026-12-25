@@ -297,7 +297,7 @@ window.done = (async () => {
     await until(() => card(prose.id) && card(tool.id));
     out.askHistory = !form() && count() === 0 && !document.querySelector(".actmark[data-act='" + prose.id + "']")
         && card(prose.id).querySelector(".sentlabel").textContent === "question · answered"
-        && JSON.stringify([...card(prose.id).querySelectorAll(".askedrow")].map(row => [row.querySelector(".askeda")?.textContent || "", row.querySelector(".pnmnote")?.textContent || ""]))
+        && JSON.stringify([...card(prose.id).querySelectorAll(".askedrow")].map(row => [row.querySelector(".askeda")?.textContent.trim() || "", row.querySelector(".bdecision-note")?.textContent || ""]))
             === '[["Canary",""],["","After midnight."]]'
         && card(tool.id).querySelector(".sentlabel").textContent === "question · withdrawn"
         && card(tool.id).textContent.includes("Which regions should receive it?")

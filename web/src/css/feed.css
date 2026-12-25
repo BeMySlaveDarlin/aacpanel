@@ -784,8 +784,8 @@ div.mtask { cursor: default; }
 :is(.mtask, .askedrow).s-faint .mftag { color: var(--ink-faint); background: var(--glass-2); }
 .mtasks.failed > .senthead .sentico { color: var(--crit); }
 
-/* Questions answered and permissions answered: a row per question, its header
-   — or the tool asked about — as the tag over what was asked, and the answer
+/* Permissions answered and the notes of a reading: a row each, the tool asked
+   about or the place of the note as the tag over the words, and the answer
    under it, the brightest words of the row. The rows say, they do not open. */
 .askedrow {
     display: flex;
@@ -809,6 +809,19 @@ div.mtask { cursor: default; }
 .askeda.denied { color: var(--crit); }
 .askedwhy { flex: 1 1 auto; min-width: 0; color: var(--warn); }
 .asked.off { opacity: .78; }
+/* A round answered is the summary it was sent from: rows on the card itself,
+   a line between them, the question in bold and the answer in its colour. */
+.askedlist { display: grid; }
+.askedlist > .askedrow { display: grid; gap: .2rem; padding: .65rem 0; font-size: var(--t-sm); line-height: 1.45; }
+.askedlist > .askedrow + .askedrow { border-top: var(--hair) solid var(--line); }
+.askedlist > .askedrow:first-child { padding-top: .2rem; }
+.askedlist > .askedrow:last-child { padding-bottom: .1rem; }
+.askedlist > .askedrow:active { background: none; }
+.askedlist .askedhead { color: var(--ink-faint); }
+.askedlist .askedq { color: var(--ink); font-weight: 600; line-height: inherit; }
+.askedlist .askeda { display: grid; gap: .2rem; color: var(--ok); font-weight: 400; line-height: inherit; }
+.askedlist .askeda.skip { color: var(--wait); }
+.askedlist .brecommended { display: inline-block; vertical-align: baseline; }
 
 /* What codex and Gemini write in plan mode and review mode. A plan starts
    collapsed to its lead line under a toggle button. A review says its verdict
@@ -953,7 +966,6 @@ div.mtask { cursor: default; }
 /* The rows a card opens are rows of a round of questions: the picks one a
    line, the note in italics after a dash, the line a note stands on in the
    face of code. The tag of a note is a file name and keeps its case. */
-.pnmpicks { white-space: pre-line; }
 .pnmnote {
     font-size: var(--t-sm);
     line-height: 1.4;
@@ -969,31 +981,9 @@ div.mtask { cursor: default; }
     color: var(--ink-faint);
 }
 .askedrow.pnmrow .mftag { text-transform: none; }
-/* A question of a brief: its number in a column of its own, the question,
-   the answer and the note under one another beside it. */
-.askedrow.pnmq {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: .55rem;
-    row-gap: .2rem;
-    align-items: baseline;
-}
-.askedrow.pnmq .mftag { grid-column: 1; grid-row: 1 / span 3; }
-.askedrow.pnmq > :not(.mftag) { grid-column: 2; }
-
-/* The desk: the card is wider, and a question and its answer stand side by
-   side. */
+/* The desk: the card is wider. */
 @media (min-width: 1100px) {
     .sent.pnm { width: min(80%, 36rem); }
-    .askedrow.pnmq {
-        grid-template-columns: 2.4rem minmax(0, 1fr) minmax(0, 1.1fr);
-        column-gap: .7rem;
-        row-gap: .15rem;
-    }
-    .askedrow.pnmq .mftag { grid-row: 1 / span 2; justify-self: start; }
-    .askedrow.pnmq .askedq { grid-column: 2; grid-row: 1 / span 2; }
-    .askedrow.pnmq .askeda,
-    .askedrow.pnmq .pnmnote { grid-column: 3; }
 }
 .placecard {
     display: block;

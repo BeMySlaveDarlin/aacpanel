@@ -2,6 +2,7 @@ import { html } from "../../html.js";
 import { ago } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
 import { actOpen, chainSummary, commandRunning, commandScheduled, isChain, personsMove } from "./chain.js";
+import { AnswerRows } from "../decisioncard.js";
 
 const kindOf = { do: "request" };
 const timeOf = (item) => new Date(item.at || 0).getTime() || 0;
@@ -92,12 +93,9 @@ export function AskCard({ item, record }) {
             <span class="sentlabel">question · ${state}</span>
             <span class="sentat">${ago(act.created || item.at)}</span></div>
         ${heading && html`<h3 class="requesttitle">${heading}</h3>`}
-        <div class="mflist">${questions.map((q, i) => html`<div class="mfile askedrow" key=${i}>
-            ${q.header && html`<span class="mftag">${q.header}</span>`}
-            <span class="askedq">${q.question}</span>
-            ${answers?.[i]?.picks?.length > 0 && html`<span class="askeda">${answers[i].picks.join(", ")}</span>`}
-            ${answers?.[i]?.text && html`<span class="pnmnote">${answers[i].text}</span>`}
-        </div>`)}</div>
+        <${AnswerRows} rows=${questions.map((q, i) => ({
+            header: q.header, title: q.question, answers: answers?.[i]?.picks, note: answers?.[i]?.text,
+        }))} />
     </article>`;
 }
 

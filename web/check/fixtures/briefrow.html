@@ -47,7 +47,7 @@ const text = (sel) => Array.from(document.querySelectorAll(sel)).map((n) => n.te
     const before = {
         marker: document.querySelector(".briefmark")?.textContent || "",
         decided: document.querySelector(".bdecided")?.textContent || "",
-        decisionTitles: text(".pnm.k-brief .pnmq .askedq"),
+        decisionTitles: text(".pnm.k-brief .askedlist .askedq"),
         tailRejected: panelSaid(decisionSample.text.replace("(recommended)\n", "(recommended) trailing\n")) === null,
         titles: text(".artifact.arbrief .artitle"),
         descs: text(".artifact.arbrief .ardesc"),

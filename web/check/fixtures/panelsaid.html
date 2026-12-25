@@ -164,13 +164,12 @@ window.done = (async () => {
         // The brief: the answers a row a question, then the text.
         if (brief) {
             rowNamed(brief, "The answers").click();
-            await until(() => brief.querySelectorAll(".askedrow.pnmq").length > 0);
-            out.answers = Array.from(brief.querySelectorAll(".askedrow.pnmq")).map((row) => ({
-                n: text(row.querySelector(".mftag")),
+            await until(() => brief.querySelectorAll(".askedrow").length > 0);
+            out.answers = Array.from(brief.querySelectorAll(".askedrow")).map((row) => ({
                 question: text(row.querySelector(".askedq")),
-                answer: row.querySelector(".askeda") ? row.querySelector(".askeda").textContent : "",
-                note: text(row.querySelector(".pnmnote")),
-                faint: row.classList.contains("s-faint"),
+                answers: Array.from(row.querySelectorAll(".askeda:not(.skip) > div")).map((n) => n.textContent.trim()),
+                open: text(row.querySelector(".askeda.skip")),
+                note: text(row.querySelector(".bdecision-note")),
             }));
             out.briefRows = readCard(brief).rows;
             out.briefRaw = await raw(brief);

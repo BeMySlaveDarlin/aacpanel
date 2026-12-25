@@ -27,6 +27,7 @@ import { RequestCard } from "./request.js";
 import { actOpen, ChainCard, isChain } from "./chain.js";
 import { state as briefState } from "../../data/briefs.js";
 import { reading } from "../repo/notes.js";
+import { AnswerRows } from "../decisioncard.js";
 import { panelSaid } from "./panelsaid.js";
 import { GoalCard, PlanCard, ReviewCard, SpawnCard } from "./codexrows.js";
 import { pure } from "../../ui/pure.js";
@@ -572,29 +573,15 @@ function BriefGist({ said }) {
     `;
 }
 
-// answerOf is what a question got, the brightest words of its row.
-function answerOf(row) {
-    if (row.skipped) return html`<span class="askeda skip">skipped</span>`;
-    if (row.none) return html`<span class="askeda skip">no answer</span>`;
-    if (!row.picks.length) return null;
-    return html`<span class="askeda pnmpicks">${row.picks.map((p) => p.key ? `${p.key} · ${p.label}` : p.label).join("\n")}</span>`;
-}
-
-// BriefAnswers is a row a question, built as a round of questions is: the
-// number as the tag, the question, what was picked and the note under it.
+// BriefAnswers is a row a question of the brief, by its number, with what was
+// picked or what stands for no answer, and the note under it.
 function BriefAnswers({ said }) {
-    return html`
-        <div class="mflist">
-            ${said.rows.map((row, n) => html`
-                <div class=${`mfile askedrow pnmq${row.skipped || row.none ? " s-faint" : ""}`} key=${n}>
-                    <span class="mftag">${row.n}</span>
-                    <span class="askedq">${row.title}</span>
-                    ${answerOf(row)}
-                    ${row.note && html`<span class="pnmnote">${row.note}</span>`}
-                </div>
-            `)}
-        </div>
-    `;
+    return html`<${AnswerRows} rows=${said.rows.map((row) => ({
+        title: `${row.n} · ${row.title}`,
+        answers: row.picks.map((p) => p.key ? `${p.key} · ${p.label}` : p.label),
+        open: row.skipped ? "Skipped" : row.none ? "No answer" : "",
+        note: row.note,
+    }))} />`;
 }
 
 // ReadingGist is the count of the notes and the file they were written to.
@@ -785,11 +772,8 @@ const ROUND_NAMES = {
     open: "not answered",
 };
 
-// AskedCard is a round of questions the person answered, a card of the build
-// of the files sent to them: the head says what it was and when, and each
-// question is a row on the plate — its header as the tag, the question, what
-// was picked and the note the person added beside it. A question left without
-// an answer has its tag dimmed, so the round reads at a glance.
+// AskedCard is a round of questions the person answered: the head says what it
+// was and when, and the rows are those of the summary it was sent from.
 function AskedCard({ item }) {
     const rows = item.asked || [];
     const note = ROUND_NAMES[item.status];
@@ -801,21 +785,10 @@ function AskedCard({ item }) {
                 ${note && html`<span class="askedwhy">${note}</span>`}
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
-            <div class="mflist">
-                ${rows.map((row, n) => {
-                    const answer = row.answer || [];
-                    return html`
-                        <div class=${`mfile askedrow${answer.length ? "" : " s-faint"}`} key=${n}>
-                            ${row.header && html`<span class="mftag">${row.header}</span>`}
-                            <span class="askedq">${row.text}</span>
-                            ${answer.length
-                                ? html`<span class="askeda">${answer.join(" · ")}</span>`
-                                : !item.status && html`<span class="askeda skip">skipped</span>`}
-                            ${row.note && html`<span class="pnmnote">${row.note}</span>`}
-                        </div>
-                    `;
-                })}
-            </div>
+            <${AnswerRows} rows=${rows.map((row) => ({
+                header: row.header, title: row.text, answers: row.answer, note: row.note,
+                open: item.status ? "" : "Skipped",
+            }))} />
         </div>
     `;
 }

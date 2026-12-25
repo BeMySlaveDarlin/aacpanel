@@ -130,7 +130,7 @@ func TestACodexFeedDrawsWhatCodexAloneWrites(t *testing.T) {
 	if len(got.Asked) != 2 {
 		t.Fatalf("the feed has %d cards of questions", len(got.Asked))
 	}
-	if a := got.Asked[0]; a.Off || a.Answer != "Spaces (Recommended)" || a.Note != "keep it short" {
+	if a := got.Asked[0]; a.Off || a.Answer != "Spaces recommended" || a.Note != "keep it short" {
 		t.Errorf("the answered question reads %+v: the note beside the pick is not on it", a)
 	}
 	if a := got.Asked[1]; !a.Off || a.Why != "rejected" || a.Answer != "" {

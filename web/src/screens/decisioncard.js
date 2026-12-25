@@ -4,6 +4,12 @@
 // card, so both draw these from here and brief.css draws them once.
 import { html } from "../html.js";
 
+// A recommendation has no field of its own in a question: a model writes it
+// into the label, after the words or before them.
+const RECOMMENDED = /^\s*\(recommended\)\s*|\s*\(recommended\)\s*$/i;
+export const recommends = (label) => RECOMMENDED.test(label || "");
+export const bare = (label) => String(label || "").replace(RECOMMENDED, "");
+
 // DecisionOption is a row of the card: a ring, or a box where several may be
 // picked, the mark of a recommendation over the label, the reason under it,
 // what stands at the end of the row (aside) and what opens under it
@@ -71,4 +77,21 @@ export function SummaryRow({ index, title, answer, open, note, onOpen, children 
         ${children}
         ${note && html`<span class="bdecision-note">${note}</span>`}
     </button>`;
+}
+
+// AnswerRows is a round already answered, as the feed keeps it: the rows of
+// the summary with nowhere to go back to. A row is what is asked about
+// (header), the question (title), the answers a line each, what stands for an
+// answer not given (open) and the note beside it.
+export function AnswerRows({ rows }) {
+    return html`<div class="askedlist">${rows.map((row, n) => html`<div class="askedrow" key=${n}>
+        ${row.header && html`<span class="askedhead">${row.header}</span>`}
+        <div class="askedq">${row.title}</div>
+        ${row.answers?.length > 0 && html`<div class="askeda">${row.answers.map((answer, k) => html`<div key=${k}>
+            ${bare(answer)}${recommends(answer) && html` <span class="brecommended">recommended</span>`}
+        </div>`)}</div>`}
+        ${!row.answers?.length && row.open && html`<div class="askeda skip">${row.open}</div>`}
+        ${row.note && html`<div class="bdecision-note">${row.note}</div>`}
+        ${row.more}
+    </div>`)}</div>`;
 }

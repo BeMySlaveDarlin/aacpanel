@@ -1,6 +1,7 @@
 package check
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,7 +20,9 @@ type feedCardsShot struct {
 	Wide      bool       `json:"wide"`
 	Cards     []feedCard `json:"cards"`
 	Questions []struct {
-		Tag, Tone, Question, Answer string
+		Tag, Question string
+		Answers       []string
+		Skipped       bool
 	} `json:"questions"`
 	Afk struct {
 		Why, Answer string
@@ -87,8 +90,9 @@ func checkFeedCardsBuild(t *testing.T, got feedCardsShot) {
 	names := []string{"questions", "question", "permissions", "page", "page updated", "brief", "alarm",
 		"called you", "not called"}
 	// A call is a line said, as a letter is: its words stand under the head,
-	// with no plate of rows to open.
-	said := map[string]bool{"called you": true, "not called": true}
+	// with no plate of rows to open. A round of questions is its summary, and
+	// the rows of it stand on the card itself.
+	said := map[string]bool{"called you": true, "not called": true, "questions": true, "question": true}
 	for i, card := range got.Cards[1:] {
 		name := names[i]
 		if !strings.Contains(" "+card.Cls+" ", " sent ") {
@@ -110,8 +114,8 @@ func checkFeedCardsBuild(t *testing.T, got feedCardsShot) {
 }
 
 // Built anew, each card still says what it said: every question with its
-// header, what was asked and what was picked, a question nobody answered told
-// apart by the tone of its row; a round nobody answered says so on its head; a
+// header, what was asked and what was picked, a question skipped told apart by
+// the words in place of its answer; a round nobody answered says so on its head; a
 // permission names its tool, its call and the answer, a refusal in a tone of
 // its own; a page and a brief are the row that opens them, a page
 // published again saying so on its head rather than as a word among its meta;
@@ -127,17 +131,21 @@ func TestTheCardsOfTheFeedStillSayWhatTheySaid(t *testing.T) {
 	if len(got.Questions) != 3 {
 		t.Fatalf("question rows: %+v", got.Questions)
 	}
-	for i, want := range []struct{ tag, tone, question, answer string }{
-		{"Pushes", "", "Which screen do we build?", "The second one"},
-		{"Plan: where", "s-faint", "Where is the plan drawn?", "skipped"},
-		{"Plan: nudge", "", "Nudge the session about an open plan?", "At the end of a turn · By a hook"},
+	for i, want := range []struct {
+		tag, question string
+		answers       []string
+	}{
+		{"Pushes", "Which screen do we build?", []string{"The second one recommended"}},
+		{"Plan: where", "Where is the plan drawn?", []string{"Skipped"}},
+		{"Plan: nudge", "Nudge the session about an open plan?", []string{"At the end of a turn", "By a hook recommended"}},
 	} {
 		q := got.Questions[i]
-		if q.Tag != want.tag || q.Question != want.question || q.Answer != want.answer {
-			t.Errorf("question %d reads %q / %q / %q, wanted %q / %q / %q", i, q.Tag, q.Question, q.Answer, want.tag, want.question, want.answer)
+		if q.Tag != want.tag || q.Question != want.question || !slices.Equal(q.Answers, want.answers) {
+			t.Errorf("question %d reads %q / %q / %q, wanted %q / %q / %q: a line an answer, the recommendation a mark and not words of it",
+				i, q.Tag, q.Question, q.Answers, want.tag, want.question, want.answers)
 		}
-		if q.Tone != want.tone {
-			t.Errorf("question %d is in the tone %q, wanted %q: a question left without an answer is told apart", i, q.Tone, want.tone)
+		if skipped := i == 1; q.Skipped != skipped {
+			t.Errorf("question %d is skipped: %v, wanted %v: a question left without an answer is told apart", i, q.Skipped, skipped)
 		}
 	}
 	if got.Afk.Why != "nobody answered" || got.Afk.Answer != "" {

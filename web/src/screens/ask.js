@@ -8,16 +8,9 @@ import { Icon } from "../ui/icons.js";
 import { asyncAnswer, asyncPutAway } from "./chat/panelsaid.js";
 import { stampText } from "./chat/labels.js";
 import { AskText } from "./asktext.js";
-import { DecisionNote, DecisionOption, DecisionSteps, DecisionSummary, OptionMore, SummaryRow } from "./decisioncard.js";
+import { AnswerRows, DecisionNote, DecisionOption, DecisionSteps, DecisionSummary, OptionMore, SummaryRow, bare, recommends } from "./decisioncard.js";
 
 const OWN_MAX = 4000;
-
-// A session marks the option it recommends the way a brief marks one, only in
-// words: "(Recommended)" at the end of the label. The card draws the brief's
-// mark over the label, and the label without the words.
-const RECOMMENDED = /\s*\(recommended\)\s*$/i;
-const recommends = (label) => RECOMMENDED.test(label || "");
-const bare = (label) => String(label || "").replace(RECOMMENDED, "");
 
 // Ask renders the open question in the form at the end of the feed, on the
 // card a brief's decisions are answered on (decisioncard.js, brief.css). On
@@ -49,24 +42,20 @@ export function StaleAsk({ ask }) {
                 <span class="askedwhy">session restarted</span>
                 ${ask.at && html`<span class="sentat">${stampText(ask.at)}</span>`}
             </div>
-            <div class="mflist">
-                ${rows.map((row, n) => html`
-                    <div class="mfile askedrow askstalerow" key=${row.id || n}>
-                        ${row.header && html`<span class="mftag">${row.header}</span>`}
-                        <div class="askedq"><${AskText} text=${row.text} /></div>
-                        ${row.options && row.options.length > 0 && html`
-                            <ul class="askstaleopts">
-                                ${row.options.map((opt, k) => html`
-                                    <li key=${k}>
-                                        <span class="askstalename">${opt.label}</span>
-                                        ${opt.description && html`<span class="askstaledesc">${opt.description}</span>`}
-                                    </li>
-                                `)}
-                            </ul>
-                        `}
-                    </div>
-                `)}
-            </div>
+            <${AnswerRows} rows=${rows.map((row) => ({
+                header: row.header,
+                title: html`<${AskText} text=${row.text} />`,
+                more: row.options && row.options.length > 0 && html`
+                    <ul class="askstaleopts">
+                        ${row.options.map((opt, k) => html`
+                            <li key=${k}>
+                                <span class="askstalename">${opt.label}</span>
+                                ${opt.description && html`<span class="askstaledesc">${opt.description}</span>`}
+                            </li>
+                        `)}
+                    </ul>
+                `,
+            }))} />
             <p class="askstalenote">The session was restarted after this question — reply with an ordinary message below.</p>
         </div>
     `;

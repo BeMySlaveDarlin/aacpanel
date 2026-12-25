@@ -187,11 +187,11 @@ const card = () => {
         label: text(el.querySelector(".sentlabel")),
         why: text(el.querySelector(".askedwhy")),
         rows: Array.from(el.querySelectorAll(".askedrow")).map((r) => ({
-            tag: text(r.querySelector(".mftag")),
+            tag: text(r.querySelector(".askedhead")),
             q: text(r.querySelector(".askedq")),
             a: text(r.querySelector(".askeda")),
-            note: text(r.querySelector(".pnmnote")),
-            faint: r.classList.contains("s-faint"),
+            note: text(r.querySelector(".bdecision-note")),
+            faint: !r.querySelector(".askeda:not(.skip)"),
         })),
         stamp: text(stamp),
     };
@@ -290,13 +290,13 @@ window.done = (async () => {
         throw new Error("the answer read by the thread did not settle");
     }
     await settled();
-    out.read = { card: card(), skeleton: skeleton(lastCard(), ".mftag"), ...screen() };
+    out.read = { card: card(), skeleton: skeleton(lastCard(), ".askedhead"), ...screen() };
     if (mode === "codexcard") return {};
 
     await show(claudeDone);
     if (!await until(() => lastCard())) throw new Error("claude's answered round did not come");
     await settled();
-    out.claudeCard = { card: card(), skeleton: skeleton(lastCard(), ".mftag") };
+    out.claudeCard = { card: card(), skeleton: skeleton(lastCard(), ".askedhead") };
     if (mode === "claudecard") return {};
 
     await show(two);

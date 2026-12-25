@@ -30,7 +30,7 @@ func TestBriefDecisionsLeaveAMarkerAndTheChoicesInTheFeed(t *testing.T) {
 	if !strings.Contains(got.Before.Marker, `Search "plan"`) || !strings.Contains(got.Before.Marker, "3 decisions · yours · below") {
 		t.Errorf("the marker lost the brief or its state: %q", got.Before.Marker)
 	}
-	if len(got.Before.DecisionTitles) != 3 || got.Before.DecisionTitles[0] != "Search index: where it lives" {
+	if len(got.Before.DecisionTitles) != 3 || got.Before.DecisionTitles[0] != "1 · Search index: where it lives" {
 		t.Errorf("the decision title was split at its colon: %q", got.Before.DecisionTitles)
 	}
 	if !got.Before.TailRejected {

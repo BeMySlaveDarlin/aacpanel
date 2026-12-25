@@ -28,9 +28,9 @@ const items = [
     { role: "sent", use: "u-sent", pos: 2, at: at(1), text: "The board: now | A | B.",
       files: [{ path: "/srv/proj/.claude/shots/board.html", name: "board.html", size: 24354, media: "text/html" }] },
     { role: "asked", use: "u-ask", pos: 3, at: at(2), asked: [
-        { header: "Pushes", text: "Which screen do we build?", answer: ["The second one"] },
+        { header: "Pushes", text: "Which screen do we build?", answer: ["(Recommended) The second one"] },
         { header: "Plan: where", text: "Where is the plan drawn?" },
-        { header: "Plan: nudge", text: "Nudge the session about an open plan?", answer: ["At the end of a turn", "By a hook"] },
+        { header: "Plan: nudge", text: "Nudge the session about an open plan?", answer: ["At the end of a turn", "By a hook (Recommended)"] },
     ] },
     { role: "asked", use: "u-afk", pos: 4, at: at(3), status: "afk",
       asked: [{ header: "Deploy", text: "Deploy now or after the run?" }] },
@@ -86,10 +86,10 @@ const until = async (ok, ms = 3000) => {
         wide,
         cards: [sent, asked, afk, permitted, page, again, brief, wake, called, refused].map(shot),
         questions: Array.from(asked.querySelectorAll(".askedrow")).map((row) => ({
-            tag: text(row.querySelector(".mftag")),
-            tone: Array.from(row.classList).find((c) => c.startsWith("s-")) || "",
+            tag: text(row.querySelector(".askedhead")),
+            skipped: Boolean(row.querySelector(".askeda.skip")),
             question: text(row.querySelector(".askedq")),
-            answer: text(row.querySelector(".askeda")),
+            answers: row.querySelector(".askeda.skip") ? [text(row.querySelector(".askeda.skip"))] : Array.from(row.querySelectorAll(".askeda > div")).map(text),
         })),
         afk: {
             why: text(afk.querySelector(".senthead .askedwhy")),
