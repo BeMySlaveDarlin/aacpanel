@@ -6,8 +6,17 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
+
+// contextProjectGen bumps whenever a live context reload changes project
+// membership or settings so derived Cache and FilterValueCache entries clear.
+var contextProjectGen atomic.Uint64
+
+func invalidateContextCaches() {
+	contextProjectGen.Add(1)
+}
 
 const (
 	// DefaultCacheTTL is the in-process view cache lifetime shared across plugins.
@@ -30,6 +39,7 @@ type Cache struct {
 	mu      sync.RWMutex
 	ttl     time.Duration
 	now     func() time.Time
+	gen     uint64
 	entries map[string]cacheEntry
 }
 
@@ -41,6 +51,7 @@ func NewCache(ttl time.Duration) *Cache {
 	return &Cache{
 		ttl:     ttl,
 		now:     time.Now,
+		gen:     contextProjectGen.Load(),
 		entries: make(map[string]cacheEntry),
 	}
 }
@@ -50,11 +61,13 @@ func (c *Cache) Get(key string) (any, bool) {
 	if c == nil {
 		return nil, false
 	}
+	gen := contextProjectGen.Load()
 	c.mu.RLock()
+	stale := c.gen != gen
 	entry, ok := c.entries[key]
 	now := c.now()
 	c.mu.RUnlock()
-	if !ok || !now.Before(entry.expiresAt) {
+	if stale || !ok || !now.Before(entry.expiresAt) {
 		return nil, false
 	}
 	return entry.value, true
@@ -72,7 +85,12 @@ func (c *Cache) Set(key string, value any, tags ...string) {
 			norm = append(norm, t)
 		}
 	}
+	gen := contextProjectGen.Load()
 	c.mu.Lock()
+	if c.gen != gen {
+		clear(c.entries)
+		c.gen = gen
+	}
 	now := c.now()
 	for k, e := range c.entries {
 		if !now.Before(e.expiresAt) {
@@ -111,8 +129,10 @@ func (c *Cache) Clear() {
 	if c == nil {
 		return
 	}
+	gen := contextProjectGen.Load()
 	c.mu.Lock()
 	clear(c.entries)
+	c.gen = gen
 	c.mu.Unlock()
 }
 

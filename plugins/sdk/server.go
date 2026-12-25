@@ -167,12 +167,15 @@ func (s *Server) handleLine(ctx context.Context, line []byte) *rpcResponse {
 	case "ping":
 		return okResponse(req.ID, map[string]any{})
 	case "tools/list":
+		refreshLoadedContext()
 		return okResponse(req.ID, map[string]any{"tools": s.listTools(ctx)})
 	case "tools/call":
+		refreshLoadedContext()
 		return s.callTool(ctx, req.ID, req.Params)
 	case "resources/list":
 		return okResponse(req.ID, map[string]any{"resources": s.listResources()})
 	case "resources/read":
+		refreshLoadedContext()
 		return s.readResource(ctx, req.ID, req.Params)
 	default:
 		return errResponse(req.ID, codeNoMethod, "unknown method "+req.Method)

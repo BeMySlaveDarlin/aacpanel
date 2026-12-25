@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -73,28 +74,124 @@ type SessionContext struct {
 	Agent  string `json:"agent,omitempty"`
 }
 
-// LoadContext reads AACP_PLUGIN_CONTEXT_FILE and fills identity metadata from
-// AACP_PLUGIN_ID, AACP_PLUGIN_INSTANCE, and AACP_PLUGIN_CONTOUR (falling back
-// when contourName in the file is empty). Session branches are mapped onto the
-// deepest matching project directory.
-func LoadContext() (*ContourContext, error) {
+var loadedContext struct {
+	mu          sync.Mutex
+	target      *ContourContext
+	path        string
+	hash        [sha256.Size]byte
+	projectsKey string
+	settingsKey string
+}
+
+func parseContourContext(raw []byte) (*ContourContext, error) {
 	ctx := &ContourContext{
 		PluginID: strings.TrimSpace(os.Getenv(EnvPluginID)),
 		Instance: strings.TrimSpace(os.Getenv(EnvInstance)),
 	}
-	if path := strings.TrimSpace(os.Getenv(EnvContextFile)); path != "" {
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("read %s (%s): %w", EnvContextFile, path, err)
-		}
+	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, ctx); err != nil {
-			return nil, fmt.Errorf("parse %s (%s): %w", EnvContextFile, path, err)
+			return nil, err
 		}
 	}
 	if ctx.ContourName == "" {
 		ctx.ContourName = strings.TrimSpace(os.Getenv(EnvContour))
 	}
 	assignSessionBranches(ctx)
+	return ctx, nil
+}
+
+func projectsFingerprint(projects []ProjectContext) string {
+	type projKey struct {
+		ID      int               `json:"id"`
+		Name    string            `json:"name"`
+		Path    string            `json:"path"`
+		Remotes map[string]string `json:"remotes,omitempty"`
+	}
+	norm := make([]projKey, len(projects))
+	for i, p := range projects {
+		norm[i] = projKey{ID: p.ID, Name: p.Name, Path: p.Path, Remotes: p.Remotes}
+	}
+	raw, _ := json.Marshal(norm)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func settingsFingerprint(settings map[string]any) string {
+	if len(settings) == 0 {
+		return ""
+	}
+	raw, _ := json.Marshal(settings)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// refreshLoadedContext reloads AACP_PLUGIN_CONTEXT_FILE into the snapshot
+// returned by LoadContext when the file contents changed, invalidating derived
+// caches only when project membership or settings change. It runs before each
+// MCP request so a handler sees one consistent snapshot for its entire call.
+func refreshLoadedContext() {
+	loadedContext.mu.Lock()
+	defer loadedContext.mu.Unlock()
+	if loadedContext.target == nil || loadedContext.path == "" {
+		return
+	}
+	if strings.TrimSpace(os.Getenv(EnvContextFile)) != loadedContext.path {
+		return
+	}
+	raw, err := os.ReadFile(loadedContext.path)
+	if err != nil {
+		return
+	}
+	sum := sha256.Sum256(raw)
+	if sum == loadedContext.hash {
+		return
+	}
+	next, err := parseContourContext(raw)
+	if err != nil {
+		return
+	}
+	nextProj := projectsFingerprint(next.Projects)
+	nextSettings := settingsFingerprint(next.Settings)
+	changed := nextProj != loadedContext.projectsKey || nextSettings != loadedContext.settingsKey
+	*loadedContext.target = *next
+	loadedContext.hash = sum
+	loadedContext.projectsKey = nextProj
+	loadedContext.settingsKey = nextSettings
+	if changed {
+		invalidateContextCaches()
+	}
+}
+
+// LoadContext reads AACP_PLUGIN_CONTEXT_FILE and fills identity metadata from
+// AACP_PLUGIN_ID, AACP_PLUGIN_INSTANCE, and AACP_PLUGIN_CONTOUR (falling back
+// when contourName in the file is empty). Session branches are mapped onto the
+// deepest matching project directory.
+func LoadContext() (*ContourContext, error) {
+	path := strings.TrimSpace(os.Getenv(EnvContextFile))
+	var raw []byte
+	var err error
+	if path != "" {
+		raw, err = os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read %s (%s): %w", EnvContextFile, path, err)
+		}
+	}
+	ctx, err := parseContourContext(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s (%s): %w", EnvContextFile, path, err)
+	}
+	loadedContext.mu.Lock()
+	if path != "" {
+		loadedContext.target = ctx
+		loadedContext.path = path
+		loadedContext.hash = sha256.Sum256(raw)
+		loadedContext.projectsKey = projectsFingerprint(ctx.Projects)
+		loadedContext.settingsKey = settingsFingerprint(ctx.Settings)
+	} else {
+		loadedContext.target = nil
+		loadedContext.path = ""
+	}
+	loadedContext.mu.Unlock()
 	return ctx, nil
 }
 
