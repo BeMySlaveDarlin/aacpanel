@@ -27,7 +27,7 @@ func TestShelfSaysWhatEachBriefStillWants(t *testing.T) {
 	if !strings.Contains(got.Head, "ready to send") {
 		t.Errorf("the head does not say what is waiting for the person: %q", got.Head)
 	}
-	want := []string{"0 of 5", "sent", "5 of 5", "3 of 7"}
+	want := []string{"0 of 5 decided", "sent", "5 of 5 decided", "3 of 7 decided"}
 	if len(got.States) != len(want) {
 		t.Fatalf("states drawn: %v", got.States)
 	}

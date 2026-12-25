@@ -338,12 +338,6 @@ class Shelf:
                     continue
                 if session and doc.get("sessionId") != session:
                     continue
-                # Only the questions that ask something are counted: a block
-                # of kind "none" is a section with a number on it, and a shelf
-                # that counts it promises an answer the document has no room
-                # for — on the card, on the phone and in the progress it shows.
-                questions = [q for q in doc.get("questions") or []
-                             if isinstance(q, dict) and q.get("kind", "pick") != "none"]
                 # When the document first went out names the publication the
                 # panel keeps the answers of: a brief removed and published
                 # again under the same name is another document.
@@ -352,11 +346,9 @@ class Shelf:
                     "sessionId": doc.get("sessionId") or "",
                     "cwd": doc.get("cwd") or "",
                     "title": doc.get("title") or "",
-                    "eyebrow": doc.get("eyebrow") or "",
                     "at": doc.get("at") or "",
                     "firstAt": doc.get("firstAt") or "",
-                    "questions": len(doc["decisions"]) if "decisions" in doc else len(questions),
-                    **({"decisions": len(doc["decisions"])} if "decisions" in doc else {}),
+                    "decisions": len(doc.get("decisions") or []),
                 })
         out.sort(key=lambda c: c["at"], reverse=True)
         return out

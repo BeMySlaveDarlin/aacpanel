@@ -167,8 +167,8 @@ length and a class number. The image is multi-stage and ends at `distroless`;
 for the terminal, and lazy-loaded `mermaid.min.js` for diagrams. There is no
 `package.json` and there will not be: the bundle is assembled by `cmd/webbuild`
 with the same toolchain as the service and embedded into the binary. Inter and
-JetBrains Mono lie next to it in the service worker precache, and Literata loads
-lazily for briefs — the page has no external domains at all. The panel installs
+JetBrains Mono lie next to it in the service worker precache — the page has no
+external domains at all. The panel installs
 as a PWA and works offline as far as that makes sense.
 
 **The database** — Postgres in its own container. Metrics are partitioned,

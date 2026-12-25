@@ -20,13 +20,6 @@ type barSight struct {
 	Over    string  `json:"over"`
 }
 
-// dockSight is the bar of the brief's table and the dock under it.
-type dockSight struct {
-	barSight
-	Dock       float64 `json:"dock"`
-	DockHeight float64 `json:"dockHeight"`
-}
-
 type sideScrollShot struct {
 	Fine bool `json:"fine"`
 	Feed struct {
@@ -62,10 +55,6 @@ type sideScrollShot struct {
 		} `json:"top"`
 		End barSight `json:"end"`
 	} `json:"file"`
-	Brief struct {
-		Wide   dockSight `json:"wide"`
-		Narrow dockSight `json:"narrow"`
-	} `json:"brief"`
 }
 
 func sideScroll(t *testing.T) sideScrollShot {
@@ -168,30 +157,6 @@ func TestATableThatGrowsWideGetsItsBar(t *testing.T) {
 		t.Fatal("a table that grew wider than its plate shows no second bar")
 	}
 	barUnder(t, "after growing", g.barSight)
-}
-
-// The dock of a brief lies over the bottom of the document, and its height
-// follows its words: a narrower window wraps them onto more lines. The bar
-// stands on the dock at either height, and the dock does not cover it.
-func TestTheBarOfABriefStandsOnItsDock(t *testing.T) {
-	got := sideScroll(t)
-	for _, c := range []struct {
-		name string
-		at   dockSight
-	}{{"a wide window", got.Brief.Wide}, {"a narrow window", got.Brief.Narrow}} {
-		if !c.at.Shown {
-			t.Errorf("%s: a brief with a table taller than the window shows no second bar", c.name)
-			continue
-		}
-		if math.Abs(c.at.Bottom-c.at.Dock) > 1 {
-			t.Errorf("%s: the bar ends at %.1f, the dock begins at %.1f", c.name, c.at.Bottom, c.at.Dock)
-		}
-		barUnder(t, c.name, c.at.barSight)
-	}
-	if got.Brief.Narrow.DockHeight <= got.Brief.Wide.DockHeight {
-		t.Errorf("the dock is %v px high in the narrow window and %v in the wide one: the fixture no longer varies it",
-			got.Brief.Narrow.DockHeight, got.Brief.Wide.DockHeight)
-	}
 }
 
 // A CSV keeps its own height and its head over the rows, and in a short

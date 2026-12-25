@@ -28,10 +28,8 @@ type BriefCard struct {
 	SessionID string `json:"sessionId"`
 	CWD       string `json:"cwd,omitempty"`
 	Title     string `json:"title"`
-	Eyebrow   string `json:"eyebrow,omitempty"`
 	At        string `json:"at,omitempty"`
 	FirstAt   string `json:"firstAt,omitempty"`
-	Questions int    `json:"questions"`
 	Decisions int    `json:"decisions,omitempty"`
 }
 
@@ -40,80 +38,14 @@ func (c BriefCard) Born() string {
 	return born(c.FirstAt, c.At)
 }
 
-// BriefCount is one counter in the summary across the top.
-type BriefCount struct {
-	N     string `json:"n"`
-	Label string `json:"label"`
-}
-
-// BriefLink says where a question came from.
-type BriefLink struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-}
-
-// BriefSection is a block that asks nothing.
-type BriefSection struct {
-	Title string   `json:"title,omitempty"`
-	Body  []string `json:"body,omitempty"`
-}
-
-// BriefChip is a mark above a question: where it came from, what it belongs to.
-type BriefChip struct {
-	Tone string `json:"tone"`
-	Text string `json:"text"`
-}
-
-// BriefFact is what a choice rests on, together with where to check it.
-type BriefFact struct {
-	Text string `json:"text"`
-	Src  string `json:"src,omitempty"`
-	// Flag marks the fact that changes the answer rather than supports it.
-	Flag bool `json:"flag,omitempty"`
-}
-
 // BriefOption is one way to answer, with what it costs.
 type BriefOption struct {
 	Key         string  `json:"key"`
 	Label       string  `json:"label"`
-	Note        string  `json:"note,omitempty"`
 	Reason      string  `json:"reason,omitempty"`
 	Cost        string  `json:"cost,omitempty"`
 	Hours       float64 `json:"hours,omitempty"`
 	Recommended bool    `json:"recommended"`
-}
-
-// BriefNote is the free field under a question.
-type BriefNote struct {
-	Placeholder string `json:"placeholder,omitempty"`
-}
-
-// BriefCapture is what the question takes besides a choice.
-type BriefCapture struct {
-	Note BriefNote `json:"note"`
-}
-
-// BriefAnswered is what the session already knew was decided, so that a reissue
-// of the same brief does not lose it.
-type BriefAnswered struct {
-	Picks []string `json:"picks,omitempty"`
-	Note  string   `json:"note,omitempty"`
-	At    string   `json:"at,omitempty"`
-}
-
-// BriefQuestion is one question with everything the person needs to answer it.
-type BriefQuestion struct {
-	ID       string         `json:"id"`
-	N        string         `json:"n,omitempty"`
-	Title    string         `json:"title"`
-	Kind     string         `json:"kind"`
-	Chips    []BriefChip    `json:"chips,omitempty"`
-	Ask      string         `json:"ask,omitempty"`
-	Facts    []BriefFact    `json:"facts,omitempty"`
-	Options  []BriefOption  `json:"options,omitempty"`
-	Read     []string       `json:"read,omitempty"`
-	Capture  *BriefCapture  `json:"capture,omitempty"`
-	Answered *BriefAnswered `json:"answered,omitempty"`
 }
 
 // BriefContext is supporting material kept folded until the person opens it.
@@ -141,44 +73,15 @@ type Brief struct {
 	Why       string          `json:"why,omitempty"`
 	Context   []BriefContext  `json:"context,omitempty"`
 	Decisions []BriefDecision `json:"decisions,omitempty"`
-	Eyebrow   string          `json:"eyebrow,omitempty"`
 	At        string          `json:"at,omitempty"`
 	// A document published a second time under the same name: when it was
 	// first published and when it was replaced.
-	FirstAt    string          `json:"firstAt,omitempty"`
-	ReissuedAt string          `json:"reissuedAt,omitempty"`
-	Lede       string          `json:"lede,omitempty"`
-	Summary    []BriefCount    `json:"summary,omitempty"`
-	Lineage    []BriefLink     `json:"lineage,omitempty"`
-	Sections   []BriefSection  `json:"sections,omitempty"`
-	Questions  []BriefQuestion `json:"questions"`
-	Closing    []string        `json:"closing,omitempty"`
+	FirstAt    string `json:"firstAt,omitempty"`
+	ReissuedAt string `json:"reissuedAt,omitempty"`
 }
 
 // DecisionForm distinguishes the decision document from documents kept on the shelf.
 func (b *Brief) DecisionForm() bool { return b.Task != "" || b.Decisions != nil }
-
-// Count includes numbered reading blocks only when they ask for an answer.
-func (b *Brief) Count() int {
-	if b.DecisionForm() {
-		return len(b.Decisions)
-	}
-	n := 0
-	for _, q := range b.Questions {
-		if q.Kind != "none" {
-			n++
-		}
-	}
-	return n
-}
-
-// Count is the number of choices the card asks the person to make.
-func (c BriefCard) Count() int {
-	if c.Decisions > 0 {
-		return c.Decisions
-	}
-	return c.Questions
-}
 
 // Born names the publication of a brief: when the document first went on the
 // shelf. A reissue under the same name keeps it, and a brief removed and
@@ -223,9 +126,6 @@ func (c *Client) BriefOf(ctx context.Context, id string) (*Brief, error) {
 	}
 	if reply.Brief == nil {
 		return nil, ErrNoBriefs
-	}
-	if reply.Brief.Questions == nil {
-		reply.Brief.Questions = []BriefQuestion{}
 	}
 	return reply.Brief, nil
 }

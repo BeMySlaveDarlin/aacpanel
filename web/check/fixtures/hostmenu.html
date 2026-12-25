@@ -157,9 +157,9 @@ window.done = (async () => {
     let release;
     server.hold = new Promise((r) => { release = r; });
     server.briefs = [
-        { id: "a", sent: false, questions: 5, answered: 0 },
-        { id: "b", sent: true, questions: 3, answered: 3 },
-        { id: "c", sent: false, questions: 2, answered: 2 },
+        { id: "a", sent: false, decisions: 5, answered: 0 },
+        { id: "b", sent: true, decisions: 3, answered: 3 },
+        { id: "c", sent: false, decisions: 2, answered: 2 },
     ];
     server.failed = [
         { id: 9, ts: today.toISOString(), result: "failed" },
@@ -221,7 +221,7 @@ window.done = (async () => {
     // the shelf answers.
     show({ open: false });
     await quiet();
-    server.briefs = [{ id: "b", sent: true, questions: 3, answered: 3 }];
+    server.briefs = [{ id: "b", sent: true, decisions: 3, answered: 3 }];
     show({ open: true, installable: true, updateReady: true });
     out.reopenFirst = tile(read(), "Briefs");
     await quiet();

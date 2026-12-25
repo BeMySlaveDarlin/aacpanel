@@ -5,12 +5,10 @@ import (
 	"testing"
 )
 
-func TestBriefDraftKeepsBothAnswerForms(t *testing.T) {
+func TestBriefDraftKeepsDecisionAnswers(t *testing.T) {
 	for name, raw := range map[string]string{
-		"questions":                `{"answers":{"order":{"picks":["A"],"note":"Window"}},"updatedAt":"2026-09-15T15:26:37Z"}`,
-		"decisions":                `{"answers":{"decisions":{"order":{"picks":["A"]},"checks":{"note":"Thinking"}},"note":"Ready"},"updatedAt":"2026-09-15T15:26:37Z"}`,
-		"question named decisions": `{"answers":{"decisions":{"picks":["A"],"note":"Window"}},"updatedAt":"2026-09-15T15:26:37Z"}`,
-		"decision named picks":     `{"answers":{"decisions":{"picks":{"picks":["A"]}},"note":""},"updatedAt":"2026-09-15T15:26:37Z"}`,
+		"decisions":            `{"answers":{"decisions":{"order":{"picks":["A"]},"checks":{"note":"Thinking"}},"note":"Ready"},"updatedAt":"2026-09-15T15:26:37Z"}`,
+		"decision named picks": `{"answers":{"decisions":{"picks":{"picks":["A"]}},"note":""},"updatedAt":"2026-09-15T15:26:37Z"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			var draft BriefDraft

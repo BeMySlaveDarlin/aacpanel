@@ -10,8 +10,9 @@ import (
 
 // panelSamples are the messages the panel writes into a session on the
 // person's behalf, as the writers are checked against them: the Go tests of
-// secretMessage, briefReply and request.Reply rebuild each text from its input,
-// and the fixture reads every text with the parser of the feed.
+// secretMessage, the decision briefReply and request.Reply rebuild their text
+// from its input. Question replies are historical samples kept for reading
+// transcripts; the fixture reads every text with the parser of the feed.
 type panelSamples struct {
 	Secret  []panelSample `json:"secret"`
 	Brief   []panelSample `json:"brief"`

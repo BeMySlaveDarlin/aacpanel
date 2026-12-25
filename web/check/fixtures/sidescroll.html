@@ -5,17 +5,15 @@
 <script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
 <div id="root"></div>
 <script type="module">
-// Wide tables read with a mouse: an answer in the feed of a conversation, a
-// brief opened over it with its dock, and a CSV file in the viewer. Each is
+// Wide tables read with a mouse: an answer in the feed of a conversation and
+// a CSV file in the viewer. Each is
 // taller than what is in sight and wider than its plate, and the fixture
 // scrolls it through the places the second bar is and is not wanted.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { DesktopShell } from "/src/desktop/shell.js";
-import { Brief } from "/src/screens/brief.js";
 import { Look } from "/src/screens/chat/look.js";
 import { GateHost } from "/src/actions/gate.js";
-import { Sheet } from "/src/ui/sheet.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { counted, quiet } from "/check/fixtures/quiet.js";
 
@@ -43,15 +41,6 @@ const message = (n, long = false) => ({ role: n % 2 ? "ai" : "me", pos: n, at: n
     text: n === 3 ? `The services:\n\n${wideTable}\n\nThat is all of them.`
         : n === 7 ? `The steps:\n\n${steps(long)}`
         : `message ${n}: ${"read the build output and check the result. ".repeat(6)}` });
-const doc = {
-    id: "wide", sessionId: "gone", cwd: "/srv/proj", title: "Where the services run",
-    lede: "Every service of the stack, and what it touches.",
-    sections: [{ title: "the services", body: ["Read the table before the question.", wideTable, "That is all of them."] }],
-    questions: [{ id: "q1", n: "01", title: "Which one moves first", kind: "pick", ask: "Pick one.",
-        options: [{ key: "A", label: "svc-1" }, { key: "B", label: "svc-2" }] }],
-    closing: ["The rest follows the first."],
-};
-
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 window.fetch = counted(async (url) => {
     const u = String(url);
@@ -60,7 +49,6 @@ window.fetch = counted(async (url) => {
         return json({ items, first: 1, last: 9, total: 9, moreBefore: false, state: null });
     }
     if (u.startsWith("/api/chat/file?")) return json({ name: "services.csv", size: csv.length, text: csv, next: 0 });
-    if (u.startsWith("/api/briefs/wide")) return json({ brief: doc, draft: { answers: {} }, reply: "" });
     if (u.startsWith("/api/acts?")) return json({ acts: [] });
     if (u.startsWith("/api/term")) return json({ available: false });
     if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
@@ -193,28 +181,6 @@ const feed = async () => {
     return out;
 };
 
-const brief = async () => {
-    render(h(ToastHost, null, h(GateHost, null, h("div", { class: "shell no-nav" },
-        h(Sheet, { open: true, inner: true, doc: true, label: "brief", onClose: () => {} },
-            h(Brief, { id: "wide", snapshot: { sessions: [] }, exec, onBack: () => {} }))))), root);
-    await until(() => document.querySelector(".brief .mdtable") && document.querySelector(".bdock"), "the brief");
-    await quiet();
-    const scroller = document.querySelector(".sheetbody");
-    const box = document.querySelector(".brief .mdtable");
-    const dock = document.querySelector(".bdock");
-    const out = {};
-    const onDock = (s) => s.shown && Math.abs(s.bottom - dock.getBoundingClientRect().top) <= 1;
-    await put(scroller, box, "top", 1 / 3);
-    out.wide = { ...await look(box, onDock), dock: dock.getBoundingClientRect().top, dockHeight: dock.offsetHeight };
-    // A narrower window wraps the words of the dock onto more lines.
-    document.querySelector(".sheet").style.width = "34rem";
-    await settled();
-    await put(scroller, box, "top", 1 / 3);
-    out.narrow = { ...await look(box, onDock), dock: dock.getBoundingClientRect().top, dockHeight: dock.offsetHeight };
-    await settle();
-    return out;
-};
-
 const file = async () => {
     // A short window: the sheet is taller than what the viewer shows of it.
     const short = document.createElement("style");
@@ -239,7 +205,6 @@ window.done = (async () => {
     const out = { fine };
     out.feed = await feed();
     out.file = await file();
-    out.brief = await brief();
     return out;
 })();
 </script>

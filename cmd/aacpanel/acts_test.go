@@ -70,7 +70,7 @@ func TestWaitingSnapshotJoinsTheDatabaseAndTheHostCardsPG(t *testing.T) {
 		{Role: "secret", BriefID: saved, Name: "saved", At: at.Format(time.RFC3339), Pos: 14},
 		{Role: "permit", Pos: 15}, {Role: "asked", Pos: 16}}
 	agent := startAgent(t, map[string]any{"ok": true, "waiting": map[string][]chat.Item{requestConversation: cards},
-		"briefs": []chat.BriefCard{{ID: "request-summary-brief", SessionID: requestConversation, Title: "Token rotation", Questions: 6}}})
+		"briefs": []chat.BriefCard{{ID: "request-summary-brief", SessionID: requestConversation, Title: "Token rotation", Decisions: 6}}})
 	p.srv.chat = chat.New(agent.path)
 	client, _ := startFakeExec(t, action.Response{OK: true, Secrets: &action.Secrets{Secrets: []action.SecretFile{{Name: "saved", At: at.Add(time.Second).Format(time.RFC3339)}}}})
 	p.srv.exec = client
@@ -195,7 +195,7 @@ func TestWaitingSummaryCountsOnlyOutstandingWork(t *testing.T) {
 	cards := []chat.Item{{Role: "request", BriefID: "open", Pos: 11}, {Role: "call", Text: "Need your choice", At: at.Format(time.RFC3339Nano), Pos: 12},
 		{Role: "secret", BriefID: "secret", Name: "release", Pos: 13}, {Role: "secret", Name: "legacy", Pos: 14},
 		{Role: "question", BriefID: "message", Pos: 15, Nth: 2}, {Role: "question", BriefID: "unclassified", Pos: 16}}
-	briefs := []chat.BriefCard{{ID: "waiting", Title: "Rotation", Questions: 6}, {ID: "sent", Questions: 2}, {ID: "read"}}
+	briefs := []chat.BriefCard{{ID: "waiting", Title: "Rotation", Decisions: 6}, {ID: "sent", Decisions: 2}, {ID: "read"}}
 	got := waitingFor(rows, cards, briefs, map[string]bool{"sent": true})
 	if len(got) != 4 {
 		t.Fatalf("waiting summary: %+v", got)

@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// BriefAnswer is what the person picked and wrote under one question.
+// BriefAnswer is what the person picked and wrote under one decision.
 type BriefAnswer struct {
 	Picks []string `json:"picks,omitempty"`
 	Note  string   `json:"note,omitempty"`
-	Skip  bool     `json:"skip,omitempty"`
 }
 
 // BriefDecisions keeps the choice notes separate from the note on the task.
@@ -41,83 +39,14 @@ var ErrBriefSent = errors.New("this brief was already sent")
 // first answer given to the new one. Every read and write here names the
 // publication it means.
 type BriefDraft struct {
-	Answers         map[string]BriefAnswer `json:"answers"`
-	DecisionAnswers *BriefDecisions        `json:"-"`
-	UpdatedAt       time.Time              `json:"updatedAt"`
-	SentAt          *time.Time             `json:"sentAt,omitempty"`
-}
-
-func (d BriefDraft) MarshalJSON() ([]byte, error) {
-	type plain BriefDraft
-	var answers any = d.Answers
-	if d.DecisionAnswers != nil {
-		answers = d.DecisionAnswers
-	}
-	return json.Marshal(struct {
-		plain
-		Answers any `json:"answers"`
-	}{plain(d), answers})
-}
-
-func (d *BriefDraft) UnmarshalJSON(raw []byte) error {
-	type plain BriefDraft
-	var body struct {
-		plain
-		Answers json.RawMessage `json:"answers"`
-	}
-	if err := json.Unmarshal(raw, &body); err != nil {
-		return err
-	}
-	*d = BriefDraft(body.plain)
-	return d.readAnswers(body.Answers)
+	DecisionAnswers *BriefDecisions `json:"answers"`
+	UpdatedAt       time.Time       `json:"updatedAt"`
+	SentAt          *time.Time      `json:"sentAt,omitempty"`
 }
 
 func (d *BriefDraft) readAnswers(raw []byte) error {
-	d.Answers = map[string]BriefAnswer{}
-	d.DecisionAnswers = nil
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	if decisions, ok := fields["decisions"]; ok && decisionAnswers(decisions, fields) {
-		d.DecisionAnswers = &BriefDecisions{Decisions: map[string]BriefAnswer{}}
-		return json.Unmarshal(raw, d.DecisionAnswers)
-	}
-	if err := json.Unmarshal(raw, &d.Answers); err != nil {
-		return err
-	}
-	if d.Answers == nil {
-		d.Answers = map[string]BriefAnswer{}
-	}
-	return nil
-}
-
-// A question may itself be named "decisions". Its answer has scalar note/skip
-// fields or a picks list; a decision map holds answer objects under its keys.
-func decisionAnswers(raw json.RawMessage, fields map[string]json.RawMessage) bool {
-	for key := range fields {
-		if key != "decisions" && key != "note" {
-			return false
-		}
-	}
-	var choices map[string]json.RawMessage
-	if json.Unmarshal(raw, &choices) != nil || choices == nil {
-		return false
-	}
-	for _, answer := range choices {
-		var value map[string]json.RawMessage
-		if json.Unmarshal(answer, &value) != nil || value == nil {
-			return false
-		}
-	}
-	return true
-}
-
-func (d BriefDraft) answerJSON() ([]byte, error) {
-	if d.DecisionAnswers != nil {
-		return json.Marshal(d.DecisionAnswers)
-	}
-	return json.Marshal(d.Answers)
+	d.DecisionAnswers = &BriefDecisions{Decisions: map[string]BriefAnswer{}}
+	return json.Unmarshal(raw, &d.DecisionAnswers)
 }
 
 func (d BriefDraft) Decided() int {
@@ -127,12 +56,6 @@ func (d BriefDraft) Decided() int {
 			if len(a.Picks) > 0 {
 				n++
 			}
-		}
-		return n
-	}
-	for _, a := range d.Answers {
-		if a.Skip || len(a.Picks) > 0 || strings.TrimSpace(a.Note) != "" {
-			n++
 		}
 	}
 	return n
@@ -153,7 +76,7 @@ func ofPublication(kept, born string) bool {
 func (s *Store) BriefDraftOf(ctx context.Context, id, born string) (draft BriefDraft, err error) {
 	defer func() { err = Unavailable(err) }()
 
-	draft = BriefDraft{Answers: map[string]BriefAnswer{}}
+	draft = BriefDraft{}
 	pool, err := s.Pool()
 	if err != nil {
 		return draft, err
@@ -174,17 +97,14 @@ func (s *Store) BriefDraftOf(ctx context.Context, id, born string) (draft BriefD
 		return draft, nil
 	}
 	if err := draft.readAnswers(raw); err != nil {
-		return BriefDraft{Answers: map[string]BriefAnswer{}}, err
-	}
-	if draft.Answers == nil {
-		draft.Answers = map[string]BriefAnswer{}
+		return BriefDraft{}, err
 	}
 	draft.UpdatedAt = updated
 	draft.SentAt = sent
 	return draft, nil
 }
 
-// BriefProgress counts decided choices, or answered questions for question documents,
+// BriefProgress counts decided choices for every brief,
 // given as its id and the publication the shelf holds.
 //
 // One query for the whole list: a shelf of several dozen briefs would
@@ -265,22 +185,9 @@ func briefIDs(briefs map[string]string) []string {
 	return ids
 }
 
-// SaveBriefDraft writes the answers as they stand into the draft of one
-// publication. Sending is a separate mark: a person who has sent a brief and
-// comes back to it must see that it went, not an empty form. The mark of an
-// earlier publication does not carry over.
-func (s *Store) SaveBriefDraft(ctx context.Context, id, born string, answers map[string]BriefAnswer) (err error) {
-	if answers == nil {
-		answers = map[string]BriefAnswer{}
-	}
-	return s.saveBriefDraft(ctx, id, born, answers)
-}
-
-func (s *Store) SaveBriefDecisions(ctx context.Context, id, born string, answers BriefDecisions) error {
-	return s.saveBriefDraft(ctx, id, born, answers)
-}
-
-func (s *Store) saveBriefDraft(ctx context.Context, id, born string, answers any) (err error) {
+// SaveBriefDecisions keeps the answers to one publication. A sent publication
+// stays closed; publishing another under its name opens a new draft.
+func (s *Store) SaveBriefDecisions(ctx context.Context, id, born string, answers BriefDecisions) (err error) {
 	defer func() { err = Unavailable(err) }()
 
 	pool, err := s.Pool()
@@ -321,7 +228,7 @@ func (s *Store) LockBrief(ctx context.Context, id, born string) (*BriefSend, err
 	if err != nil {
 		return nil, err
 	}
-	lease := &BriefSend{tx: tx, id: id, born: born, Draft: BriefDraft{Answers: map[string]BriefAnswer{}}}
+	lease := &BriefSend{tx: tx, id: id, born: born, Draft: BriefDraft{}}
 	if _, err = tx.Exec(ctx, `INSERT INTO brief_draft (brief_id, born) VALUES ($1, $2) ON CONFLICT DO NOTHING`, id, born); err != nil {
 		lease.Close(ctx)
 		return nil, err
@@ -348,7 +255,7 @@ func (s *Store) LockBrief(ctx context.Context, id, born string) (*BriefSend, err
 func (b *BriefSend) Close(ctx context.Context) { _ = b.tx.Rollback(ctx) }
 
 func (b *BriefSend) Finish(ctx context.Context) error {
-	raw, err := b.Draft.answerJSON()
+	raw, err := json.Marshal(b.Draft.DecisionAnswers)
 	if err != nil {
 		return err
 	}
@@ -356,23 +263,6 @@ func (b *BriefSend) Finish(ctx context.Context) error {
 		return err
 	}
 	return b.tx.Commit(ctx)
-}
-
-// MarkBriefSent records that the answers of one publication have gone into
-// the session. The answers of an earlier publication do not go with the mark.
-func (s *Store) MarkBriefSent(ctx context.Context, id, born string) (err error) {
-	defer func() { err = Unavailable(err) }()
-
-	pool, err := s.Pool()
-	if err != nil {
-		return err
-	}
-	_, err = pool.Exec(ctx,
-		`INSERT INTO brief_draft (brief_id, born, sent_at) VALUES ($1, $2, now())
-		 ON CONFLICT (brief_id) DO UPDATE SET sent_at = now(), born = EXCLUDED.born,
-		     answers = CASE WHEN brief_draft.born IN ('', EXCLUDED.born) THEN brief_draft.answers ELSE '{}'::jsonb END`,
-		id, born)
-	return err
 }
 
 // DropBriefDraft removes what a person typed into a brief. It follows the

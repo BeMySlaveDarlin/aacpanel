@@ -21,12 +21,8 @@ import (
 	"aacpanel/internal/store"
 )
 
-func emptyBriefDraft(doc *chat.Brief) store.BriefDraft {
-	draft := store.BriefDraft{Answers: map[string]store.BriefAnswer{}}
-	if doc.DecisionForm() {
-		draft.DecisionAnswers = &store.BriefDecisions{Decisions: map[string]store.BriefAnswer{}}
-	}
-	return draft
+func emptyBriefDraft() store.BriefDraft {
+	return store.BriefDraft{DecisionAnswers: &store.BriefDecisions{Decisions: map[string]store.BriefAnswer{}}}
 }
 
 func cleanBriefDecisions(doc *chat.Brief, raw store.BriefDecisions) (store.BriefDecisions, error) {
@@ -51,9 +47,6 @@ func cleanBriefDecisions(doc *chat.Brief, raw store.BriefDecisions) (store.Brief
 		d, ok := known[id]
 		if !ok {
 			continue
-		}
-		if a.Skip {
-			return raw, fmt.Errorf("decision %s cannot be skipped; leave it unanswered", id)
 		}
 		if len([]rune(a.Note)) > 2000 {
 			return raw, fmt.Errorf("the note under decision %s is longer than 2000 characters", id)
@@ -84,7 +77,7 @@ func cleanBriefDecisions(doc *chat.Brief, raw store.BriefDecisions) (store.Brief
 	return out, nil
 }
 
-func briefDecisionReply(doc *chat.Brief, draft store.BriefDraft) string {
+func briefReply(doc *chat.Brief, draft store.BriefDraft) string {
 	answers := store.BriefDecisions{}
 	if draft.DecisionAnswers != nil {
 		answers = *draft.DecisionAnswers
@@ -179,10 +172,6 @@ func (s *Server) briefTarget(doc *chat.Brief) string {
 func (s *Server) apiBriefSend(w http.ResponseWriter, r *http.Request) {
 	doc, ok := s.briefDoc(w, r)
 	if !ok {
-		return
-	}
-	if !doc.DecisionForm() {
-		http.Error(w, "this brief uses the question form", http.StatusBadRequest)
 		return
 	}
 	if s.db == nil {

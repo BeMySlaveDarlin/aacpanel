@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<div id="root"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { useState } from "preact/hooks";
+import { Briefs } from "/src/screens/briefs.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { until } from "/check/fixtures/pie.js";
+
+const legacy = { id: "legacy", title: "Legacy", questions: [{ id: "old", kind: "pick" }] };
+const modern = { id: "modern", title: "Current brief", task: "Choose the order", why: "Ready to ship", decisions: [
+    { id: "order", title: "Order", multi: false, options: [
+        { key: "A", label: "Migration first", reason: "The code needs it", cost: "One rebuild", hours: 0.5, recommended: true },
+        { key: "B", label: "Code first", reason: "Earlier deployment", cost: "Temporary downtime", hours: 1.2, recommended: false },
+    ] },
+] };
+let apiError = false;
+const calls = [];
+const json = body => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+window.fetch = async (url, init) => {
+    const method = init?.method || "GET";
+    calls.push(`${method} ${url}`);
+    if (url === "/api/briefs") return json({ briefs: [
+        { id: legacy.id, title: legacy.title, decisions: 0 }, { id: modern.id, title: modern.title, decisions: 1 },
+    ] });
+    if (method === "DELETE") return json({ ok: true });
+    if (url === "/api/briefs/legacy") {
+        if (apiError) return new Response("this brief's format is not supported: publish a task with decisions", { status: 422 });
+        return json({ brief: legacy });
+    }
+    if (url === "/api/briefs/modern") return json({ brief: modern });
+    return new Response("missing", { status: 404 });
+};
+function App() {
+    const [open, setOpen] = useState(null);
+    return h(ToastHost, null, h(Briefs, { open, onOpen: setOpen, onLeave: () => setOpen(null) }));
+}
+render(h(App), document.querySelector("#root"));
+const cards = () => Array.from(document.querySelectorAll(".bcard"));
+const back = async () => {
+    document.querySelector(".phead .pclose").click();
+    await until(() => cards().length === 2, "the shelf after returning");
+};
+window.done = (async () => {
+    await until(() => cards().length === 2, "the mixed shelf");
+    const titles = cards().map(card => card.querySelector(".bcard-t").textContent);
+    cards()[0].click();
+    await until(() => document.querySelector('[role="alert"]'), "the unsupported response");
+    const raw = document.querySelector('[role="alert"]').textContent;
+    const fields = document.querySelectorAll("input, textarea").length;
+    await back();
+    apiError = true;
+    cards()[0].click();
+    await until(() => document.querySelector('[role="alert"]'), "the API refusal");
+    const refusal = document.querySelector('[role="alert"]').textContent;
+    await back();
+    cards()[1].click();
+    await until(() => document.querySelector(".bdecision-remove"), "the supported document");
+    document.querySelector(".bdecision-remove").click();
+    await until(() => document.querySelector(".bdecision-remove")?.textContent.includes("Remove it?"), "the removal question");
+    const beforeConfirm = calls.filter(call => call.startsWith("DELETE")).length;
+    document.querySelector(".bdecision-remove").click();
+    await until(() => cards().length === 2, "the shelf after removal");
+    return { titles, raw, fields, refusal, beforeConfirm, removed: calls.filter(call => call.startsWith("DELETE")), returned: true };
+})();
+</script>

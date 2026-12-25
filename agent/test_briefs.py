@@ -198,18 +198,18 @@ class ShelfStore(unittest.TestCase):
         self.put()
         card = self.shelf.cards()[0]
         self.assertEqual(card["id"], "seven-after-twelve")
-        self.assertEqual(card["questions"], 2)
         self.assertEqual(card["decisions"], 2)
         self.assertEqual(card["sessionId"], "s-1")
         self.assertNotIn("lede", card)
 
-    def test_a_card_counts_only_what_asks_something(self):
-        """A block of kind "none" is a section with a number on it. Counting it
-        promises an answer on the card, on the phone and in the progress."""
-        old = {"id": "legacy", "title": "Legacy", "questions": [
-            {"id": "one", "kind": "pick"}, {"id": "reading", "kind": "none"}]}
+    def test_a_question_document_does_not_break_the_shelf(self):
+        old = {"id": "legacy", "title": "Legacy", "questions": [{"id": "one", "kind": "pick"}]}
         self.shelf.put(old)
-        self.assertEqual(self.shelf.cards()[0]["questions"], 1)
+        self.put()
+        cards = {card["id"]: card for card in self.shelf.cards()}
+        self.assertEqual(set(cards), {"legacy", "seven-after-twelve"})
+        self.assertEqual(cards["legacy"]["decisions"], 0)
+        self.assertEqual(cards["seven-after-twelve"]["decisions"], 2)
         self.assertEqual(self.shelf.of("legacy"), old)
 
     def test_cards_can_be_asked_for_one_session(self):

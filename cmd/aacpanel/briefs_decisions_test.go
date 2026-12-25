@@ -38,7 +38,6 @@ func TestDecisionDraftChecksItsOwnOptions(t *testing.T) {
 	for name, raw := range map[string]store.BriefDecisions{
 		"single choice":    {Decisions: map[string]store.BriefAnswer{"order": {Picks: []string{"A", "B"}}}},
 		"duplicate key":    {Decisions: map[string]store.BriefAnswer{"checks": {Picks: []string{"A", "A"}}}},
-		"skip":             {Decisions: map[string]store.BriefAnswer{"order": {Skip: true}}},
 		"long choice note": {Decisions: map[string]store.BriefAnswer{"order": {Note: strings.Repeat("x", 2001)}}},
 		"long task note":   {Note: strings.Repeat("x", 4001)},
 	} {
@@ -149,6 +148,8 @@ func TestDecisionBriefRefusalsKeepDraftOpenPG(t *testing.T) {
 	for _, body := range []string{
 		`{"decisions":{"checks":{"picks":["A","A"]}}}`,
 		`{"decisions":{"order":{"picks":["A","B"]}}}`,
+		`{"decisions":{"order":{"skip":true}}}`,
+		`{"order":{"picks":["A"]}}`,
 	} {
 		if code := desk.save(body); code != http.StatusBadRequest {
 			t.Fatalf("invalid draft: %d", code)
@@ -162,9 +163,6 @@ func TestDecisionBriefRefusalsKeepDraftOpenPG(t *testing.T) {
 	}
 	if code := desk.save(`{"decisions":{"order":{"picks":["A"]}}}`); code != http.StatusOK {
 		t.Fatal(code)
-	}
-	if code := desk.markSent(); code != http.StatusBadRequest {
-		t.Fatalf("decisions marked without delivery: %d", code)
 	}
 	desk.srv.host = host.NewReader(snapshotWith(t, `{"sessions":[{"session":"elsewhere","cwd":"/srv/elsewhere"}]}`))
 	if w := desk.request(http.MethodPost, "", desk.srv.apiBriefSend); w.Code != http.StatusConflict {

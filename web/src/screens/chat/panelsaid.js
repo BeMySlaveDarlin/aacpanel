@@ -8,7 +8,7 @@
 // stays a message of the person.
 //
 // The writers are secretMessage in internal/executor/secret.go, briefReply in
-// cmd/aacpanel/briefs.go, signal in screens/repo/notes.js, Reply in
+// cmd/aacpanel/briefs_decisions.go, signal in screens/repo/notes.js, Reply in
 // internal/request/request.go, and asyncAnswer and asyncPutAway here, beside
 // their reader. The samples in web/check/testdata/panel-said.json hold the
 // writers' words and the shapes below together, the answer to codex by the fixture of
@@ -88,6 +88,8 @@ const answered = (row) => row.skipped || row.picks.length > 0 || row.note !== ""
 // A question is said whole once something stands under it.
 const settled = (row) => row.none || answered(row);
 
+// Sent question replies live in transcripts after their documents leave the shelf.
+// This reader keeps those letters folded in the feed.
 // brief reads the answers back question by question: a blank line, the number
 // and the question, then what it got — skipped, no answer, or the picks — and
 // the note last. A note may run over several lines with no indent; they are

@@ -137,7 +137,7 @@ func TestEachBriefSaysWhereItStands(t *testing.T) {
 	var got workShelfShot
 	runFixture(t, "workshelf.html", &got)
 
-	want := []string{"0 of 7", "sent", "2 of 4"}
+	want := []string{"0 of 7 decided", "sent", "2 of 4 decided"}
 	if len(got.OnBriefs.States) != len(want) {
 		t.Fatalf("the rows say %v", got.OnBriefs.States)
 	}

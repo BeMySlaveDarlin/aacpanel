@@ -690,10 +690,10 @@ same directory carries the work on. Without either, the send is refused and
 the draft stays open. No new right or action is needed.
 
 The collector accepts only the task-and-decisions form for publication.
-Question documents already on the shelf remain readable, with their question
-answers and sending path, until the shelf's age sweep removes them. Keeping
-both draft shapes costs a decoding branch; it keeps answers to a document
-somebody is still reading from being discarded during a service replacement.
+A question document found on the shelf still has a card, but opening or
+answering it reports that its format is unsupported. Drafts use only the
+decision shape. Replies already sent in the question form remain folded cards
+in the transcript; their parser is kept for reading that history.
 
 **The shelf of readings.** A review of a branch travels the other way: the
 person writes notes on lines of code, and the session is handed them. The notes

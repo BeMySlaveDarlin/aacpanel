@@ -8,7 +8,6 @@ by which there is no npm in the project.
 |---|---|---|---|
 | `inter-400-*.woff2`, `inter-600-*.woff2` | Inter, 400 and 600–800 | Google Fonts | SIL OFL 1.1 (`OFL-Inter.txt`) |
 | `jetbrains-mono-400-*.woff2` | JetBrains Mono, 400 | Google Fonts | SIL OFL 1.1 (`OFL-JetBrainsMono.txt`) |
-| `brief/literata-600-*.woff2`, `brief/literata-700-*.woff2` | Literata, 600 and 700 | Google Fonts | SIL OFL 1.1 (`brief/OFL-Literata.txt`) |
 
 **This directory is not a dump:** `webbuild` puts **every** `.woff2` lying
 directly in it into the service worker's precache, so a file no token of
@@ -38,11 +37,3 @@ not embolden text, and what claude writes into it is not always latin. Twenty
 kilobytes for both files — a seventh of Inter, and this is the case where the
 weight in the precache pays for itself: the font works on every screen with code
 on it, not on one.
-
-## Literata — the headings of a brief
-
-The paper look of a brief is the one thing that cannot borrow its type from the
-panel, and it is opened now and then. So Literata lies in `brief/`, which the
-precache does not walk into, and is loaded only where a brief is open: 267 KB on
-every install for such a screen is a bad trade.
-

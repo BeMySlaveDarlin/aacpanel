@@ -67,7 +67,8 @@ window.fetch = async (url, init) => {
     return new Response("", { status: 404 });
 };
 const root = document.querySelector("#root");
-const form = () => root.querySelector(".brief-decisions");
+// The wrapper stands from the first frame, over "Opening brief…": the form is there once its task is.
+const form = () => root.querySelector(".brief-decisions:has(.btask)");
 const q = (selector) => form()?.querySelector(selector);
 const all = (selector) => Array.from(form().querySelectorAll(selector));
 const text = (selector) => all(selector).map(n => n.textContent.trim());

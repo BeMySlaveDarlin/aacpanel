@@ -41,7 +41,6 @@ function Card({ card, snapshot, onOpen, onDrop, asking, onAsk }) {
       <div class="bcard-row">
         <button type="button" class=${`bcard is-${mark.tone}`} onClick=${() => onOpen(card.id)}>
             <span class="bcard-t">${card.title}</span>
-            ${card.eyebrow && html`<span class="bcard-s">${card.eyebrow}</span>`}
             <span class="bcard-meta">
                 <span class=${who.live ? "bcard-live" : ""}>${who.name}</span>
                 ${when(card.at) && html`<span class="bcard-at">${when(card.at)}</span>`}
@@ -92,7 +91,7 @@ export function Briefs({ snapshot, exec, onSession, open, onOpen, onLeave, onBac
         let ready = 0;
         for (const card of rows) {
             if (card.sent) continue;
-            const total = card.decisions || card.questions;
+            const total = card.decisions;
             if (total && card.answered >= total) ready++;
             else waiting++;
         }

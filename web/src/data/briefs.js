@@ -50,13 +50,6 @@ export async function saveDraft(id, answers) {
     return body(r, "the draft was not saved");
 }
 
-// markSent records that the answers have gone into the session. The sending
-// itself is an action and goes through the gate, not through here.
-export async function markSent(id) {
-    const r = await fetch(`/api/briefs/${encodeURIComponent(id)}/sent`, { method: "POST" });
-    return body(r, "the mark was not saved");
-}
-
 export async function sendDecisions(id) {
     const r = await fetch(`/api/briefs/${encodeURIComponent(id)}/send`, { method: "POST" });
     return body(r, "the decisions were not sent");
@@ -75,9 +68,9 @@ export async function drop(id) {
 export function state(card) {
     if (!card) return { word: "", tone: "", share: 0 };
     if (card.sent) return { word: "sent", tone: "sent", share: 1 };
-    const total = card.decisions || card.questions;
-    if (!total) return { word: "to read", tone: "read", share: 0 };
-    const of = `${card.answered || 0} of ${total}${card.decisions ? " decided" : ""}`;
+    const total = card.decisions;
+    if (!total) return { word: "unsupported format", tone: "read", share: 0 };
+    const of = `${card.answered || 0} of ${total} decided`;
     if ((card.answered || 0) >= total) return { word: of, tone: "ready", share: 1 };
     if ((card.answered || 0) > 0) return { word: of, tone: "part", share: (card.answered || 0) / total };
     return { word: of, tone: "fresh", share: 0 };
