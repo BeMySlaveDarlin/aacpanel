@@ -420,6 +420,9 @@ func (s *Server) restartOnceLocked(ctx context.Context, now time.Time) (string, 
 			continue
 		}
 		c, exists := byID[row.SessionID]
+		if justCancelled(c, now) {
+			continue
+		}
 		if exists && resumedAfter(c, now) {
 			c, exists = store.RestartCycle{}, false
 		}
@@ -639,7 +642,8 @@ func (s *Server) apiRestartPolicy(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			for _, cycle := range cycles {
-				if cycle.Conversation == row.SessionID && cycle.Done && !resumedAfter(cycle, time.Now()) {
+				if cycle.Conversation == row.SessionID && cycle.Done &&
+					(justCancelled(cycle, time.Now()) || !resumedAfter(cycle, time.Now())) {
 					policy.Automatic = false
 					break
 				}
@@ -669,6 +673,13 @@ func resumedAfter(c store.RestartCycle, now time.Time) bool {
 		last = *c.ReadyAt
 	}
 	return now.Sub(last) > restartResumed
+}
+
+// justCancelled keeps the cap off a conversation right after a cancel: a
+// preparation the person asked for long before they cancelled it would leave
+// the cap free to restart the session at the very next tick.
+func justCancelled(c store.RestartCycle, now time.Time) bool {
+	return c.CancelledAt != nil && now.Sub(*c.CancelledAt) <= restartResumed
 }
 
 func cycleRequest(c store.RestartCycle, step restartStep) (action.Request, map[string]any) {

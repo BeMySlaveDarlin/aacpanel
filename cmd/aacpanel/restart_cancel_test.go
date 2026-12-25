@@ -417,7 +417,8 @@ func TestTheCapDoesNotRepeatACancelledRestartPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(t.Context(), "UPDATE session_restarts SET commanded_at = commanded_at - interval '3 hours'"); err != nil {
+	if _, err := pool.Exec(t.Context(), `UPDATE session_restarts
+		SET commanded_at = commanded_at - interval '3 hours', cancelled_at = cancelled_at - interval '3 hours'`); err != nil {
 		t.Fatal(err)
 	}
 	if automatic() {
@@ -435,13 +436,58 @@ func TestTheCapDoesNotRepeatACancelledRestartPG(t *testing.T) {
 	if req := preparationRequest(t, fake); req.Text != restartMessage(manualRestartCommand) {
 		t.Fatalf("the new command: %+v", req)
 	}
+	// The person cancels what has hung for hours, and the cap has to leave the
+	// session alone for as long as after a restart asked for just now.
+	if _, err := pool.Exec(t.Context(), "UPDATE session_restarts SET commanded_at = commanded_at - interval '3 hours'"); err != nil {
+		t.Fatal(err)
+	}
 	detailOf(t, post(t, srv, cancelByConversation))
 	preparationRequest(t, fake)
 	tick(now.Add(restartEvery))
 	noPreparationAction(t, fake)
+	if automatic() {
+		t.Fatal("the stamp promises a restart right after the person cancelled one")
+	}
 	tick(now.Add(restartResumed + time.Minute))
 	if req := preparationRequest(t, fake); req.Text != restartMessage(restartCommand) {
 		t.Fatalf("a cancelled restart of the person held the cap off: %+v", req)
+	}
+}
+
+// A wrap-up the person cancelled is no saved session, and no reason to restart
+// it at the next tick either.
+func TestTheCapWaitsAfterACancelledWrapUpPG(t *testing.T) {
+	srv, fake, dir := restartServer(t)
+	list, err := srv.db.Profiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.db.UpdateProfile(t.Context(), list[0].ID, store.ProfileEdit{LaunchSet: map[string]any{
+		"autoRestart": true, "contextCap": 80,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	pct, known := 79.0, true
+	row := cancelRow(dir)
+	row.Pct, row.Limit, row.LimitKnown = &pct, 1000000, &known
+	now := time.Now().Truncate(time.Second)
+	tick := func(at time.Time) {
+		t.Helper()
+		restartSnapshot(t, srv, row, at)
+		if err := srv.restartOnce(t.Context(), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restartSnapshot(t, srv, row, now)
+	if w := post(t, srv, `{"kind":"session.finalize","target":"aacpanel-2"}`); w.Code != http.StatusOK {
+		t.Fatalf("wrap-up: %d %s", w.Code, w.Body.String())
+	}
+	detailOf(t, post(t, srv, cancelByConversation))
+	tick(now.Add(restartEvery))
+	noPreparationAction(t, fake)
+	tick(now.Add(restartResumed + time.Minute))
+	if req := preparationRequest(t, fake); req.Text != restartMessage(restartCommand) {
+		t.Fatalf("the cap after a cancelled wrap-up: %+v", req)
 	}
 }
 

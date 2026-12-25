@@ -395,7 +395,8 @@ holds without it, and its answer says the session was not told. A restart at
 the cap cancelled so does not start on that conversation by itself again, and
 the restart policy says so to the prompt stamp; the price is a session that
 grows to its window until the person restarts it. Cancelling a preparation the
-person asked for leaves the cap to its own rule.
+person asked for leaves the cap to its own rule ten minutes later: a request
+that had hung for hours would otherwise be followed by the cap's at the next tick.
 
 **A project pause belongs to the panel.** The `project.pause` service action
 resolves a project, its map group or one session. Project and group scopes
