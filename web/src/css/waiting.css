@@ -37,7 +37,9 @@
 .chaintext > :last-child { margin-bottom: 0; }
 .chainbody { min-width: 0; margin: .5rem 0 0 1.55rem; }
 .chaincommand .mdcode { margin: .4rem 0; }
-.chaincommand .mdcode pre { padding-right: 2.8rem; }
+/* A long command scrolls in a window as high as that of the output, and the
+   buttons of the step stay near its words. */
+.chaincommand .mdcode pre { max-height: 12rem; overflow: auto; padding-right: 2.8rem; }
 .chaincommand .mdcode code { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 /* The output of a step copies whole from the corner, as a block of code does. */
 .chainoutbox { position: relative; }

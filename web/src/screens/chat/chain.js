@@ -96,7 +96,7 @@ function ChainStep({ step, number, current, act, output, onAnswer, onRun, onStop
     const canAnswer = current && act.state === "open" && step.who === "you";
     const content = html`<div class="chainbody">
         ${step.command && html`<div class="chaincommand">
-            <div class="mdcode"><pre><code>${step.command}</code></pre><button class="mdcopy" type="button" title="Copy the code" aria-label="Copy the code">${Icon.copy()}</button></div>
+            <div class="mdcode"><pre tabIndex="0" aria-label=${`Command of step ${number}`}><code>${step.command}</code></pre><button class="mdcopy" type="button" title="Copy the code" aria-label="Copy the code">${Icon.copy()}</button></div>
         </div>`}
         ${output?.tail && html`<div class="chainoutbox">
             <pre class="chainout" tabIndex="0" aria-label=${`Output of step ${number}`}>${autolink(output.tail)}</pre>
