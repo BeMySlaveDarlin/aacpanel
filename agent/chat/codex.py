@@ -308,7 +308,7 @@ def context(path):
     size = st.st_size
     for back in TAIL_STEPS + (size,):
         start = max(0, size - back)
-        out = {"tokens": 0, "limit": 0, "at": "", "model": "", "effort": "", "turn": ""}
+        out = {"tokens": 0, "limit": 0, "at": "", "lastTurnAt": "", "model": "", "effort": "", "turn": ""}
         try:
             with open(path, "rb") as f:
                 f.seek(start)
@@ -419,6 +419,8 @@ def _take(raw, out):
     if payload.get("type") == "task_started":
         out["turn"] = "on"
         out["limit"] = _count(payload.get("model_context_window")) or out["limit"]
+        if isinstance(record.get("timestamp"), str) and record["timestamp"]:
+            out["lastTurnAt"] = record["timestamp"]
         return
     if payload.get("type") != "token_count":
         return

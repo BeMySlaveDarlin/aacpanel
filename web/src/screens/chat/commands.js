@@ -10,6 +10,7 @@ import { useRef } from "preact/hooks";
 import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
+import { WRAP_UP_NOTE, finalizeWhy } from "../sessions/prepare.js";
 import { COMMANDS, SCREENS } from "../../actions/registry.js";
 import { Icon } from "../../ui/icons.js";
 import { useHold } from "../../ui/pie.js";
@@ -49,7 +50,7 @@ export function panelCommands({ stream, live, pick, side }) {
     const talk = [
         ...(side ? [{ id: "btw", line: "/btw", note: "A question aside", kind: "side" }] : []),
         ...commandRows(SENT, stream),
-        { id: "finalize", line: "Wrap up", note: "Save the task registry and handoff; leave the session open", kind: "finalize", action: "session.finalize" },
+        { id: "finalize", line: "Wrap up", note: WRAP_UP_NOTE, kind: "finalize", action: "session.finalize" },
     ];
     return [
         { title: "Screens", rows: screens },
@@ -92,8 +93,8 @@ export function CommandsSheet({ name, live, exec, onScreen, onPicker, onSide, on
         { id: "arts", line: "Pages", note: fresh ? `${fresh} unread` : "All opened", kind: "work" },
         { id: "workflows", line: "Workflows", note: `${(work?.workflows || []).filter((flow) => flow.status === "running").length} running`, kind: "work" },
     ] });
-    const canFinalize = knows(exec, "session.finalize") && Boolean(live?.prepareAvailable);
-    const finalizeWhy = !live?.prepareAvailable ? "preparation needs a mapped Claude session with panel tools" : whyNot(exec, "session.finalize");
+    const finalizeErr = finalizeWhy(live, exec);
+    const canFinalize = !finalizeErr;
 
     const press = async (row) => {
         if (row.kind === "finalize") {
@@ -126,7 +127,7 @@ export function CommandsSheet({ name, live, exec, onScreen, onPicker, onSide, on
                             <li key=${row.id}>
                                 <button type="button" class="mcprow" onClick=${() => press(row)} disabled=${off}>
                                     <span class="cmdname">${row.line}</span>
-                                    <span class="cmdrownote">${off ? row.kind === "finalize" ? finalizeWhy : why : row.note}</span>
+                                    <span class="cmdrownote">${off ? row.kind === "finalize" ? finalizeErr : why : row.note}</span>
                                     <span class="crgo">${Icon.chevron()}</span>
                                 </button>
                             </li>

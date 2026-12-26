@@ -299,6 +299,12 @@ func (l *Link) Resume(ctx context.Context, threadID string) (string, error) {
 // ResumeIn supplies a new cwd only for a relocated project; an empty directory
 // leaves the daemon's saved cwd in force.
 func (l *Link) ResumeIn(ctx context.Context, threadID, cwd string) (string, error) {
+	return l.ResumeWith(ctx, threadID, cwd, "", "")
+}
+
+// ResumeWith resumes a thread and optionally overrides its model and reasoning
+// effort for the resumed session.
+func (l *Link) ResumeWith(ctx context.Context, threadID, cwd, model, effort string) (string, error) {
 	c, err := l.client()
 	if err != nil {
 		return "", err
@@ -312,6 +318,12 @@ func (l *Link) ResumeIn(ctx context.Context, threadID, cwd string) (string, erro
 	params := map[string]any{"threadId": threadID, "excludeTurns": true}
 	if cwd != "" {
 		params["cwd"] = cwd
+	}
+	if model != "" {
+		params["model"] = model
+	}
+	if effort != "" {
+		params["config"] = map[string]any{"model_reasoning_effort": effort}
 	}
 	if err := within(ctx, c, "thread/resume", params, &out); err != nil {
 		return "", err

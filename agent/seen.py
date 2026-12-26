@@ -57,7 +57,7 @@ CHIPS = ("[Image#", "[Pastedtext#")
 # executor places sessions and daemons by are read; the rest of an environment
 # carries keys.
 PROCESS_VARS = (
-    "CLAUDE_CONFIG_DIR", "CLAUDE_JOB_DIR", "CODEX_HOME", "HOME",
+    "CLAUDE_CONFIG_DIR", "CLAUDE_JOB_DIR", "CODEX_HOME", "CODEX_THREAD_ID", "HOME",
     "AACP_SESSION", "AACP_CONTOUR", "AACP_PARENT", "AACP_MCP_OFF",
 )
 

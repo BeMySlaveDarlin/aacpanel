@@ -50,6 +50,9 @@ export function AgyChat(props) {
     const pick = useAgyPick(name, live, catalog);
     const canCompact = knows(exec, "session.command");
     const compact = () => (canCompact ? run("session.command", name, { command: "compact", arg: "" }) : Promise.resolve({ ok: false }));
+    const finalize = () => (knows(exec, "session.finalize") && live?.prepareAvailable
+        ? run("session.finalize", name, {})
+        : Promise.resolve({ ok: false }));
 
     const canTerm = term.ok && Boolean(live) && !live.outside;
     const [picked, pickView] = useViewPick(name, canTerm, wide);
@@ -81,8 +84,8 @@ export function AgyChat(props) {
         // session/cancel still stops those tasks, gated via stopOptions.
         composer: ({ work }) => ({ ids: onStream, commands: true, agy: true, busy: live.status === "busy",
             stopOptions: agyStopOptions(live, work) }),
-        strip: ({ wide, setInsert }) => html`<${AgyStrip} wide=${wide} exec=${exec} now=${pick.now}
-                                                          open=${open} onOpen=${setOpen} onCompact=${compact}
+        strip: ({ wide, setInsert }) => html`<${AgyStrip} wide=${wide} exec=${exec} live=${live} now=${pick.now}
+                                                          open=${open} onOpen=${setOpen} onCompact=${compact} onFinalize=${finalize}
                                                           onCommand=${insertCommand(setInsert)}
                                                           catalog=${catalog} commands=${commands} set=${pick.set} />`,
         look: (look, { setLook, setInsert }) => {
@@ -95,15 +98,16 @@ export function AgyChat(props) {
                 : look.kind === "rename"
                 ? html`<${RenameSheet} name=${name} exec=${exec} taken=${takenNames(snapshot)} onDone=${close} />`
                 : look.kind === "commands"
-                ? html`<${AgyCommandsSheet} name=${name} exec=${exec}
+                ? html`<${AgyCommandsSheet} name=${name} live=${live} exec=${exec}
                                             onCompact=${() => { close(); compact(); }}
+                                            onFinalize=${() => { close(); finalize(); }}
                                             onCommand=${(cmd) => { close(); insertCommand(setInsert)(cmd); }} />`
                 : html`<${McpSheet} name=${name} exec=${exec} />`;
             return { label: OWN_LOOKS[look.kind], node };
         },
-        sheets: ({ wide, setInsert }) => html`<${AgySheets} wide=${wide} exec=${exec}
+        sheets: ({ wide, setInsert }) => html`<${AgySheets} wide=${wide} exec=${exec} live=${live}
                                                             open=${open} onClose=${() => setOpen("")}
-                                                            onCompact=${compact} onCommand=${insertCommand(setInsert)}
+                                                            onCompact=${compact} onFinalize=${finalize} onCommand=${insertCommand(setInsert)}
                                                             now=${pick.now} catalog=${catalog}
                                                             commands=${commands} set=${pick.set} />`,
         aside: () => null,
@@ -113,9 +117,9 @@ export function AgyChat(props) {
 
 // AgyCommandsSheet loads Gemini's slash commands when opened outside the strip
 // (for example via QuickCommands -> All commands).
-function AgyCommandsSheet({ name, exec, onCompact, onCommand }) {
+function AgyCommandsSheet({ name, live, exec, onCompact, onFinalize, onCommand }) {
     const commands = useAgyCommands(name, true);
-    return html`<${AgyCommandsPane} exec=${exec} commands=${commands} onCompact=${onCompact} onCommand=${onCommand} />`;
+    return html`<${AgyCommandsPane} exec=${exec} live=${live} commands=${commands} onCompact=${onCompact} onFinalize=${onFinalize} onCommand=${onCommand} />`;
 }
 
 // AgySections fills the session tools sheet on phones: where the session lives,

@@ -128,7 +128,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	if strings.Join(got.Procs, "|") != "background processes: 3 running|subagents: none" {
 		t.Errorf("the end of the band counts %v, expected the background processes and the agents", got.Procs)
 	}
-	if strings.Join(got.Thread, "|") != "1 Compact|2 Review|3 Rename|4 Goal" || !got.GoalPane.MenuDown || got.GoalPane.Back {
+	if strings.Join(got.Thread, "|") != "1 Compact|2 Review|3 Rename|4 Goal|5 Wrap up" || !got.GoalPane.MenuDown || got.GoalPane.Back {
 		t.Errorf("the menu of the thread is %v, and its goal opens as %+v — a sheet with nothing to go back to", got.Thread, got.GoalPane)
 	}
 	if got.Think.Label != "how codex thinks" || got.Think.Plan ||
@@ -179,7 +179,7 @@ func TestTheBandOfACodexThreadOpensMenusAtADesk(t *testing.T) {
 	}
 	// The tenth command has no number key, and its row shows none.
 	if strings.Join(ad.Commands, "|") != "1 /compact|2 /goal|3 /skill-03|4 /skill-04|5 /skill-05|6 /skill-06|"+
-		"7 /skill-07|8 /skill-08|9 /skill-09| /skill-10" ||
+		"7 /skill-07|8 /skill-08|9 /skill-09| /skill-10| Wrap up" ||
 		ad.CompactSent == nil || ad.CompactSent.Target != "gem-desk" || ad.CompactSent.Params["command"] != "compact" {
 		t.Errorf("Agy desktop commands menu: rows=%v sent=%+v", ad.Commands, ad.CompactSent)
 	}

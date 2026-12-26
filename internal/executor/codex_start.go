@@ -286,7 +286,11 @@ func (e *Executor) codexResume(ctx context.Context, req action.Request) (string,
 			return "", "", err
 		}
 	}
-	cwd, err := link.ResumeIn(ctx, threadID, dir)
+	var model, effort string
+	if req.Codex != nil {
+		model, effort = req.Codex.Model, req.Codex.Effort
+	}
+	cwd, err := link.ResumeWith(ctx, threadID, dir, model, effort)
 	if err != nil {
 		return "", "", fmt.Errorf("thread %s was not resumed in the codex daemon of %s: %w", name, homeSaid(home), err)
 	}

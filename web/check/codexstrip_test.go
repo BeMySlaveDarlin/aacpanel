@@ -249,7 +249,7 @@ func TestTheBandOfACodexThreadSaysHowItThinksAndWhatItMayDo(t *testing.T) {
 	if a.PermAfter != "Plan" {
 		t.Errorf("Agy mode chip after Plan = %q", a.PermAfter)
 	}
-	if strings.Join(a.Commands, ",") != "/compact,/goal,/review-skill" || a.InsertedGoal != "/goal " {
+	if strings.Join(a.Commands, ",") != "/compact,/goal,/review-skill,Wrap up" || a.InsertedGoal != "/goal " {
 		t.Errorf("Agy commands = %v insertedGoal = %q", a.Commands, a.InsertedGoal)
 	}
 	if strings.Join(a.SlashHints, ",") != "/compact,/goal,/review-skill" {

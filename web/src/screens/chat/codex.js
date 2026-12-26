@@ -19,7 +19,7 @@ import { CODEX_CLOSE, CODEX_NOTE, CODEX_RESET, CODEX_RESTART, CODEX_STOP, codexR
 import { Conversation } from "./conversation.js";
 import { useCatalog } from "./catalog.js";
 import { CodexSheets, CodexStrip, useCodexPick } from "./codexpick.js";
-import { ProcessesChip, ProcessesSheet, RenamePane, useCompact } from "./codexthread.js";
+import { ProcessesChip, ProcessesSheet, RenamePane, useCompact, useFinalize } from "./codexthread.js";
 import { LOOK_NAMES } from "./look.js";
 import { AgentsChip, HeldChip } from "./work.js";
 import { McpSheet } from "./mcp.js";
@@ -64,6 +64,7 @@ export function CodexChat(props) {
     const catalog = useCatalog(name, open);
     const pick = useCodexPick(name, live, catalog);
     const compact = useCompact(name);
+    const finalize = useFinalize(name, exec);
     const cwd = (live && live.cwd) || "";
     const pct = live ? live.pct : null;
 
@@ -82,7 +83,7 @@ export function CodexChat(props) {
         // to stop.
         composer: () => ({ ids: true, busy: live.status === "busy" && !live.turnOver }),
         strip: ({ wide }) => html`<${CodexStrip} wide=${wide} exec=${exec} live=${live} pct=${pct} now=${pick.now}
-                                                  open=${open} onOpen=${setOpen} onCompact=${compact}
+                                                  open=${open} onOpen=${setOpen} onCompact=${compact} onFinalize=${finalize}
                                                   catalog=${catalog} set=${pick.set} cwd=${cwd} />`,
         look: (look, { setLook }) => {
             if (!OWN_LOOKS[look.kind]) return null;
@@ -102,7 +103,7 @@ export function CodexChat(props) {
         },
         sheets: ({ wide }) => html`<${CodexSheets} wide=${wide} name=${name} live=${live} exec=${exec} pct=${pct}
                                                     open=${open} onOpen=${setOpen} onClose=${() => setOpen("")}
-                                                    onCompact=${compact} now=${pick.now} catalog=${catalog}
+                                                    onCompact=${compact} onFinalize=${finalize} now=${pick.now} catalog=${catalog}
                                                     set=${pick.set} cwd=${cwd} />`,
         aside: () => null,
     };

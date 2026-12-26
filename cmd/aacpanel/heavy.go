@@ -22,10 +22,6 @@ func (s *Server) heavySnapshot(ctx context.Context, payload []byte) []byte {
 		}
 		return payload
 	}
-	out, err := spliceField(payload, "heavy", view)
-	if err != nil {
-		return payload
-	}
 	places := map[string]int{}
 	for _, w := range view.Waiting {
 		if w.Session != "" && w.Place > 0 && (places[w.Session] == 0 || w.Place < places[w.Session]) {
@@ -33,22 +29,44 @@ func (s *Server) heavySnapshot(ctx context.Context, payload []byte) []byte {
 		}
 	}
 	var snapshot map[string]json.RawMessage
-	if json.Unmarshal(out, &snapshot) != nil {
-		return out
+	if json.Unmarshal(payload, &snapshot) != nil {
+		return payload
 	}
 	var rows []map[string]json.RawMessage
 	if json.Unmarshal(snapshot["sessions"], &rows) != nil {
-		return out
+		return payload
 	}
+	titles := map[string]string{}
 	for _, row := range rows {
-		if place := places[textField(row, "session")]; place > 0 {
+		name := textField(row, "session")
+		if title := textField(row, "title"); name != "" && title != "" {
+			titles[name] = title
+		}
+		if place := places[name]; place > 0 {
 			row["heavyPlace"], _ = json.Marshal(place)
 		}
 	}
-	snapshot["sessions"], _ = json.Marshal(rows)
+	for i := range view.Running {
+		if title := titles[view.Running[i].Session]; title != "" {
+			view.Running[i].Session = title
+		}
+	}
+	for i := range view.Waiting {
+		if title := titles[view.Waiting[i].Session]; title != "" {
+			view.Waiting[i].Session = title
+		}
+	}
+	snapshot["heavy"], err = json.Marshal(view)
+	if err != nil {
+		return payload
+	}
+	snapshot["sessions"], err = json.Marshal(rows)
+	if err != nil {
+		return payload
+	}
 	marked, err := json.Marshal(snapshot)
 	if err != nil {
-		return out
+		return payload
 	}
 	return marked
 }

@@ -114,8 +114,8 @@ func launchAgent(raw json.RawMessage) (string, error) {
 	return launch.Agent, err
 }
 
-// withStart lays the model and the effort of one start over a launch. Only
-// claude reads them: the launch of codex passes claude's keys over.
+// withStart lays the model and the effort of one start over a launch, using
+// the keys of the start's agent so overrides never bleed across agents.
 func withStart(raw json.RawMessage, start store.SessionStart) (json.RawMessage, error) {
 	if start.Model == "" && start.Effort == "" {
 		return raw, nil
@@ -126,37 +126,38 @@ func withStart(raw json.RawMessage, start store.SessionStart) (json.RawMessage, 
 			return nil, fmt.Errorf("the launch of the project was not parsed: %w", err)
 		}
 	}
+	modelKey, effortKey := "model", "effort"
+	switch start.Agent {
+	case schema.AgentCodex:
+		modelKey, effortKey = "codexModel", "codexEffort"
+	case schema.AgentAgy:
+		modelKey, effortKey = "agyModel", "agyEffort"
+	}
 	if start.Model != "" {
-		launch["model"] = start.Model
+		launch[modelKey] = start.Model
 	}
 	if start.Effort != "" {
-		launch["effort"] = start.Effort
+		launch[effortKey] = start.Effort
 	}
 	return json.Marshal(launch)
 }
 
-// keepStart records under the name a Claude session came up under the model,
-// the effort and the account its start was given, as the journal of the open
-// names them: the account only where it is not the binding's, which pickAccount
-// tells. A restart, a move and an automatic resume keep the name, and
-// startOver lays them over the map again. A new session given none, and a
-// resume someone asked for, drop the name's row: either is another session
-// under the name than the one whose start it was. An automatic resume — a
-// wake, a revive after a reboot — brings the same session back and leaves the
-// row as it is.
+// keepStart records under the name a session came up under its agent and the
+// model, effort and account its start was given: the account only where it is
+// not the binding's, which pickAccount tells. A restart, a move and an
+// automatic resume keep the name, and startOver lays them over the map again.
+// A new session given none, and a resume someone asked for, drop the name's
+// row: either is another session under the name than the one whose start it
+// was. An automatic resume — a wake, a revive after a reboot — brings the same
+// session back and leaves the row as it is.
 func (s *Server) keepStart(ctx context.Context, req action.Request, resp action.Response, journal map[string]any, automatic bool) error {
 	switch {
 	case s.db == nil:
 		return nil
-	case req.Kind == action.SessionResume && (automatic || req.Agent == action.ResumeCodex || req.Agent == action.ResumeAgy):
+	case req.Kind == action.SessionResume && automatic:
 		return nil
 	case req.Kind != action.SessionOpen && req.Kind != action.SessionResume:
 		return nil
-	}
-	if req.Project != nil {
-		if agent, err := launchAgent(req.Project.Launch); err != nil || agent == schema.AgentCodex || agent == schema.AgentAgy {
-			return err
-		}
 	}
 	name := resp.Session
 	if name == "" {
@@ -167,8 +168,17 @@ func (s *Server) keepStart(ctx context.Context, req action.Request, resp action.
 	}
 	var start store.SessionStart
 	if req.Kind == action.SessionOpen {
-		start.Model, _ = journal["model"].(string)
-		start.Effort, _ = journal["effort"].(string)
+		agent := schema.AgentClaude
+		if req.Project != nil {
+			agent = action.LaunchAgent(req.Project.Launch)
+		}
+		start.Agent = agent
+		if req.Project != nil && req.Project.Codex != nil {
+			start.Model, start.Effort = req.Project.Codex.Model, req.Project.Codex.Effort
+		} else {
+			start.Model, _ = journal["model"].(string)
+			start.Effort, _ = journal["effort"].(string)
+		}
 		if account, _ := journal["account"].(string); account != "" && req.Project != nil && req.Project.Account != nil {
 			start.AccountContour, start.Account = req.Project.Account.Contour, account
 		}
@@ -202,29 +212,65 @@ func (s *Server) keptStart(ctx context.Context, name string) (store.SessionStart
 
 // startOver lays the start kept under a session's name over the project it
 // comes back with from the map: the model and the effort over its launch, and
-// the account of the start over the one startOn picked, while that account is
-// still claude's in the contour the project is of. An account the map no
-// longer holds there — deleted, or the project moved to another contour — is
-// not laid over the binding in silence: the session starts on the binding,
-// and the note returned says why, for the journal of the start.
+// the account of the start over the one startOn picked, while that start
+// belongs to the same agent and its account is still in the contour the
+// project is of. An account the map no longer holds there — deleted, or the
+// project moved to another contour — is not laid over the binding in silence:
+// the session starts on the binding, and the note returned says why, for the
+// journal of the start.
 func (s *Server) startOver(ctx context.Context, name string, want *action.Project, found mapProject) (string, error) {
 	start, err := s.keptStart(ctx, name)
 	if err != nil {
 		return "", err
+	}
+	agent := action.LaunchAgent(want.Launch)
+	if start.Empty() || start.Agent != agent {
+		return "", nil
 	}
 	if want.Launch, err = withStart(want.Launch, start); err != nil || start.Account == "" {
 		return "", err
 	}
 	if start.AccountContour == found.profile.Name {
 		for _, a := range found.profile.Accounts {
-			if a.Agent == schema.AgentClaude && a.Name == start.Account {
+			if a.Agent == agent && a.Name == start.Account {
 				want.Account = startRef(found.profile.Name, a)
 				want.ConfigDir, want.Contour = "", ""
 				return "", nil
 			}
 		}
 	}
-	return fmt.Sprintf("account %s of contour %s, which the session was opened on, is not a claude account of "+
+	return fmt.Sprintf("account %s of contour %s, which the session was opened on, is not a %s account of "+
 		"contour %s that project %q is of any more: the session starts on the account the map binds",
-		start.Account, start.AccountContour, found.profile.Name, found.project.Name), nil
+		start.Account, start.AccountContour, agent, found.profile.Name, found.project.Name), nil
+}
+
+// codexStartOver lays a saved Codex start onto an automatic Codex resume,
+// where no Project payload is carried. Missing accounts fall back to the
+// binding already on req.Account with a note for the journal.
+func (s *Server) codexStartOver(ctx context.Context, name, contour string, profile *store.Profile, projectName string, req *action.Request) (string, error) {
+	start, err := s.keptStart(ctx, name)
+	if err != nil || start.Empty() || start.Agent != schema.AgentCodex {
+		return "", err
+	}
+	if start.Model != "" || start.Effort != "" {
+		req.Codex = &action.CodexLaunch{Model: start.Model, Effort: start.Effort}
+	}
+	if start.Account == "" {
+		return "", nil
+	}
+	if profile != nil && start.AccountContour == contour && profile.Name == contour {
+		for _, a := range profile.Accounts {
+			if a.Agent == schema.AgentCodex && a.Name == start.Account {
+				req.Account = startRef(contour, a)
+				return "", nil
+			}
+		}
+	}
+	where := fmt.Sprintf("contour %s", contour)
+	if projectName != "" {
+		where = fmt.Sprintf("contour %s that project %q is of", contour, projectName)
+	}
+	return fmt.Sprintf("account %s of contour %s, which the session was opened on, is not a %s account of "+
+		"%s any more: the session starts on the account the map binds",
+		start.Account, start.AccountContour, schema.AgentCodex, where), nil
 }

@@ -407,11 +407,12 @@ def _fill(data, path):
     The executor hears the daemon only while it is a client of the thread,
     and a turn another client runs reaches it through the rollout alone.
     """
-    found = (codex.context(path) if path else None) or {"tokens": 0, "limit": 0, "at": ""}
+    found = (codex.context(path) if path else None) or {"tokens": 0, "limit": 0, "at": "", "lastTurnAt": ""}
     heard = _heard(data)
     if heard and (not found["at"] or _epoch(heard["at"]) >= (_epoch(found["at"]) or 0)):
         if not heard["limit"]:
             heard["limit"] = found["limit"]
+        heard["lastTurnAt"] = found.get("lastTurnAt") or ""
         return heard
     return found
 
@@ -443,6 +444,8 @@ def _filled(found):
     tokens, limit = found["tokens"], found["limit"]
     out = {"tokens": tokens, "limit": limit, "pct": round(tokens / limit * 100, 1) if limit else 0.0,
            "limitKnown": limit > 0, "lastRequestAt": found["at"] or None}
+    if found.get("lastTurnAt"):
+        out["lastTurnAt"] = found["lastTurnAt"]
     if not found["at"]:
         out["noRequests"] = True
     return out

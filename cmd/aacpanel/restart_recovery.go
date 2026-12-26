@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"time"
@@ -154,6 +155,16 @@ func (s *Server) reopenRestart(ctx context.Context, c *store.RestartCycle) error
 	return err
 }
 
+// recoveryLaunch drops the map's opening/restart message when the cycle has
+// its own intent to deliver via SessionSend after reopening.
+func recoveryLaunch(raw json.RawMessage, cycleIntent string) (json.RawMessage, error) {
+	launch, err := restartLaunch(raw)
+	if err != nil || cycleIntent == "" {
+		return launch, err
+	}
+	return withLaunchField(launch, "intent", "")
+}
+
 // recoveryProject is the project the replacement of a closed conversation
 // opens in, with the start kept under its name, and why the account of that
 // start was not laid over the binding where it was not.
@@ -186,17 +197,24 @@ func (s *Server) recoveryProject(ctx context.Context, c store.RestartCycle) (*ac
 	if project == nil {
 		return nil, "", fmt.Errorf("the closed conversation no longer belongs to a project of the map")
 	}
-	if living != nil && living.Agent == schema.AgentAgy {
+	if living != nil && living.Agent == schema.AgentCodex {
+		if err := s.serves(schema.AgentCodex); err != nil {
+			return nil, "", err
+		}
+		if err := s.asCodex(ctx, project, found); err != nil {
+			return nil, "", err
+		}
+	} else if living != nil && living.Agent == schema.AgentAgy {
 		if err := s.serves(schema.AgentAgy); err != nil {
 			return nil, "", err
 		}
 		if err := s.asAgy(ctx, project, found); err != nil {
 			return nil, "", err
 		}
-		project.Session, project.Parent = c.Session, c.Parent
-		return project, "", homeless(project, found)
+	} else if err := restartsClaude(c.Session, project.Launch); err != nil {
+		return nil, "", err
 	}
-	if err := restartsClaude(c.Session, project.Launch); err != nil {
+	if project.Launch, err = recoveryLaunch(project.Launch, c.Intent); err != nil {
 		return nil, "", err
 	}
 	project.Session, project.Parent = c.Session, c.Parent

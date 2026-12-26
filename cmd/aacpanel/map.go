@@ -945,9 +945,11 @@ func (m mapProject) resumeDirectory() *action.ResumeDirectory {
 // thread goes on in the daemon of that account's home, whichever account of
 // the contour it began on, as the accounts share their rollouts.
 type codexResume struct {
-	at      *action.ResumeDirectory
-	name    string
-	account *action.AccountRef
+	at          *action.ResumeDirectory
+	name        string
+	account     *action.AccountRef
+	profile     *store.Profile
+	projectName string
 }
 
 // resumeOrigin is what the panel knows about a conversation being resumed:
@@ -1107,16 +1109,23 @@ func (s *Server) codexResumeProject(ctx context.Context, conversation, contour s
 		}
 	}
 	found, ok := projectAt(list, cwd, s.worktrees(), s.db.ProjectRoots())
+	var profile *store.Profile
+	for i := range list {
+		if list[i].Name == contour {
+			profile = &list[i]
+			break
+		}
+	}
 	if !ok || found.profile.Name != contour {
 		// A thread that ran outside the map, or in a project of another
 		// contour, goes on on the account the contour itself binds.
-		out := codexResume{account: contourBound(list, contour, schema.AgentCodex)}
+		out := codexResume{account: contourBound(list, contour, schema.AgentCodex), profile: profile}
 		if ok {
 			out.at, out.name = found.resumeDirectory(), sessionNameOf(found.project)
 		}
 		return out, nil
 	}
-	out := codexResume{at: found.resumeDirectory(), name: sessionNameOf(found.project)}
+	out := codexResume{at: found.resumeDirectory(), name: sessionNameOf(found.project), profile: &found.profile, projectName: found.project.Name}
 	a, bound, err := s.db.AccountFor(ctx, found.project.ID, schema.AgentCodex)
 	if err != nil {
 		return codexResume{}, fmt.Errorf("the account of project %q is not known: %w", found.project.Name, err)
@@ -1202,11 +1211,11 @@ func (s *Server) agyResumeBinding(ctx context.Context, req *action.Request, reqP
 		}
 	}
 	if account == nil && accountName != "" {
-		a, ok := findAgyAccount(list, contour, accountName)
-		if !ok {
+		if a, ok := findAgyAccount(list, contour, accountName); ok {
+			account = startRef(contour, a)
+		} else if automatic, _ := ctx.Value(automaticActionKey{}).(string); automatic == "" {
 			return nil, fmt.Errorf("account %q is not an %s account of contour %s", accountName, schema.AgentAgy, contour)
 		}
-		account = startRef(contour, a)
 	}
 	if account == nil && origin.ranOn != "" {
 		if c, agent, n, ok := contourhome.Parse(origin.ranOn); ok && agent == schema.AgentAgy && c == contour {

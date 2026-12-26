@@ -10,6 +10,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/host"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
 
@@ -315,5 +316,106 @@ func TestRestartRecoveryWaitsForAFreshCensusPG(t *testing.T) {
 	noRestartRequest(t, fake)
 	if got := recoveryCycle(t, srv); got.Done || got.Attempts != 1 {
 		t.Fatalf("a stale census changed the cycle: %+v", got)
+	}
+}
+
+func TestCodexRestartRecoveryPG(t *testing.T) {
+	for _, projectAgent := range []string{schema.AgentCodex, schema.AgentClaude} {
+		t.Run(projectAgent+" project", func(t *testing.T) {
+			sc := newPickedScene(t)
+			ctx := t.Context()
+			// A pass recovers one cycle, and the tests before leave theirs.
+			pool, err := sc.srv.db.Pool()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, "DELETE FROM session_restarts"); err != nil {
+				t.Fatal(err)
+			}
+			var cxID int
+			list, err := sc.srv.db.Profiles(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range list {
+				for _, a := range p.Accounts {
+					if a.Agent == schema.AgentCodex && a.Name == "cx" {
+						cxID = a.ID
+					}
+				}
+			}
+			if _, err := sc.srv.db.Bind(ctx, store.BindProject, sc.project, schema.AgentCodex, cxID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := sc.srv.db.UpdateProject(ctx, sc.project, store.ProjectEdit{LaunchSet: map[string]any{
+				"agent": projectAgent, "intent": "Open project", "restartIntent": "Map restart",
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			hostID, err := sc.srv.db.HostID(ctx, sc.srv.hostName)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UTC().Truncate(time.Second)
+			attempt := now.Add(-restartGrace)
+			conv := recoveryID(t)
+			oldName := "codex-0000abcd"
+			// The scenes share a database, and a census no newer than the last of its
+			// boot is turned down in silence: each scene has a boot of its own.
+			if kept, err := sc.srv.db.KeepLiving(ctx, hostID, "boot-"+projectAgent, attempt, []store.LivingSession{{
+				Conversation: conv, Session: oldName, CWD: sc.dir, Contour: "work",
+				Agent: schema.AgentCodex, Transport: "stream", Parent: "lead", Pause: json.RawMessage("null"),
+			}}); err != nil || !kept {
+				t.Fatalf("the thread was not recorded: %v %v", kept, err)
+			}
+			if err := sc.srv.db.KeepSessionStart(ctx, hostID, oldName, store.SessionStart{
+				Agent: schema.AgentCodex, Model: "gpt-5.4-codex", Effort: "xhigh",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			c := store.RestartCycle{
+				Conversation: conv, Session: oldName, CommandAt: attempt.Add(-time.Minute),
+				Commanded: true, Attempts: 1, AttemptedAt: &attempt, CWD: sc.dir, Parent: "lead", Intent: "Saved cycle intent",
+			}
+			if err := sc.srv.db.KeepRestartCycle(ctx, c); err != nil {
+				t.Fatal(err)
+			}
+			sc.fake.resp.Session = "codex-00009999"
+			recoverySnapshot(t, sc.srv, now)
+			if err := sc.srv.restartOnce(ctx, now); err != nil {
+				t.Fatal(err)
+			}
+			open, send := restartRequest(t, sc.fake), restartRequest(t, sc.fake)
+			wantCX := action.AccountRef{Contour: "work", Agent: schema.AgentCodex, Name: "cx"}
+			if open.Kind != action.SessionOpen || open.Target != oldName || open.Project == nil ||
+				action.LaunchAgent(open.Project.Launch) != schema.AgentCodex || !on(open.Project, wantCX) ||
+				open.Project.Session != oldName || open.Project.Parent != "lead" {
+				t.Fatalf("recovered Codex open: %+v project=%+v", open, open.Project)
+			}
+			var launch map[string]any
+			if err := json.Unmarshal(open.Project.Launch, &launch); err != nil {
+				t.Fatal(err)
+			}
+			if launch["intent"] != "" || launch["codexModel"] != "gpt-5.4-codex" || launch["codexEffort"] != "xhigh" {
+				t.Fatalf("recovered Codex launch: %+v", launch)
+			}
+			if send.Kind != action.SessionSend || send.Target != "codex-00009999" ||
+				send.Text != action.PanelMessage(action.PanelContextRestart, "Saved cycle intent") {
+				t.Fatalf("recovered Codex intent delivery: %+v", send)
+			}
+			moved, err := sc.srv.db.SessionStartOf(ctx, hostID, "codex-00009999")
+			if err != nil || moved.Agent != schema.AgentCodex || moved.Model != "gpt-5.4-codex" || moved.Effort != "xhigh" {
+				t.Fatalf("session_starts did not move to replacement address: %+v %v", moved, err)
+			}
+			if old, err := sc.srv.db.SessionStartOf(ctx, hostID, oldName); err != nil || !old.Empty() {
+				t.Fatalf("old session_starts row remained: %+v %v", old, err)
+			}
+
+			// Refused when the host does not serve Codex.
+			sc.srv.host = hostWith(t, `{"at":1,"host":{"agents":["claude"]},"sessions":[]}`)
+			if _, _, err := sc.srv.recoveryProject(ctx, store.RestartCycle{Conversation: conv, Session: oldName, CWD: sc.dir}); err == nil {
+				t.Fatalf("recoveryProject succeeded while Codex is not served")
+			}
+		})
 	}
 }

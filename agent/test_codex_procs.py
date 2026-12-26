@@ -236,7 +236,7 @@ class Parent(Procs):
             "profile": "work", "agent": "codex", "outside": True, "model": "gpt-6-sol", "effort": "high",
             "startedAt": ctx._iso(BOOT + TICKS / os.sysconf("SC_CLK_TCK")), "status": "busy",
             "tokens": 25840, "limit": 258400, "pct": 10.0, "limitKnown": True,
-            "lastRequestAt": "2026-10-10T12:00:05.000Z", "title": "reviewer",
+            "lastRequestAt": "2026-10-10T12:00:05.000Z", "lastTurnAt": "2026-10-10T12:00:00.100Z", "title": "reviewer",
         }], "a run nobody live started is only read, by its role and never by what it was asked")
 
 

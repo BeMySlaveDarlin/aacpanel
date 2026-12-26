@@ -11,7 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"aacpanel/internal/agy"
 	"aacpanel/internal/heavy"
+	"aacpanel/internal/hostproc/hostproctest"
+	"aacpanel/internal/stream"
 )
 
 func TestHeavyRunFindsItsSessionThroughThePeerCgroup(t *testing.T) {
@@ -58,6 +61,149 @@ func TestHeavyRunFindsItsSessionThroughThePeerCgroup(t *testing.T) {
 	if got := sessionOfHeavy(root, 999, units); got != "" {
 		t.Errorf("a process that has gone names %q", got)
 	}
+}
+
+func TestHeavyRunGeminiAndCodex(t *testing.T) {
+	runDir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runDir)
+	if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		agySID = "33333333-3333-4333-8333-333333333333"
+		tidOne = "019a2000-0000-7000-8000-00000000aaaa"
+		tidTwo = "019a2000-0000-7000-8000-00000000bbbb"
+	)
+	home := filepath.Join(t.TempDir(), ".codex-work")
+	procFS(t,
+		fakeProc{pid: 100, comm: "tmux: server", args: []string{"tmux"}},
+		fakeProc{pid: 110, comm: "claude", ppid: 100, args: []string{"claude", "-n", "cl-one"}},
+		fakeProc{pid: 120, comm: "agy", ppid: 100, args: []string{"agy", "--gemini_dir=" + home}, env: []string{"AACP_SESSION=gem-tmux"}},
+		fakeProc{pid: 121, comm: "aacpanel-exec", ppid: 120},
+		fakeProc{pid: 122, comm: "aacpanel-exec", ppid: 1},
+		fakeProc{pid: 200, comm: "agy", ppid: 1, args: []string{"agy", "acp"}},
+		fakeProc{pid: 201, comm: "aacpanel-exec", ppid: 200},
+		fakeProc{pid: 202, comm: "aacpanel-exec", ppid: 1},
+		fakeProc{pid: 300, comm: "codex", ppid: 1, args: []string{"codex", "app-server", "daemon"}},
+		fakeProc{pid: 301, comm: "bash", ppid: 300, env: []string{"CODEX_THREAD_ID=" + tidOne}},
+		fakeProc{pid: 302, comm: "aacpanel-exec", ppid: 301},
+		fakeProc{pid: 303, comm: "aacpanel-exec", ppid: 300},
+		fakeProc{pid: 304, comm: "aacpanel-exec", ppid: 300, env: []string{"CODEX_THREAD_ID=99999999-9999-4999-8999-999999999999"}},
+		fakeProc{pid: 305, comm: "aacpanel-exec", ppid: 1, env: []string{"CODEX_THREAD_ID=" + tidOne}},
+		fakeProc{pid: 306, comm: "aacpanel-exec", ppid: 300, env: []string{"CODEX_THREAD_ID=" + agySID}},
+	)
+	sessionFiles(t)
+	root := procDir()
+	// Put the test process's own pid as the live holder so agy.List() sees it via /proc.
+	writeState := func(id string, body string) {
+		t.Helper()
+		if err := os.WriteFile(stream.StatePath(id), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holder := os.Getpid()
+	writeState(agySID, fmt.Sprintf(`{"agent":%q,"name":"gem-acp","sessionId":%q,"pid":200,"holder":%d}`, agy.Agent, agySID, holder))
+	if err := os.MkdirAll(filepath.Join(root, strconv.Itoa(holder)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCgroup := func(pid int, unit string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, strconv.Itoa(pid), "cgroup"), []byte("0::/user.slice/"+AgentsSlice+"/"+unit+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []int{110, 120, 121, 122} {
+		writeCgroup(p, "tmux.service")
+	}
+	for _, p := range []int{200, 201, 202, holder} {
+		writeCgroup(p, "run-agy.service")
+	}
+	for _, p := range []int{300, 301, 302, 303, 304, 305, 306} {
+		writeCgroup(p, "run-codex.service")
+	}
+	// Gemini ACP: direct child and reparented child in dedicated unit.
+	if got := NewHeavyHost().Session(201); got != "gem-acp" {
+		t.Errorf("agy ACP direct child: %q, want gem-acp", got)
+	}
+	if got := NewHeavyHost().Session(202); got != "gem-acp" {
+		t.Errorf("agy ACP reparented child: %q, want gem-acp", got)
+	}
+	// Gemini tmux: ancestry disambiguates shared tmux unit.
+	if got := len(allAgyTmuxSessions()); got != 1 {
+		t.Fatalf("allAgyTmuxSessions = %d, want 1", got)
+	}
+	if got := NewHeavyHost().Session(121); got != "gem-tmux" {
+		t.Errorf("agy tmux child: %q, want gem-tmux", got)
+	}
+	if got := NewHeavyHost().Session(122); got != "" {
+		t.Errorf("agy tmux orphan in shared unit: %q, want empty", got)
+	}
+
+	writeState(tidOne, fmt.Sprintf(`{"agent":"codex","sessionId":%q}`, tidOne))
+	writeState(tidTwo, fmt.Sprintf(`{"agent":"codex","sessionId":%q}`, tidTwo))
+	if got := NewHeavyHost().Session(302); got != "codex-0000aaaa" {
+		t.Errorf("codex verified CODEX_THREAD_ID: %q, want codex-0000aaaa", got)
+	}
+	if got := NewHeavyHost().Session(303); got != "" {
+		t.Errorf("codex without CODEX_THREAD_ID: %q, want empty", got)
+	}
+	if got := NewHeavyHost().Session(304); got != "" {
+		t.Errorf("codex unknown CODEX_THREAD_ID: %q, want empty", got)
+	}
+	if got := NewHeavyHost().Session(305); got != "" {
+		t.Errorf("codex orphan without daemon ancestor: %q, want empty", got)
+	}
+	if got := NewHeavyHost().Session(306); got != "" {
+		t.Errorf("codex CODEX_THREAD_ID pointing to agy state: %q, want empty", got)
+	}
+}
+
+func TestHeavyRunCodexViaHostproc(t *testing.T) {
+	const tidOne = "019a2000-0000-7000-8000-00000000aaaa"
+	setup := func(t *testing.T) *hostproctest.Collector {
+		t.Helper()
+		t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+		if err := os.MkdirAll(stream.Dir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(stream.StatePath(tidOne), []byte(fmt.Sprintf(`{"agent":"codex","sessionId":%q}`, tidOne)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		procFS(t,
+			fakeProc{pid: 300, comm: "codex", ppid: 1, args: []string{"codex", "app-server", "daemon"}},
+			fakeProc{pid: 301, comm: "bash", ppid: 300},
+			fakeProc{pid: 302, comm: "aacpanel-exec", ppid: 301},
+		)
+		sessionFiles(t)
+		root := procDir()
+		for _, p := range []int{300, 301, 302} {
+			if err := os.WriteFile(filepath.Join(root, strconv.Itoa(p), "cgroup"), []byte("0::/user.slice/"+AgentsSlice+"/run-codex.service\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		hostproctest.Confine(t, root)
+		return hostproctest.Start(t)
+	}
+
+	t.Run("collector answers CODEX_THREAD_ID", func(t *testing.T) {
+		c := setup(t)
+		c.Env(301, "CODEX_THREAD_ID", tidOne)
+		if got := NewHeavyHost().Session(302); got != "codex-0000aaaa" {
+			t.Fatalf("confined codex run: %q, want codex-0000aaaa", got)
+		}
+		want := hostproctest.Ask{Ask: "environ", PID: 301, Start: "1000", Name: "CODEX_THREAD_ID"}
+		if !slices.Contains(c.Asks(), want) {
+			t.Fatalf("collector asks = %+v, want %+v", c.Asks(), want)
+		}
+	})
+
+	t.Run("collector refuses CODEX_THREAD_ID", func(t *testing.T) {
+		c := setup(t)
+		c.Refuse("CODEX_THREAD_ID")
+		if got := NewHeavyHost().Session(302); got != "" {
+			t.Fatalf("refused CODEX_THREAD_ID gave %q, want empty", got)
+		}
+	})
 }
 
 // heavyScene is a host for the queue of heavy runs: busctl standing in for

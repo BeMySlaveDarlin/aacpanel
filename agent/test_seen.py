@@ -50,7 +50,10 @@ class AboutAProcess(unittest.TestCase):
         with open(os.path.join(d, "stat"), "w") as f:
             f.write("4242 (claude) S 1 " + " ".join(["0"] * 17) + " 777 0 0\n")
         with open(os.path.join(d, "environ"), "wb") as f:
-            f.write(b"HOME=/home/u\0CLAUDE_CONFIG_DIR=/home/u/.claude-two\0ANTHROPIC_API_KEY=sk-not-for-the-executor\0")
+            f.write(
+                f"HOME=/home/u\0CLAUDE_CONFIG_DIR=/home/u/.claude-two\0CODEX_THREAD_ID={TALK}\0"
+                "ANTHROPIC_API_KEY=sk-not-for-the-executor\0".encode("utf-8")
+            )
         os.symlink("/work/proj", os.path.join(d, "cwd"))
 
     def ask(self, **request):
@@ -59,6 +62,8 @@ class AboutAProcess(unittest.TestCase):
     def test_a_variable_sessions_and_daemons_are_placed_by(self):
         self.assertEqual(self.ask(ask="environ", name="CLAUDE_CONFIG_DIR"),
                          {"ok": True, "found": True, "value": "/home/u/.claude-two"})
+        self.assertEqual(self.ask(ask="environ", name="CODEX_THREAD_ID"),
+                         {"ok": True, "found": True, "value": TALK})
         self.assertEqual(self.ask(ask="environ", name="CODEX_HOME"), {"ok": True, "found": False, "value": ""})
 
     def test_any_other_variable_is_refused(self):

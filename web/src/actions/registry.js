@@ -202,7 +202,7 @@ function shutdownChoice(_target, params) {
 function closeChoice(target, params) {
     if (params && params.conversation) return null;
     const live = liveTarget(target, params);
-    if (!live?.prepareAvailable || isCodex(live) || live.outside) return null;
+    if (!live?.prepareAvailable || live.outside) return null;
     return {
         label: "close mode", layout: "list", value: "prepare",
         apply: (value) => ({ prepare: value === "prepare", conversation: live.sessionId }),
@@ -685,11 +685,12 @@ export const ACTIONS = {
         watch: "close",
         choice: closeChoice,
         title: (target) => `Close session ${target}?`,
-        effect: (params, target) => (codexTarget(target, params)
+        effect: (params, target) => (closeChoice(target, params)
+            ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
+            : codexTarget(target, params)
             ? "The turn codex is running breaks off, and the panel lets the thread go: the daemon unloads it "
                 + "once no client is left, and codex resume brings it back. A codex started in tmux closes "
                 + "with its tmux session."
-            : closeChoice(target, params) ? "Choose whether the session saves its work before closing. The transcript stays in the archive."
             : agyOutsideTarget(target, params)
                 ? "Sends SIGTERM to the agy process started outside the panel and waits for it to exit; "
                     + "the conversation stays in the archive and can be resumed."

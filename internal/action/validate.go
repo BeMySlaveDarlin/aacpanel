@@ -747,6 +747,17 @@ func (r Request) Validate() error {
 	} else if r.Secret != nil && r.Kind != AccountToken {
 		return badRequest("action %s saves no secret", r.Kind)
 	}
+	if r.Codex != nil {
+		if r.Kind != SessionResume || r.Agent != ResumeCodex {
+			return badRequest("only a resume of a codex thread carries codex start overrides")
+		}
+		if r.Codex.Sandbox != "" || len(r.Codex.WritableRoots) > 0 {
+			return badRequest("a codex resume takes only model and effort overrides")
+		}
+		if err := r.Codex.Validate(); err != nil {
+			return err
+		}
+	}
 	agentResume := r.Kind == SessionResume && (r.Agent == ResumeCodex || (r.Agent == ResumeAgy && r.Project == nil))
 	if r.Account != nil && agentResume {
 		if err := resumedOn(r); err != nil {

@@ -35,9 +35,9 @@ type heavyAPIReply struct {
 
 func TestHeavyQueueReachesTheHostAPIAndMarksOnlyWaitingSessions(t *testing.T) {
 	e := &heavyExecutor{view: &heavy.View{Slots: 2,
-		Running: []heavy.RunningView{{Unit: "aacp-heavy-1.scope", Session: "working", Ask: 4096, Taken: 1024}},
-		Waiting: []heavy.WaitingView{{Place: 1, Session: "", Name: "terminal"}, {Place: 2, Session: "lab", Name: "check"},
-			{Place: 3, Session: "lab", Name: "build"}}, Head: "a slot"}}
+		Running: []heavy.RunningView{{Unit: "aacp-heavy-1.scope", Session: "codex-0000aaaa", Ask: 4096, Taken: 1024}},
+		Waiting: []heavy.WaitingView{{Place: 1, Session: "", Name: "terminal"}, {Place: 2, Session: "gem-acp", Name: "check"},
+			{Place: 3, Session: "codex-0000aaaa", Name: "build"}, {Place: 4, Session: "codex-0000bbbb", Name: "lint"}}, Head: "a slot"}}
 	path := socketPath(t, "heavy.sock")
 	server := action.NewServer(path, e, time.Second)
 	ln, err := server.Listen()
@@ -48,7 +48,7 @@ func TestHeavyQueueReachesTheHostAPIAndMarksOnlyWaitingSessions(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); server.Run(ctx, ln) }()
 	t.Cleanup(func() { cancel(); <-done })
-	s := &Server{host: hostWith(t, `{"at":1,"sessions":[{"session":"lab"},{"session":"working"},{"session":"quiet"}]}`),
+	s := &Server{host: hostWith(t, `{"at":1,"sessions":[{"session":"gem-acp","agent":"agy"},{"session":"codex-0000aaaa","agent":"codex","title":"Auth fix"},{"session":"codex-0000bbbb","agent":"codex"},{"session":"quiet"}]}`),
 		exec: action.NewClient(path, time.Second)}
 	read := func() heavyAPIReply {
 		t.Helper()
@@ -64,14 +64,21 @@ func TestHeavyQueueReachesTheHostAPIAndMarksOnlyWaitingSessions(t *testing.T) {
 		return got
 	}
 	got := read()
-	if got.Heavy == nil || got.Heavy.Slots != 2 || got.Heavy.Running[0].Session != "working" ||
-		len(got.Heavy.Waiting) != 3 || got.Heavy.Waiting[1].Session != "lab" || got.Heavy.Head != "a slot" {
-		t.Fatalf("the host API loses the queue: %+v", got)
+	if got.Heavy == nil || got.Heavy.Slots != 2 || got.Heavy.Running[0].Session != "Auth fix" ||
+		len(got.Heavy.Waiting) != 4 || got.Heavy.Waiting[1].Session != "gem-acp" ||
+		got.Heavy.Waiting[2].Session != "Auth fix" || got.Heavy.Waiting[3].Session != "codex-0000bbbb" ||
+		got.Heavy.Head != "a slot" {
+		t.Fatalf("the host API loses the queue or titles: %+v", got)
 	}
 	for _, s := range got.Sessions {
 		want := 0
-		if s.Name == "lab" {
+		switch s.Name {
+		case "gem-acp":
 			want = 2
+		case "codex-0000aaaa":
+			want = 3
+		case "codex-0000bbbb":
+			want = 4
 		}
 		if s.Place != want {
 			t.Errorf("%s is marked at %d, want %d", s.Name, s.Place, want)

@@ -318,29 +318,31 @@ conditions, tells the session the person requested it, and marks its live row as
 restarting until the cycle finishes. A repeated request preserves readiness and
 the cycle's deadlines.
 
-**Close and Wrap up use the same preparation cycle.** For a live Claude or
-Gemini ACP session in a mapped project with panel tools, the close confirmation
-offers saving before closing by default and an immediate close as its second
-choice. The panel asks for the task registry, handoff, completed commits and
-background work to be settled, then waits for `session_ready` and a fresh idle
-snapshot before issuing a conversation-bound `session.close` through the
-ordinary executor and journal. A missing readiness or unfinished work gets a
-reminder and the same five-minute grace before a forced close. Codex threads,
-sessions outside the panel's reach and sessions without panel tools close
-directly. Wrap up uses the service action `session.finalize`: it sends the same
-saving instruction and accepts readiness, leaving the session open. The service
-takes it for Claude and Gemini ACP, and the screen offers it in the command
-picker of Claude alone. It has no forced close and sends no plugin slash
-command. Readiness outside an active panel cycle is refused.
+**Close and Wrap up use the same preparation cycle.** For a live Claude,
+Codex daemon or Gemini ACP session in a mapped project with panel tools, the
+close confirmation offers saving before closing by default and an immediate
+close as its second choice. The panel asks for the task registry, handoff,
+completed commits and background work to be settled, then waits for
+`session_ready` and a fresh idle snapshot before issuing a conversation-bound
+`session.close` through the ordinary executor and journal. A missing readiness
+or unfinished work gets a reminder and the same five-minute grace before a
+forced close. Codex and Gemini in tmux, sessions outside the panel's reach
+and sessions without panel tools close directly. Wrap up uses the service
+action `session.finalize`: it sends the same saving instruction and accepts
+readiness, leaving the session open. It is offered in Claude's command picker,
+Codex's thread actions and Gemini's command list. It has no forced close and
+sends no plugin slash command. Readiness outside an active panel cycle is
+refused.
 
 Readiness for Close or Wrap up persists its acceptance time by conversation in
 `session_finalizations`. An idle session shows `finalized`, and a close of that
 quiet, saved conversation skips the saving instruction. The collector's
-`lastTurnAt` dates incoming messages that start a turn, including pictures and
-panel instructions; a later input removes the mark. Tool results, compact
-summaries and model requests do not advance it, so the final model response
-after `session_ready` cannot undo its own readiness. A restart makes a new
-conversation and needs no mark on the one it replaces.
+`lastTurnAt` dates incoming messages that start a turn (for Codex, `task_started`
+events in the rollout), including pictures and panel instructions; a later input
+removes the mark. Tool results, compact summaries and model requests do not
+advance it, so the final model response after `session_ready` cannot undo its
+own readiness. A restart makes a new conversation and needs no mark on the one
+it replaces.
 
 **Agent conversion rides the same save-ready cycle.** A managed live session
 can switch between Claude, Codex and Gemini through `session.convert` (from the
@@ -3062,12 +3064,18 @@ time and what the first run waits for. The service reads the same queue through
 the action socket's read-only `heavy` question with each host poll; the browser
 needs no separate poll or host access. An unavailable queue is said there.
 Before moving a client into its heavy scope, the executor reads the cgroup of
-the peer pid and matches it against live session processes. Process ancestry
-distinguishes sessions sharing a tmux unit; an ambiguous or unknown unit leaves
-the session name empty. The name stays with the admitted run until its scope
-ends or the executor restarts. A session with a waiting run carries `queued`
-and its earliest place among the card's existing marks; running runs add no
-card mark. The queue has no controls on the screen.
+the peer pid and matches it against live Claude, Gemini (ACP and tmux) and
+Codex daemon sessions. Process ancestry distinguishes sessions sharing a tmux
+unit; for a Codex daemon unit, the executor walks ancestors up to
+`codex app-server`, reads `CODEX_THREAD_ID` via `hostproc` (exposed by the
+collector's `PROCESS_VARS`), and attributes the run only when that UUID has a
+live Codex state file. Missing `CODEX_THREAD_ID`, an unknown thread or an
+ambiguous unit leaves the session name empty. The name stays with the admitted
+run until its scope ends or the executor restarts. A session with a waiting run
+carries `queued` and its earliest place among the card's existing marks
+(matched by session address), while Machine displays the thread title where
+available; running runs add no card mark. The queue has no controls on the
+screen.
 
 **The host's main session is not closed from the panel, but it is restarted.**
 The session living in the home directory is the one the panel itself lives
@@ -4660,22 +4668,26 @@ the answer names the contour, so the session can tell its person which account
 the new one spends. A model and an effort the call gives lie over the launch
 for that start alone, read for the agent it names or else the map's: claude's
 are held to what the map holds its own values to, and the sandbox and the
-writable roots are codex's alone. Claude's are kept under the session's name in
-`session_starts`, since the name is what a restart keeps while the
-conversation changes, and a session in tmux names no conversation at its
-start: a restart, the context cycle's reopening, a move between tmux and the
-stream, a wake and a revive lay them over the map again, and a model or an
-effort picked in the session since lies over them on a move. A new session
-under the name, or a resume someone asks for, drops them. `account` names an
-account of the project's contour by its name for a new session of either
-agent, over the account its binding gives; one of another contour or of the
-other agent is refused with the reason, as is an account with `resume`. The
-sheet of New offers the same choice, and `bound` of each project of the
-snapshot's map says which account the binding gives each agent; `claudeOff`
-says why claude cannot start where the contour has no directory of its own and
-no claude account is bound, and New offers claude switched off with it, as it
-does codex. Where the
-account is not the binding's the journal names it, and claude's is kept in
+writable roots are codex's alone. The options are kept under the session's name in `session_starts` together
+with the agent that opened it (`claude`, `codex` or `agy`), since the name is
+what a restart keeps while the conversation changes, and a session in tmux
+names no conversation at its start: a restart, a context cap restart, the
+context cycle's reopening (including Codex and Gemini), a move between tmux and
+the stream, a wake and a revive lay them over the map again using that agent's
+launch keys (and `codex` overrides on automatic Codex resume), while a model
+or effort picked in the session since lies over them on a move. A restart,
+reset or recovery open that assigns a new address (as Codex replacements do)
+moves the row with `MoveSessionStart`. A new session under the name, a manual
+resume, or a `session.convert` drops the row, and `startOver` ignores any row
+whose `agent` does not match the session being started. `account` names an
+account of the project's contour by its name for a new session of any agent,
+over the account its binding gives; one of another contour or of another agent
+is refused with the reason, as is an account with `resume`. The sheet of New
+offers the same choice, and `bound` of each project of the snapshot's map says
+which account the binding gives each agent; `claudeOff` says why claude cannot
+start where the contour has no directory of its own and no claude account is
+bound, and New offers claude switched off with it, as it does codex and agy.
+Where the account is not the binding's the journal names it, and it is kept in
 `session_starts` beside the model and the effort, by its contour and its name:
 a restart, the context cycle's reopening, a move and a revive start the
 session there again, a wake goes on the home it ran on, and an account the

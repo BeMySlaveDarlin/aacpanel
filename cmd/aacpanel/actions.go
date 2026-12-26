@@ -369,9 +369,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// A thread of codex is resumed in the daemon of its home, which knows where
 	// it ran. A former project directory supplies only a replacement cwd;
 	// the thread keeps its own launch settings and the contour of its home.
-	codexResume := req.Kind == action.SessionResume && body.Params["agent"] == action.ResumeCodex
+	isCodexResume := req.Kind == action.SessionResume && body.Params["agent"] == action.ResumeCodex
 	agyResume := req.Kind == action.SessionResume && body.Params["agent"] == action.ResumeAgy
-	if codexResume {
+	var codexFound codexResume
+	codexStartTarget := ""
+	if isCodexResume {
 		if err := s.serves(schema.AgentCodex); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -379,14 +381,16 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		req.Agent = action.ResumeCodex
 		req.Resume, _ = body.Params["session"].(string)
 		req.Contour, _ = body.Params["contour"].(string)
-		found, err := s.codexResumeProject(r.Context(), req.Resume, req.Contour)
+		codexStartTarget = body.Target
+		var err error
+		codexFound, err = s.codexResumeProject(r.Context(), req.Resume, req.Contour)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
-		req.ResumeAt, req.Account = found.at, found.account
-		if found.name != "" {
-			req.Target = found.name
+		req.ResumeAt, req.Account = codexFound.at, codexFound.account
+		if codexFound.name != "" {
+			req.Target = codexFound.name
 		}
 		parent, why, err := s.archivedParent(r.Context(), req.Resume)
 		if err != nil {
@@ -451,10 +455,25 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	if outsideAgy {
 		params = map[string]any{"conversation": req.Conversation, "outside": true}
 	}
-	if codexResume {
+	if isCodexResume {
 		params = map[string]any{"agent": req.Agent, "contour": req.Contour, "session": req.Resume}
 		if req.Parent != "" {
 			params["parent"] = req.Parent
+		}
+		if automatic, _ := r.Context().Value(automaticActionKey{}).(string); automatic != "" {
+			startName := codexStartTarget
+			if startName == "" && req.Resume != "" {
+				startName = action.CodexSessionName(req.Resume)
+			}
+			gone, err := s.codexStartOver(r.Context(), startName, req.Contour, codexFound.profile, codexFound.projectName, &req)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			noteGone(params, gone)
+			if req.Codex != nil {
+				params["codex"] = req.Codex
+			}
 		}
 		if req.Account != nil {
 			params["account"] = req.Account.Name
@@ -771,7 +790,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 	// opened is the project of the map a session.open or a session.resume
 	// starts in, which an automatic resume lays the kept account over.
 	var opened mapProject
-	if codexResume {
+	if isCodexResume {
 		contour = req.Contour
 	} else if req.Kind == action.SessionOpen || req.Kind == action.SessionResume {
 		var agent string
@@ -1224,24 +1243,28 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		// A wake or a revive brings back the session the name held, with
 		// the start it was given. A wake goes on the home it ran on, which
 		// wokenOn named: only the launch of the start is laid over it.
-		// Gemini does not store starts in Claude's session_starts table.
-		if req.Agent != action.ResumeAgy {
-			if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); waking && req.Project != nil {
-				start, err := s.keptStart(r.Context(), req.Target)
-				if err == nil {
-					req.Project.Launch, err = withStart(req.Project.Launch, start)
+		if _, waking := r.Context().Value(sleepResumeKey{}).(store.LivingSession); waking && req.Project != nil {
+			start, err := s.keptStart(r.Context(), req.Target)
+			if err == nil && start.Agent == action.LaunchAgent(req.Project.Launch) {
+				req.Project.Launch, err = withStart(req.Project.Launch, start)
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+		} else if req.Project != nil {
+			gone, err := s.startOver(r.Context(), req.Target, req.Project, opened)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			noteGone(params, gone)
+			if req.Agent == action.ResumeAgy {
+				if req.Project.Account != nil {
+					params["account"] = req.Project.Account.Name
+				} else {
+					delete(params, "account")
 				}
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusServiceUnavailable)
-					return
-				}
-			} else if req.Project != nil {
-				gone, err := s.startOver(r.Context(), req.Target, req.Project, opened)
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusServiceUnavailable)
-					return
-				}
-				noteGone(params, gone)
 			}
 		}
 	}
@@ -1939,6 +1962,11 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 		if err := s.asAgy(ctx, want, found); err != nil {
 			return switchWay{}, err
 		}
+		want.Session, want.Parent = name, live.OpenedBy()
+		gone, err := s.startOver(ctx, name, want, found)
+		if err != nil {
+			return switchWay{}, err
+		}
 		if live.AgyHome != "" {
 			// Switching keeps the conversation in the account home holding its SQLite database.
 			if c, a, n, parsed := contourhome.Parse(live.AgyHome); parsed && a == schema.AgentAgy && c == found.profile.Name {
@@ -1947,12 +1975,11 @@ func (s *Server) switchPlan(ctx context.Context, name string) (switchWay, error)
 				}
 			}
 		}
-		want.Session, want.Parent = name, live.OpenedBy()
 		to := action.SwitchStream
 		if live.Transport == action.SwitchStream {
 			to = action.SwitchConsole
 		}
-		return switchWay{To: to, Project: want, ProjectID: found.project.ID}, nil
+		return switchWay{To: to, Project: want, ProjectID: found.project.ID, AccountGone: gone}, nil
 	}
 	want, found, err := s.launchProject(ctx, nil, live.CWD, "")
 	if err != nil {
@@ -2109,21 +2136,18 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 	}
 	switch way.Agent {
 	case schema.AgentCodex:
+		if action.LaunchAgent(want.Launch) != schema.AgentCodex {
+			if want.Launch, err = withAgent(want.Launch, schema.AgentCodex); err != nil {
+				return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
+			}
+		}
 		// A codex thread is replaced in the daemon that holds it, whatever
-		// the account its project is bound to now: no home is picked.
+		// the account its project is bound to now: no home is picked unless
+		// the session's saved start names one.
 		want.Account, want.ConfigDir = nil, found.profile.ConfigDir
 	case action.ResumeAgy:
 		if err := s.asAgy(ctx, want, found); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
-		}
-		if resume && live.AgyHome != "" {
-			// Continuing an agy conversation must stay in the account home that
-			// holds its SQLite database, as agy accounts do not share transcripts.
-			if c, a, n, parsed := contourhome.Parse(live.AgyHome); parsed && a == schema.AgentAgy && c == found.profile.Name {
-				if acc, exists := findAgyAccount([]store.Profile{found.profile}, c, n); exists {
-					want.Account, want.ConfigDir, want.Contour = startRef(c, acc), "", ""
-				}
-			}
 		}
 	default:
 		if err := restartsClaude(found.project.Name, want.Launch); err != nil {
@@ -2147,14 +2171,19 @@ func (s *Server) restartPlan(ctx context.Context, name string, params map[string
 		}
 	}
 	want.Launch = launch
-	if way.Agent == "" {
-		if way.AccountGone, err = s.startOver(ctx, way.Name, want, found); err != nil {
-			return restartWay{}, fmt.Errorf("session %s cannot be restarted with its start: %w", way.Name, err)
+	if way.AccountGone, err = s.startOver(ctx, way.Name, want, found); err != nil {
+		return restartWay{}, fmt.Errorf("session %s cannot be restarted with its start: %w", way.Name, err)
+	}
+	if way.Agent == action.ResumeAgy && resume && live.AgyHome != "" {
+		// Continuing an agy conversation must stay in the account home that
+		// holds its SQLite database, as agy accounts do not share transcripts.
+		if c, a, n, parsed := contourhome.Parse(live.AgyHome); parsed && a == schema.AgentAgy && c == found.profile.Name {
+			if acc, exists := findAgyAccount([]store.Profile{found.profile}, c, n); exists {
+				want.Account, want.ConfigDir, want.Contour = startRef(c, acc), "", ""
+			}
 		}
-		if err := homeless(want, found); err != nil {
-			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
-		}
-	} else if way.Agent == action.ResumeAgy {
+	}
+	if way.Agent != schema.AgentCodex {
 		if err := homeless(want, found); err != nil {
 			return restartWay{}, fmt.Errorf("session %s is not restarted: %w", way.Name, err)
 		}
@@ -2239,6 +2268,20 @@ func (s *Server) asAgy(ctx context.Context, want *action.Project, found mapProje
 		want.Launch = launch
 	}
 	return s.startOn(ctx, want, found, schema.AgentAgy)
+}
+
+// asCodex puts a session that is Codex's whatever its project starts now —
+// a closed Codex thread recovered after an interrupted restart — on Codex's
+// bound account or contour home.
+func (s *Server) asCodex(ctx context.Context, want *action.Project, found mapProject) error {
+	if action.LaunchAgent(want.Launch) != schema.AgentCodex {
+		launch, err := withAgent(want.Launch, schema.AgentCodex)
+		if err != nil {
+			return err
+		}
+		want.Launch = launch
+	}
+	return s.startOn(ctx, want, found, schema.AgentCodex)
 }
 
 // withAgent lays the agent a New asked for over the effective launch of its

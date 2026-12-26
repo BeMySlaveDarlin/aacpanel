@@ -264,7 +264,7 @@ window.done = (async () => {
     agyDesk.permWord = said(chip("perm"));
 
     chip("commands").click();
-    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === agyCommands.length)) {
+    if (!await until(() => menu() && menu().querySelectorAll(".pkrow").length === agyCommands.length + 1)) {
         throw new Error("Agy desktop commands menu did not open");
     }
     // What a row reads beside its name and description is its number key, in

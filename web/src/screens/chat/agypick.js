@@ -9,6 +9,7 @@ import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
 import { COMMANDS, REFUSED } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
+import { WRAP_UP_NOTE, finalizeWhy } from "../sessions/prepare.js";
 import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
@@ -123,10 +124,11 @@ function ThinkWord({ now, catalog }) {
 // AgyStrip is the composer band for a Gemini session: model + effort,
 // permission mode, and slash commands. On wide screens each chip opens a menu
 // over the composer; on phones each opens a sheet via AgySheets.
-export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, catalog, commands, set }) {
+export function AgyStrip({ wide, exec, live, now, open, onOpen, onCompact, onFinalize, onCommand, catalog, commands, set }) {
     const canSet = knows(exec, "session.set");
     const setWhy = canSet ? "" : whyNot(exec, "session.set");
     const canCompact = knows(exec, "session.command");
+    const wrapWhy = finalizeWhy(live, exec);
     const mode = agyModeOf(now.mode);
     const box = useRef(null);
     const close = () => onOpen("");
@@ -241,6 +243,11 @@ export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, 
                             `;
                         })}
                     </div>
+                    <div class="pkmenusep"></div>
+                    <div class="pkmenurows">
+                        <${PickRow} name="Wrap up" desc=${wrapWhy || WRAP_UP_NOTE} disabled=${Boolean(wrapWhy)}
+                                    onPick=${() => { if (!wrapWhy) { close(); onFinalize(); } }} />
+                    </div>
                 </div>
             `}
         </div>
@@ -249,9 +256,10 @@ export function AgyStrip({ wide, exec, now, open, onOpen, onCompact, onCommand, 
 
 // AgyCommandsPane lists Gemini's slash commands inside a sheet (on phones from
 // the band chip, and from QuickCommands "All commands").
-export function AgyCommandsPane({ exec, commands, onCompact, onCommand }) {
+export function AgyCommandsPane({ exec, live, commands, onCompact, onFinalize, onCommand }) {
     const canCompact = knows(exec, "session.command");
     const compactWhy = canCompact ? "" : whyNot(exec, "session.command");
+    const wrapWhy = finalizeWhy(live, exec);
     const list = commandsList(commands);
     const note = commandsNote(commands);
     return html`
@@ -275,12 +283,25 @@ export function AgyCommandsPane({ exec, commands, onCompact, onCommand }) {
                     `;
                 })}
             </ul>
+            <section class="cmdsec">
+                <div class="cmdsechead"><span>Session</span></div>
+                <ul class="mcplist">
+                    <li>
+                        <button type="button" class="mcprow" disabled=${Boolean(wrapWhy)}
+                                onClick=${() => { if (!wrapWhy) onFinalize(); }}>
+                            <span class="cmdname">Wrap up</span>
+                            <span class="cmdrownote">${wrapWhy || WRAP_UP_NOTE}</span>
+                            <span class="crgo">${Icon.chevron()}</span>
+                        </button>
+                    </li>
+                </ul>
+            </section>
         </div>
     `;
 }
 
 // AgySheets renders the mobile sheets behind the band chips.
-export function AgySheets({ wide, exec, open, onClose, onCompact, onCommand, now, catalog, commands, set }) {
+export function AgySheets({ wide, exec, live, open, onClose, onCompact, onFinalize, onCommand, now, catalog, commands, set }) {
     const pane = wide && MENUS.has(open) ? "" : open;
     const labels = { think: "Gemini model and effort", perm: "Gemini permission mode", commands: "Gemini commands" };
     const mode = agyModeOf(now.mode);
@@ -327,8 +348,9 @@ export function AgySheets({ wide, exec, open, onClose, onCompact, onCommand, now
                 </div>
             `}
             ${pane === "commands" && html`
-                <${AgyCommandsPane} exec=${exec} commands=${commands}
+                <${AgyCommandsPane} exec=${exec} live=${live} commands=${commands}
                                     onCompact=${() => { onClose(); onCompact(); }}
+                                    onFinalize=${() => { onClose(); onFinalize(); }}
                                     onCommand=${(cmd) => { onClose(); onCommand(cmd); }} />
             `}
         <//>

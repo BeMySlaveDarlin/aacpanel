@@ -12,6 +12,7 @@ import { knows, whyNot } from "../../exec.js";
 import { share, tokens } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
 import { shownName } from "../../agent.js";
+import { WRAP_UP_NOTE, finalizeWhy } from "../sessions/prepare.js";
 import { shortPath } from "./head.js";
 import { PickRow } from "./picker.js";
 
@@ -37,9 +38,10 @@ export const GOAL_WORDS = {
 };
 
 // The rows of the thread: each says what it does, or what stands in it now.
-export function threadRows(live, pct) {
+export function threadRows(live, pct, exec) {
     const goal = live.goal && live.goal.objective ? live.goal : null;
     const busy = live.status === "busy";
+    const wrapWhy = finalizeWhy(live, exec);
     return [
         { kind: "compact", icon: Icon.wrap, name: "Compact",
           desc: pct == null ? "retell the conversation to free the context" : `${share(pct)} of the context used` },
@@ -47,6 +49,7 @@ export function threadRows(live, pct) {
           desc: busy ? "when the turn under way ends" : "changes, a branch, a commit, your words", off: busy },
         { kind: "rename", icon: Icon.pencil, name: "Rename", more: true, desc: shownName(live) },
         { kind: "goal", icon: Icon.pin, name: "Goal", more: true, desc: goal ? goalSay(goal) : "none set", value: Boolean(goal) },
+        { kind: "finalize", icon: Icon.check, name: "Wrap up", desc: wrapWhy || WRAP_UP_NOTE, off: Boolean(wrapWhy) },
     ];
 }
 
@@ -73,8 +76,14 @@ export function useCompact(name) {
     return () => run("session.command", name, { command: "compact" });
 }
 
+// useFinalize queues a wrap-up preparation cycle for the thread through the gate.
+export function useFinalize(name, exec) {
+    const run = useAction();
+    return () => (knows(exec, "session.finalize") ? run("session.finalize", name, {}) : Promise.resolve({ ok: false }));
+}
+
 // ThreadPane is the phone's list of the thread.
-export function ThreadPane({ live, pct, onPane, onCompact }) {
+export function ThreadPane({ live, pct, exec, onPane, onCompact, onFinalize }) {
     return html`
         <div class="shead pkhead">
             <div class="pktitles">
@@ -83,21 +92,21 @@ export function ThreadPane({ live, pct, onPane, onCompact }) {
             </div>
         </div>
         <div class="pklist">
-            ${threadRows(live, pct).map((row) => html`
+            ${threadRows(live, pct, exec).map((row) => html`
                 <${ThreadRow} key=${row.kind} row=${row}
-                              onPress=${() => (row.kind === "compact" ? onCompact() : onPane(row.kind))} />
+                              onPress=${() => (row.kind === "compact" ? onCompact() : row.kind === "finalize" ? onFinalize() : onPane(row.kind))} />
             `)}
         </div>
     `;
 }
 
 // ThreadMenu is the wide screen's list of the thread, over the composer.
-export function ThreadMenu({ live, pct, onPick }) {
+export function ThreadMenu({ live, pct, exec, onPick }) {
     return html`
         <div class="pkmenu left cxmenu" role="menu" aria-label="the thread">
             <div class="pkmenuhead">The thread</div>
             <div class="pkmenurows">
-                ${threadRows(live, pct).map((row, i) => html`
+                ${threadRows(live, pct, exec).map((row, i) => html`
                     <${PickRow} key=${row.kind} name=${row.name} desc=${row.desc} number=${i + 1} disabled=${Boolean(row.off)}
                                 onPick=${() => onPick(row.kind)} />
                 `)}

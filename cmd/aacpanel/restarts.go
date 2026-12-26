@@ -697,6 +697,9 @@ func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step r
 		if err == nil && plan.Project == nil {
 			err = errors.New("the automatic restart no longer has a project")
 		}
+		if err == nil {
+			noteGone(params, plan.AccountGone)
+		}
 		req.Project, req.Conversation, req.Agent, req.AutoRestart, req.Anyway = plan.Project, c.Conversation, plan.Agent, true, step.Anyway
 	}
 	if step.Kind == action.SessionReset {
@@ -707,6 +710,7 @@ func (s *Server) restartAction(ctx context.Context, c store.RestartCycle, step r
 		}
 		var composed string
 		if err == nil {
+			noteGone(params, plan.AccountGone)
 			var live host.LiveSession
 			if s.host != nil {
 				live, _ = s.host.LiveSessionOf(c.Conversation)

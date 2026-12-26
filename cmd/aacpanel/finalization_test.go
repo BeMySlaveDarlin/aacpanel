@@ -194,14 +194,16 @@ func TestPreparedCloseRemindsThenForcesAndWrapUpNeverCloses(t *testing.T) {
 }
 
 func TestPreparedCloseFallsBackWithoutReadinessAccessPG(t *testing.T) {
-	for _, mode := range []string{"codex", "outside", "unmapped", "without tools", "immediate"} {
+	for _, mode := range []string{"codex tmux", "agy tmux", "outside", "unmapped", "without tools", "immediate"} {
 		t.Run(mode, func(t *testing.T) {
 			srv, fake, dir := restartServer(t)
 			row := restartSession{LiveSession: host.LiveSession{Name: "aacpanel-2", SessionID: switchSID, CWD: dir, Transport: "stream"}, Status: "idle"}
 			params := `{"prepare":true}`
 			switch mode {
-			case "codex":
-				row.Agent = "codex"
+			case "codex tmux":
+				row.Agent, row.Transport = "codex", "tmux"
+			case "agy tmux":
+				row.Agent, row.Transport = "agy", "tmux"
 			case "outside":
 				row.Outside = true
 			case "unmapped":
@@ -228,7 +230,61 @@ func TestPreparedCloseFallsBackWithoutReadinessAccessPG(t *testing.T) {
 			if err != nil || len(cycles) != 0 {
 				t.Fatalf("fallback made a cycle: %+v %v", cycles, err)
 			}
+			if mode == "codex tmux" || mode == "agy tmux" {
+				if finalizedRow(t, srv)["prepareAvailable"] != nil {
+					t.Fatalf("%s unexpectedly marked prepareAvailable", mode)
+				}
+				if w := post(t, srv, `{"kind":"session.finalize","target":"aacpanel-2"}`); w.Code != http.StatusConflict {
+					t.Fatalf("%s finalize status: %d %s", mode, w.Code, w.Body.String())
+				}
+			}
 		})
+	}
+}
+
+func TestCodexDaemonSaveCloseWrapUpPG(t *testing.T) {
+	srv, fake, dir := restartServer(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	row := restartSession{LiveSession: host.LiveSession{Name: "codex-0000abcd", SessionID: switchSID, CWD: dir, Agent: "codex", Transport: "stream"},
+		Status: "idle", LastTurnAt: now.Add(-time.Minute).Format(time.RFC3339Nano)}
+	restartSnapshot(t, srv, row, now)
+	if string(finalizedRow(t, srv)["prepareAvailable"]) != "true" {
+		t.Fatalf("codex daemon omitted prepareAvailable: %+v", finalizedRow(t, srv))
+	}
+	if w := post(t, srv, `{"kind":"session.finalize","target":"codex-0000abcd"}`); w.Code != http.StatusOK {
+		t.Fatalf("codex wrap up: %d %s", w.Code, w.Body.String())
+	}
+	if err := srv.restartOnce(t.Context(), now); err != nil {
+		t.Fatal(err)
+	}
+	req := preparationRequest(t, fake)
+	if req.Kind != action.SessionSend || req.Text != action.PanelMessage("session wrap up", finalizeCommand) {
+		t.Fatalf("codex wrap up command: %+v", req)
+	}
+	if w := readyPost(t, srv, true, ""); w.Code != http.StatusOK {
+		t.Fatalf("codex ready: %d %s", w.Code, w.Body.String())
+	}
+	restartSnapshot(t, srv, row, now.Add(2*time.Second))
+	if err := srv.restartOnce(t.Context(), now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if finalizedRow(t, srv)["finalizedAt"] == nil {
+		t.Fatalf("codex wrap up did not mark finalizedAt")
+	}
+	// A newer task_started timestamp revokes finalizedAt so close asks to save again.
+	row.LastTurnAt = now.Add(4 * time.Second).Format(time.RFC3339Nano)
+	restartSnapshot(t, srv, row, now.Add(6*time.Second))
+	if finalizedRow(t, srv)["finalizedAt"] != nil {
+		t.Fatalf("newer lastTurnAt kept codex finalizedAt")
+	}
+	if w := post(t, srv, `{"kind":"session.close","target":"codex-0000abcd","params":{"prepare":true}}`); w.Code != http.StatusOK {
+		t.Fatalf("codex save and close: %d %s", w.Code, w.Body.String())
+	}
+	if err := srv.restartOnce(t.Context(), now.Add(6*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if cmd := preparationRequest(t, fake); cmd.Kind != action.SessionSend || !strings.Contains(cmd.Text, closeCommand) {
+		t.Fatalf("codex save and close did not ask to save: %+v", cmd)
 	}
 }
 

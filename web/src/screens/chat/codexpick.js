@@ -19,7 +19,7 @@ import { useToast } from "../../ui/toasts.js";
 import { shortPath } from "./head.js";
 import { catalogNote, levelsOf, modelsOf } from "./catalog.js";
 import { EffortScale, effortName, PickRow, useMenuRoom } from "./picker.js";
-import { GoalPane, RenamePane, ReviewPane, ThreadMenu, ThreadPane } from "./codexthread.js";
+import { GoalPane, RenamePane, ReviewPane, ThreadMenu, ThreadPane, threadRows } from "./codexthread.js";
 
 // The permission modes the panel sets a thread to, in the order the lists
 // offer them, aligned with the map's unified scale: Plan, Ask, Accept edits,
@@ -104,7 +104,7 @@ function ThinkWord({ now }) {
 // CodexStrip is the band under the field of a codex thread: how it thinks and
 // what it may do, each a word that opens its list. On a wide screen the lists
 // are menus over the composer, held here.
-export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact, catalog, set, cwd }) {
+export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact, onFinalize, catalog, set, cwd }) {
     const can = knows(exec, "session.set");
     const why = can ? "" : whyNot(exec, "session.set");
     const mode = modeOf(now.mode);
@@ -126,14 +126,18 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
             const n = Number(event.key);
             if (!Number.isInteger(n) || n < 1) return;
             if (menu === "thread") {
-                const kinds = ["compact", "review", "rename", "goal"];
-                if (!kinds[n - 1]) return;
+                const rows = threadRows(live, pct, exec);
+                const one = rows[n - 1];
+                if (!one || one.off) return;
                 event.preventDefault();
-                if (kinds[n - 1] === "compact") {
+                if (one.kind === "compact") {
                     close();
                     onCompact();
+                } else if (one.kind === "finalize") {
+                    close();
+                    onFinalize();
                 } else {
-                    onOpen(kinds[n - 1]);
+                    onOpen(one.kind);
                 }
                 return;
             }
@@ -149,7 +153,7 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
             document.removeEventListener("pointerdown", away);
             document.removeEventListener("keydown", keys);
         };
-    }, [menu, catalog, now.model, now.effort, now.mode]);
+    }, [menu, catalog, exec, now.model, now.effort, now.mode, live.status, live.prepareAvailable, live.outside, live.transport, live.goal, pct]);
     useMenuRoom(box, Boolean(menu));
 
     const toggle = (which) => onOpen(open === which ? "" : which);
@@ -167,7 +171,7 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
                 aria-label=${mode.preset && can ? `what codex may do: ${mode.word} — pick another` : `what codex may do: ${mode.word}`}
                 onClick=${() => toggle("perm")}>${mode.preset ? mode.preset.icon() : Icon.key()}<span class="cxword">${wide ? mode.word : mode.short}</span></button>
         <button type="button" class=${`pkchip cxchip cxthread${menu === "thread" ? " open" : ""}`} data-pick="thread"
-                aria-expanded=${menu === "thread" ? "true" : "false"} aria-label="the thread: compact, review, rename, goal"
+                aria-expanded=${menu === "thread" ? "true" : "false"} aria-label="the thread: compact, review, rename, goal, wrap up"
                 onClick=${() => toggle("thread")}>${Icon.list()}${wide && html`<span class="cxword">Thread</span>`}</button>
     `;
     if (!wide) return chips;
@@ -190,8 +194,8 @@ export function CodexStrip({ wide, exec, live, pct, now, open, onOpen, onCompact
                 </div>
             `}
             ${menu === "thread" && html`
-                <${ThreadMenu} live=${live} pct=${pct}
-                               onPick=${(kind) => (kind === "compact" ? (close(), onCompact()) : onOpen(kind))} />
+                <${ThreadMenu} live=${live} pct=${pct} exec=${exec}
+                               onPick=${(kind) => (kind === "compact" ? (close(), onCompact()) : kind === "finalize" ? (close(), onFinalize()) : onOpen(kind))} />
             `}
             ${menu === "perm" && html`
                 <div class="pkmenu left cxmenu" role="menu" aria-label="what codex may do">
@@ -234,7 +238,7 @@ function sandboxOf(mode, cwd) {
 }
 
 // CodexSheets are the phone's lists behind the words of the band.
-export function CodexSheets({ wide, name, live, exec, pct, open, onOpen, onClose, onCompact, now, catalog, set, cwd }) {
+export function CodexSheets({ wide, name, live, exec, pct, open, onOpen, onClose, onCompact, onFinalize, now, catalog, set, cwd }) {
     const pane = wide && MENUS.has(open) ? "" : open;
     const labels = { think: "how codex thinks", perm: "what codex may do", thread: "the thread",
         review: "review", rename: "rename the thread", goal: "goal" };
@@ -243,8 +247,9 @@ export function CodexSheets({ wide, name, live, exec, pct, open, onOpen, onClose
     const back = !wide && THREAD_PANES.has(pane) ? () => onOpen("thread") : null;
     return html`
         <${Sheet} open=${Boolean(pane)} onClose=${onClose} label=${labels[pane] || "codex"} inner>
-            ${pane === "thread" && html`<${ThreadPane} live=${live} pct=${pct} onPane=${onOpen}
-                                                       onCompact=${() => { onClose(); onCompact(); }} />`}
+            ${pane === "thread" && html`<${ThreadPane} live=${live} pct=${pct} exec=${exec} onPane=${onOpen}
+                                                       onCompact=${() => { onClose(); onCompact(); }}
+                                                       onFinalize=${() => { onClose(); onFinalize(); }} />`}
             ${pane === "review" && html`<${ReviewPane} name=${name} live=${live} exec=${exec} cwd=${cwd}
                                                        onBack=${back} onDone=${onClose} />`}
             ${pane === "rename" && html`<${RenamePane} name=${name} live=${live} exec=${exec} onBack=${back} onDone=${onClose} />`}

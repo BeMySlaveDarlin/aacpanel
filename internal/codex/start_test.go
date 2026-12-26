@@ -653,3 +653,20 @@ func TestAReconnectRefusesWhatAnUnloadCuts(t *testing.T) {
 		}
 	})
 }
+
+func TestResumeWithPassesModelAndEffort(t *testing.T) {
+	srv, l := linked(t, idle(threadA))
+	ready(t, l)
+	if _, err := l.ResumeWith(context.Background(), threadA, "", "gpt-5.4-codex", "xhigh"); err != nil {
+		t.Fatal(err)
+	}
+	resumes := srv.Calls("thread/resume")
+	if len(resumes) == 0 {
+		t.Fatal("no thread/resume sent")
+	}
+	got := params(t, resumes[len(resumes)-1])
+	cfg, _ := got["config"].(map[string]any)
+	if got["model"] != "gpt-5.4-codex" || cfg["model_reasoning_effort"] != "xhigh" {
+		t.Errorf("thread/resume params: %+v", got)
+	}
+}

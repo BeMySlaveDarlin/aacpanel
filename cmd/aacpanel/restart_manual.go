@@ -65,8 +65,8 @@ func (s *Server) prepareSession(w http.ResponseWriter, r *http.Request, kind act
 		return true
 	}
 	live, ok := s.host.LiveSession(plan.Name)
-	eligible := ok && !live.Outside && live.SessionID != "" && plan.Project != nil &&
-		(live.Agent != schema.AgentCodex || ((kind == action.SessionRestart || kind == action.SessionReset) && live.Transport == "stream")) &&
+	eligible := ok && !live.Outside && live.Transport != "bg" && live.SessionID != "" && plan.Project != nil &&
+		(live.Agent != schema.AgentCodex || live.Transport == "stream") &&
 		(live.Agent != schema.AgentAgy || live.Transport == "stream")
 	if eligible {
 		values, valid := launchOf(plan.Project.Launch)
@@ -189,15 +189,17 @@ func (s *Server) sessionsRestarting(ctx context.Context, payload []byte, list []
 		}
 		var live host.LiveSession
 		raw, _ := json.Marshal(row)
-		if json.Unmarshal(raw, &live) == nil && !live.Outside && live.Agent != schema.AgentCodex && id != "" &&
+		if json.Unmarshal(raw, &live) == nil && !live.Outside && live.Transport != "bg" && id != "" &&
+			(live.Agent != schema.AgentCodex || live.Transport == "stream") &&
 			(live.Agent != schema.AgentAgy || live.Transport == "stream") {
 			if found, ok := projectAt(list, live.CWD, s.worktrees(), s.db.ProjectRoots()); ok {
 				launch, err := store.EffectiveLaunch(found.profile.Launch, found.groupLaunch(), found.project.Launch)
 				values, valid := launchOf(launch)
 				claudeMismatch := live.Agent == "" && (values["agent"] == schema.AgentCodex || values["agent"] == schema.AgentAgy)
+				codexReady := live.Agent != schema.AgentCodex || s.serves(schema.AgentCodex) == nil
 				agyReady := live.Agent != schema.AgentAgy ||
 					(s.serves(schema.AgentAgy) == nil && (found.profile.Name == contours.Personal || found.boundAgent(schema.AgentAgy) != 0))
-				if err == nil && valid && values["panelTools"] != false && !claudeMismatch && agyReady {
+				if err == nil && valid && values["panelTools"] != false && !claudeMismatch && codexReady && agyReady {
 					row["prepareAvailable"] = json.RawMessage("true")
 				}
 			}

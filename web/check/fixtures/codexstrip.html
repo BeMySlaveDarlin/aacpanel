@@ -325,7 +325,7 @@ window.done = (async () => {
     // Commands sheet + composer slash hints + /compact + no !shell.
     await showAgy(agyBase);
     chip("commands").click();
-    if (!await until(() => sheet() && sheet().querySelectorAll(".mcplist .cmdname").length === 3)) {
+    if (!await until(() => sheet() && sheet().querySelectorAll(".mcplist .cmdname").length === 4)) {
         throw new Error("Agy commands sheet did not load");
     }
     agy.commands = Array.from(sheet().querySelectorAll(".mcplist .cmdname")).map(text);

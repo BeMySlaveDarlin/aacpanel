@@ -89,7 +89,8 @@ func TestTheThreadOfACodexThreadIsDoneFromItsBand(t *testing.T) {
 		t.Errorf("the chip of the observers opened %v", got.Held)
 	}
 	wantRows := []string{"Compact: 35% of the context used", "Review: changes, a branch, a commit, your words",
-		"Rename: Cart flakes", "Goal: none set"}
+		"Rename: Cart flakes", "Goal: none set",
+		"Wrap up: the host does not know the action “session.finalize” — update aacpanel-exec on the host or deliver what it is missing (sessions need tmux)"}
 	if !reflect.DeepEqual(got.Rows, wantRows) {
 		t.Errorf("the thread lists %v", got.Rows)
 	}

@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -13,9 +14,15 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
+	"aacpanel/internal/codex"
 	"aacpanel/internal/heavy"
 	"aacpanel/internal/hostcfg"
+	"aacpanel/internal/hostproc"
+	"aacpanel/internal/stream"
 )
+
+func validUUID(s string) bool { return agyUUIDRe.MatchString(s) }
 
 // heavyStartWait bounds the start of the scope of a heavy run: the call to
 // the user's manager and the wait for the run to be moved into it.
@@ -50,18 +57,52 @@ type heavySession struct {
 
 // Session reads the same live process names as session actions. A tmux
 // server may hold several sessions in one unit, so their process ancestry
-// disambiguates them; a shared unit alone is not a session identity.
+// disambiguates them; a shared unit alone is not a session identity. For a
+// Codex daemon unit, only a valid CODEX_THREAD_ID on an ancestor below the
+// daemon that matches a live Codex state file is returned — otherwise empty.
 func (h *HeavyHost) Session(pid int) string {
+	root := procDir()
 	units := map[string][]heavySession{}
-	pids, _ := claudePIDs()
-	for _, p := range pids {
-		name, ok := sessionName(p)
-		unit := heavySessionUnit(procDir(), p)
-		if ok && unit != "" {
+	add := func(p int, name string) {
+		if p <= 0 || name == "" {
+			return
+		}
+		if unit := heavySessionUnit(root, p); unit != "" {
 			units[unit] = append(units[unit], heavySession{pid: p, name: name})
 		}
 	}
-	return sessionOfHeavy(procDir(), pid, units)
+	pids, _ := claudePIDs()
+	for _, p := range pids {
+		if name, ok := sessionName(p); ok {
+			add(p, name)
+		}
+	}
+	for _, sum := range agy.List() {
+		add(sum.PID, sum.Name)
+		if sum.Holder != sum.PID {
+			add(sum.Holder, sum.Name)
+		}
+	}
+	for _, ts := range allAgyTmuxSessions() {
+		add(ts.PID, ts.Name)
+	}
+	if name := sessionOfHeavy(root, pid, units); name != "" {
+		return name
+	}
+	return codexHeavySession(root, pid)
+}
+
+func singleSessionName(sessions []heavySession) string {
+	if len(sessions) == 0 {
+		return ""
+	}
+	name := sessions[0].name
+	for _, s := range sessions[1:] {
+		if s.name != name {
+			return ""
+		}
+	}
+	return name
 }
 
 func sessionOfHeavy(root string, pid int, units map[string][]heavySession) string {
@@ -83,10 +124,69 @@ func sessionOfHeavy(root string, pid int, units map[string][]heavySession) strin
 		}
 		cur = parent
 	}
-	if len(sessions) == 1 {
-		return sessions[0].name
+	return singleSessionName(sessions)
+}
+
+// codexHeavySession attributes a heavy run inside a Codex daemon unit only
+// when walking up to the daemon finds a valid CODEX_THREAD_ID matching a live
+// Codex state file. Missing or unknown thread ids leave the run unattributed.
+func codexHeavySession(root string, pid int) string {
+	unit := heavySessionUnit(root, pid)
+	if unit == "" {
+		return ""
 	}
-	return ""
+	reachedDaemon := false
+	threadID := ""
+	cur := pid
+	for range 64 {
+		if isCodexDaemonProc(root, cur) {
+			reachedDaemon = true
+			break
+		}
+		if threadID == "" {
+			if v := hostproc.Getenv(root, cur, "CODEX_THREAD_ID"); validUUID(v) {
+				threadID = v
+			}
+		}
+		parent, ok := parentFrom(root, cur)
+		if !ok || parent <= 1 || parent == cur || heavySessionUnit(root, parent) != unit {
+			break
+		}
+		cur = parent
+	}
+	if !reachedDaemon || threadID == "" || !liveCodexThread(threadID) {
+		return ""
+	}
+	return codex.SessionName(threadID)
+}
+
+func isCodexDaemonProc(root string, pid int) bool {
+	raw, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "cmdline"))
+	if err != nil {
+		return false
+	}
+	args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
+	if len(args) < 2 || !strings.HasPrefix(filepath.Base(args[0]), "codex") || args[1] != "app-server" {
+		return false
+	}
+	for _, a := range args[2:] {
+		if a == "pid-update-loop" {
+			return false
+		}
+	}
+	return true
+}
+
+func liveCodexThread(threadID string) bool {
+	raw, err := os.ReadFile(stream.StatePath(threadID))
+	if err != nil {
+		return false
+	}
+	var state struct {
+		Agent     string `json:"agent"`
+		SessionID string `json:"sessionId"`
+	}
+	return json.Unmarshal(raw, &state) == nil && state.Agent == codex.Agent && state.SessionID == threadID
 }
 
 func heavySessionUnit(root string, pid int) string {

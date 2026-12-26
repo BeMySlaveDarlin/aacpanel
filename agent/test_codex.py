@@ -275,7 +275,7 @@ class Rows(Runtime):
             "profile": "work", "agent": "codex", "transport": "stream", "codexHome": self.home,
             "model": "gpt-6-astra", "effort": "xhigh", "startedAt": "2026-10-09T12:00:00Z",
             "tokens": 42000, "limit": 258400, "pct": 16.3, "limitKnown": True,
-            "lastRequestAt": "2026-10-09T12:00:00.000Z", "status": "idle",
+            "lastRequestAt": "2026-10-09T12:00:00.000Z", "lastTurnAt": "2026-10-09T12:01:00.000Z", "status": "idle",
         }])
 
     def test_a_thread_carries_the_account_of_the_contour_its_home_is_named_after(self):
@@ -1423,6 +1423,28 @@ class Extras(Runtime):
         row = ctx.codex_sessions()[0]
         self.assertEqual(row["transport"], "stream", "a thread the daemon alone holds is reached through the panel")
         self.assertNotIn("tmux", row)
+
+    def test_last_turn_at_comes_from_task_started_only(self):
+        self.follow()
+        row = ctx.codex_sessions()[0]
+        self.assertEqual(row["lastTurnAt"], "2026-10-09T12:01:00.000Z")
+        with open(self.rollout, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "timestamp": "2026-10-09T12:02:00.000Z",
+                "type": "event_msg",
+                "payload": {"type": "token_count", "info": {"last_token_usage": {"input_tokens": 900}, "model_context_window": 258400}},
+            }) + "\n")
+        self.assertEqual(ctx.codex_sessions()[0]["lastTurnAt"], "2026-10-09T12:01:00.000Z")
+        # Even when the daemon reports a fresher context, lastTurnAt comes from the rollout.
+        self.follow(context={"tokens": 1200, "window": 258400, "at": "2026-10-09T12:03:00.000Z"})
+        self.assertEqual(ctx.codex_sessions()[0]["lastTurnAt"], "2026-10-09T12:01:00.000Z")
+        with open(self.rollout, "a", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "timestamp": "2026-10-09T12:04:00.000Z",
+                "type": "event_msg",
+                "payload": {"type": "task_started", "turn_id": "01a12345-1111-7000-8000-000000000003", "model_context_window": 258400},
+            }) + "\n")
+        self.assertEqual(ctx.codex_sessions()[0]["lastTurnAt"], "2026-10-09T12:04:00.000Z")
 
 
 if __name__ == "__main__":

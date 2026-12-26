@@ -67,6 +67,9 @@ type Request struct {
 	// the question of the codex models names the account its contour is
 	// bound to.
 	Account *AccountRef `json:"account,omitempty"`
+	// Codex carries model and effort overrides saved from a thread's start
+	// when resuming that Codex thread automatically.
+	Codex *CodexLaunch `json:"codex,omitempty"`
 
 	Permit *Permit `json:"permit,omitempty"`
 

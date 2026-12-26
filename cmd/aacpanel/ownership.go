@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/store"
 )
 
 // Restart holds the pause lock through this reply, so a waking child cannot
@@ -19,6 +21,9 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 		said, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		s.homeGuarded(said, *on, *resp.Account)
 		cancel()
+	}
+	if err == nil && resp.OK && s.db != nil {
+		s.syncSessionStart(ctx, req, resp)
 	}
 	if err != nil || resp.Ownership == nil {
 		return resp, err
@@ -77,6 +82,40 @@ func (s *Server) healConversationSwitch(ctx context.Context, hostID int, from, t
 	}
 	_, err := s.db.HealConversationSwitch(ctx, hostID, from, to, name, switchedAt, at)
 	return err
+}
+
+// syncSessionStart clears saved starts after an agent conversion and carries
+// them across restarts, resets and recovery opens that assign a new address.
+func (s *Server) syncSessionStart(ctx context.Context, req action.Request, resp action.Response) {
+	newName := resp.Session
+	if newName == "" && resp.Ownership != nil {
+		newName = resp.Ownership.Name
+	}
+	save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	host, err := s.db.HostID(save, s.hostName)
+	if err != nil {
+		log.Printf("session start sync for %s: %v", req.Target, err)
+		return
+	}
+	if req.Kind == action.SessionConvert {
+		for _, name := range []string{req.Target, newName} {
+			if name == "" {
+				continue
+			}
+			if err := s.db.KeepSessionStart(save, host, name, store.SessionStart{}); err != nil {
+				log.Printf("session start clear for %s: %v", name, err)
+			}
+		}
+		return
+	}
+	recoveryOpen := req.Kind == action.SessionOpen && req.Conversation != ""
+	if (req.Kind == action.SessionRestart || req.Kind == action.SessionReset || recoveryOpen) &&
+		newName != "" && req.Target != "" && newName != req.Target {
+		if err := s.db.MoveSessionStart(save, host, req.Target, newName); err != nil {
+			log.Printf("session start move %s -> %s: %v", req.Target, newName, err)
+		}
+	}
 }
 
 // startedOn is the account a request starts a session on, or resumes a codex

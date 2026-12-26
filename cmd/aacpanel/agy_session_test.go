@@ -196,7 +196,7 @@ func TestAgyProfileMapAndOpenPG(t *testing.T) {
 		t.Fatalf("personal agy open sent wrong project: %+v", got.Project)
 	}
 	if kept, err := sc.srv.keptStart(ctx, "personal-app"); err != nil || kept != (store.SessionStart{}) {
-		t.Errorf("agy open should not write Claude session_starts: %+v %v", kept, err)
+		t.Errorf("agy open without overrides should not write session_starts: %+v %v", kept, err)
 	}
 
 	// Working contour without a bound agy account MUST refuse start even though

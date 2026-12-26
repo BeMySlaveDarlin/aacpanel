@@ -10,6 +10,22 @@ import { holdOf, inText, shortText } from "./state.js";
 const NAMES = { restart: "restart", reset: "reset", close: "close", finalize: "wrap-up", convert: "conversion" };
 const HOLDS = { answer: "your answer", parent: "its parent's answer", pause: "its pause to end", turn: "its turn to end" };
 
+export const WRAP_UP_NOTE = "Save the task registry and handoff; leave the session open";
+
+// finalizeWhy explains why Wrap up is unavailable for a session, or empty when
+// it can be queued.
+export function finalizeWhy(live, exec) {
+    if (!knows(exec, "session.finalize")) return whyNot(exec, "session.finalize");
+    if (!live?.prepareAvailable) {
+        if (live?.outside) return "the panel did not start this session and cannot wrap it up";
+        if ((live?.agent === "codex" || live?.agent === "agy") && live?.transport === "tmux") {
+            return "preparation is unavailable in tmux";
+        }
+        return "preparation needs a mapped session with panel tools";
+    }
+    return "";
+}
+
 // noteOf says for how long a preparation has been waiting and what for.
 function noteOf(s, phase) {
     const since = Date.parse(phase.since || "");
