@@ -190,7 +190,8 @@ window.done = (async () => {
     out.reopened = heads();
 
     // The project is deleted at the foot of its page; the page goes, the group stays.
-    const del = cols()[1] && button("Delete project", cols()[1]);
+    // The heading stands before the schema of the parameters brings the page under it.
+    const del = await until(() => cols()[1] && button("Delete project", cols()[1]));
     if (!del) return out;
     del.click();
     out.deleteAsked = await confirm("Delete");
