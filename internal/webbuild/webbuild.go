@@ -2,6 +2,7 @@
 package webbuild
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -101,6 +102,7 @@ func Build(o Options) ([]string, error) {
 		Outfile:     filepath.Join(dist, appBundle+".js"),
 		Format:      api.FormatESModule,
 		Banner:      map[string]string{"js": credits, "css": credits},
+		Define:      map[string]string{"__BUILD__": strconv.Quote(buildMark)},
 	})
 	if err != nil {
 		return nil, err
@@ -137,6 +139,9 @@ func Build(o Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := stampBuild(filepath.Join(dist, appBundle+".js"), version); err != nil {
+		return nil, err
+	}
 	list, err := json.Marshal(assets)
 	if err != nil {
 		return nil, fmt.Errorf("app shell list: %w", err)
@@ -164,6 +169,29 @@ func Build(o Options) ([]string, error) {
 	}
 
 	return append(written, sw...), nil
+}
+
+// buildMark stands in the app bundle for the version of the build while that
+// version is counted: it is a hash of the bundle among the rest, and a bundle
+// cannot hold its own hash. It is as long as a version, so the source map of a
+// development build stays true.
+const buildMark = "@@version@@@"
+
+// stampBuild puts the version in place of buildMark, so the page knows which
+// build it is without asking the worker, which may be of another one.
+func stampBuild(bundle, version string) error {
+	raw, err := os.ReadFile(bundle)
+	if err != nil {
+		return fmt.Errorf("stamping the version: %w", err)
+	}
+	if !bytes.Contains(raw, []byte(buildMark)) {
+		return fmt.Errorf("stamping the version: %s holds no mark for it", filepath.Base(bundle))
+	}
+	raw = bytes.ReplaceAll(raw, []byte(buildMark), []byte(version))
+	if err := os.WriteFile(bundle, raw, 0o644); err != nil {
+		return fmt.Errorf("stamping the version: %w", err)
+	}
+	return nil
 }
 
 func run(o Options, root string, alias map[string]string, opts api.BuildOptions) ([]string, error) {

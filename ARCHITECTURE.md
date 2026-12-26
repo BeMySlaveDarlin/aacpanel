@@ -5000,6 +5000,18 @@ The panel installs as a PWA. The service worker goes to the network with a cap
 and falls back to the cache: an address whose packets do not get through but are
 dropped would otherwise hang the app on the logo forever.
 
+The page comes from the network even through an old worker, so a panel opened
+after a deploy runs the new version already and only its worker is behind. The
+bundle carries the version it was built as, and the page compares it with
+`/version` before it offers anything: a page that is current offers no update,
+lets the new worker in whenever the browser is done with the old one, and does
+not reload when it comes. A page left open through a deploy is the one that is
+offered the update, by its own worker or by another window letting it in. An old
+worker that will not leave costs that page the takeover grace; the reload after
+it brings the new version up all the same. The version is a hash of the build,
+the bundle included, so it is counted over a bundle holding a mark and then put
+in the mark's place.
+
 An update tap holds the page's API requests and asks the old worker to release
 its outstanding responses before handing over. While a replacement waits, the
 old worker leaves new requests from every window to the browser and prevents

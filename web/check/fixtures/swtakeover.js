@@ -24,7 +24,10 @@ const NEAR = params.get("near");
 // panel's own worker under a page that lives the way the phone does and keeps
 // asking. "pictures": the panel's own worker under a feed that keeps loading
 // pictures. "pressed": the panel's own worker on a phone that opened the panel
-// from a notification, its press still waiting for the window.
+// from a notification, its press still waiting for the window. "opened",
+// "left", "another": the panel's own worker held by an event nobody can cut,
+// under a page that knows its version — opened after a deploy, left open
+// through one and tapped, left open while another window lets the worker in.
 const old = params.get("old");
 const noteKey = "fixture";
 const reloadKey = "aacpanel:self-reload";
@@ -235,6 +238,80 @@ async function pressed() {
     return null;
 }
 
+const worker = () => navigator.serviceWorker.controller;
+
+// deployed is a page of a panel that knows its version, up under the first
+// worker with an event of ms held in it, and the second version on the server.
+async function deployed(ms) {
+    let offers = 0;
+    const registration = await pwa.register(() => { offers++; });
+    if (!(await until(worker, 10000))) return { error: "no worker took the page" };
+    worker().postMessage({ type: "LEAN", ms });
+    await pwa.runningVersion();
+    await fetch("/bump");
+    return { registration, offers: () => offers };
+}
+
+async function opened() {
+    const scene = await deployed(3500);
+    if (scene.error) return scene;
+    sessionStorage.setItem(noteKey, JSON.stringify({ tapAt: Date.now() }));
+    location.reload();
+    return null;
+}
+
+async function left() {
+    const scene = await deployed(60000);
+    if (scene.error) return scene;
+    await scene.registration.update();
+    if (!(await until(scene.offers, 10000))) return { error: "the page left open was not offered the new version" };
+    sessionStorage.setItem(noteKey, JSON.stringify({ tapAt: Date.now() }));
+    pwa.apply();
+    return null;
+}
+
+// The window of this scene has a worker from its first moment, as any window
+// but the very first one does: the page comes up once more under it.
+async function another() {
+    if (!sessionStorage.getItem("primed")) {
+        await pwa.register(() => {});
+        if (!(await until(worker, 10000))) return { error: "no worker took the page" };
+        sessionStorage.setItem("primed", "1");
+        location.reload();
+        return null;
+    }
+    const scene = await deployed(0);
+    if (scene.error) return scene;
+    await scene.registration.update();
+    if (!(await until(scene.offers, 10000))) return { error: "the page left open was not offered the new version" };
+    const before = scene.offers();
+    const note = { tapAt: Date.now() };
+    sessionStorage.setItem(noteKey, JSON.stringify(note));
+    scene.registration.waiting.postMessage({ type: "SKIP_WAITING" });
+    await until(() => scene.offers() > before, 5000);
+    return { reloads: 0, build: pwa.BUILD, offered: scene.offers() > before, under: await pwa.runningVersion() };
+}
+
+// settled is a page that knows its version on the load after the deploy: it
+// registers as the panel does and is watched until the new worker is in, or
+// for as long as the held one gives it, and a moment past that.
+async function settled(note) {
+    note.reloads = (note.reloads || 0) + 1;
+    sessionStorage.setItem(noteKey, JSON.stringify(note));
+    let offered = false;
+    let stuck = false;
+    // The browser says when the worker changes. Asking the old one over and
+    // over would be work that keeps it from leaving.
+    let changed = false;
+    navigator.serviceWorker.addEventListener("controllerchange", () => { changed = true; });
+    pwa.watchStuck(() => { stuck = true; });
+    const registration = await pwa.register(() => { offered = true; });
+    if (!(await until(() => registration.waiting, 10000))) return { error: "the new worker never waited behind the held one" };
+    if (old === "opened") await until(() => changed, 10000);
+    await sleep(400);
+    return { reloads: note.reloads, build: pwa.BUILD, offered, stuck, under: await pwa.runningVersion() };
+}
+
 async function afterReload(note) {
     note.reloads = (note.reloads || 0) + 1;
     sessionStorage.setItem(noteKey, JSON.stringify(note));
@@ -250,8 +327,8 @@ async function afterReload(note) {
 }
 
 const note = JSON.parse(sessionStorage.getItem(noteKey) || "null");
-const scenes = { asking, pictures, pressed, plugins, "plugins-peer": plugins };
-(note ? afterReload(note) : (scenes[old] || firstLoad)()).then(
+const scenes = { asking, pictures, pressed, opened, left, another, plugins, "plugins-peer": plugins };
+(note ? (scenes[old] === opened || scenes[old] === left || scenes[old] === another ? settled : afterReload)(note) : (scenes[old] || firstLoad)()).then(
     (result) => { if (result) window.result = result; },
     (err) => { window.result = { error: String(err && err.stack || err) }; },
 );

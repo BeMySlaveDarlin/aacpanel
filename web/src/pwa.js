@@ -2,6 +2,10 @@
 
 import { hush, unhush } from "./api.js";
 
+// BUILD is the version this page was built as, the same the server names at
+// /version; empty where the page is run from its sources.
+export const BUILD = typeof __BUILD__ === "string" ? __BUILD__ : "";
+
 let reg = null;
 let announced = null;
 let reloading = false;
@@ -33,6 +37,19 @@ const markKey = "aacpanel:self-reload";
 // much later counts as a fresh attempt rather than the same circle.
 const loopWindow = 60000;
 
+// How long the server has to name its version before the page takes itself for
+// one that may be behind.
+const servedWait = 3000;
+
+// current says whether this page already runs the version the server hands
+// out. The page comes from the network even through an old worker, so a panel
+// opened after a deploy is the new one, and what is left behind is its worker.
+async function current() {
+    if (!BUILD) return false;
+    const served = await Promise.race([servedVersion(), after(servedWait)]);
+    return served === BUILD;
+}
+
 export async function register(onUpdate) {
     if (!("serviceWorker" in navigator)) return null;
 
@@ -43,8 +60,29 @@ export async function register(onUpdate) {
         // changed for the page yet. A takeover the page asked for is reloaded
         // regardless of how the page was loaded.
         if (!hadController && !asked) return;
+        // One nobody asked for here came with a window opened after a deploy.
+        // It reloads nothing: a page of that version has nothing to gain, and
+        // one from before it is offered the update.
+        if (BUILD && !asked) {
+            announce(navigator.serviceWorker.controller);
+            return;
+        }
         reload("takeover");
     });
+
+    // announce offers the update a worker brings and says whether it did. A
+    // page that is the update already offers nothing: the worker is told to
+    // take over whenever the old one leaves, which the browser sees to within
+    // minutes, and the page neither waits for it nor cuts what it is loading.
+    const announce = async (worker) => {
+        if (BUILD && await current()) {
+            if (worker.state === "installed") worker.postMessage({ type: "SKIP_WAITING" });
+            return false;
+        }
+        announced = worker;
+        onUpdate();
+        return true;
+    };
 
     let registration;
     try {
@@ -54,23 +92,6 @@ export async function register(onUpdate) {
         return null;
     }
     reg = registration;
-
-    const announce = (worker) => {
-        if (!worker) return;
-        announced = worker;
-        onUpdate();
-    };
-
-    if (registration.waiting && navigator.serviceWorker.controller) {
-        announce(registration.waiting);
-        const mark = read();
-        if (mark && mark.why === "grace" && Date.now() - mark.at < loopWindow && Object.hasOwn(mark, "held")) {
-            reportStuck(mark.held);
-        }
-    }
-    // Nothing is waiting: the page came up on the version it will run, so the
-    // reload that brought it here did its job and is no circle to break.
-    else forget();
 
     registration.addEventListener("updatefound", () => {
         const installing = registration.installing;
@@ -84,6 +105,17 @@ export async function register(onUpdate) {
         if (document.visibilityState === "visible") registration.update().catch(() => {});
     });
 
+    // Nothing to offer: the page came up on the version it will run, so the
+    // reload that brought it here did its job and is no circle to break.
+    const waiting = navigator.serviceWorker.controller && registration.waiting;
+    if (!waiting || !(await announce(waiting))) {
+        forget();
+        return registration;
+    }
+    const mark = read();
+    if (mark && mark.why === "grace" && Date.now() - mark.at < loopWindow && Object.hasOwn(mark, "held")) {
+        reportStuck(mark.held);
+    }
     return registration;
 }
 

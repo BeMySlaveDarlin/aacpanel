@@ -69,6 +69,21 @@ listen("message", (event) => {
 });
 `
 
+// heldByAnEvent stands before the panel's own worker for one held by an event
+// it can neither name nor cut: LEAN keeps the event under way for as long as
+// the page says. Whatever holds a worker on a phone looks like this from the
+// page.
+const heldByAnEvent = `
+self.addEventListener("message", (event) => {
+    if (event.data && event.data.type === "LEAN") event.waitUntil(new Promise((done) => setTimeout(done, event.data.ms)));
+});
+`
+
+// pageBuild stands in the bundled fixture for the version of the page, and the
+// server of the test puts the version it hands out in its place, as a deploy
+// does. The scenes of a page that does not know its version get an empty one.
+const pageBuild = "@@fixture-build@@"
+
 // The grace the page gives the old worker before it reloads anyway, as the
 // panel has it, and the grace the scenes of an old worker that never lets go
 // are built with. Those scenes wait the grace out by design — waiting it out
@@ -127,6 +142,7 @@ func takeoverScript(t *testing.T, held bool) string {
 			Loader:      map[string]esbuild.Loader{".css": esbuild.LoaderEmpty, ".svg": esbuild.LoaderDataURL},
 			External:    []string{"/static/*", "/dist/*"},
 			Plugins:     plugins,
+			Define:      map[string]string{"__BUILD__": jsString(pageBuild)},
 			Write:       false,
 		})
 		if len(built.Errors) > 0 {
@@ -177,25 +193,34 @@ type takeoverRun struct {
 	Sub      string `json:"sub"`
 	// Named is what the old worker said it had out just before the tap.
 	Named []string `json:"named"`
+	// What a page that knows its version saw: the version it was built as,
+	// whether the update was offered on it and the worker it ended under.
+	Build   string `json:"build"`
+	Offered bool   `json:"offered"`
+	Under   string `json:"under"`
 }
 
 // runTakeover serves the page, two panels and two versions of the worker, and
 // follows the page across its reloads. old is the first version: "takeover",
 // "asking" and "pictures" for the panel's own worker, "pressed" for the same
-// one behind openedFromPush, "silent" and "answers" for heldWorker.
+// one behind openedFromPush, "opened", "left" and "another" for one behind
+// heldByAnEvent under a page that knows its version, "silent" and "answers" for heldWorker.
 func runTakeover(t *testing.T, old string) takeoverRun {
 	t.Helper()
 	chrome := chromeBinary()
 	if chrome == "" {
 		t.Skip("no Chrome on this machine: a worker steps aside in a real engine, not in its source")
 	}
-	script := takeoverScript(t, old == "silent" || old == "answers")
+	knows := old == "opened" || old == "left" || old == "another"
+	script := takeoverScript(t, old == "silent" || old == "answers" || knows)
 	workers := map[int64]string{2: builtWorkerAs(t, "v2")}
 	switch old {
 	case "takeover", "asking", "pictures", "plugins", "plugins-peer":
 		workers[1] = builtWorkerAs(t, "v1")
 	case "pressed":
 		workers[1] = openedFromPush + builtWorkerAs(t, "v1")
+	case "opened", "left", "another":
+		workers[1] = heldByAnEvent + builtWorkerAs(t, "v1")
 	default:
 		workers[1] = fmt.Sprintf(heldWorker, old == "answers")
 	}
@@ -328,7 +353,15 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 	})
 	homeMux.HandleFunc("/fixture.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
-		fmt.Fprint(w, script)
+		build := ""
+		if knows {
+			build = fmt.Sprintf("v%d", version.Load())
+		}
+		fmt.Fprint(w, strings.ReplaceAll(script, pageBuild, build))
+	})
+	homeMux.HandleFunc("/version", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"version":"v%d"}`, version.Load())
 	})
 	homeMux.HandleFunc("/sw.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
@@ -563,6 +596,53 @@ func TestAnUpdateTakesOverAPanelOpenedFromAPush(t *testing.T) {
 	}
 	if got.AfterTap > 10000 {
 		t.Errorf("the new version came up %d ms after the tap: the takeover waited on the old worker", got.AfterTap)
+	}
+}
+
+// The page comes from the server even through an old worker, so a panel opened
+// after a deploy runs the new version already, and only its worker is behind.
+// Nothing is offered then and nothing reloads: the worker changes behind the
+// page once the browser lets it, whatever held the old one.
+func TestAPanelOpenedAfterADeployIsNotOfferedTheVersionItRuns(t *testing.T) {
+	got := runTakeover(t, "opened")
+	if got.Build != "v2" {
+		t.Fatalf("the panel opened after the deploy runs %q, expected v2: the scene is not the one under test", got.Build)
+	}
+	if got.Offered {
+		t.Error("the panel offers the version it already runs: the tap waits for a worker an event holds, and the offer comes back")
+	}
+	if got.Reloads != 1 {
+		t.Errorf("%d loads after the deploy, expected the one the person made: the worker that took over reloaded the page", got.Reloads)
+	}
+	if got.Under != "v2" {
+		t.Errorf("the panel stays under the worker %q, expected v2 once the event that held the old one ended", got.Under)
+	}
+}
+
+// A panel left open through a deploy is behind, and the update is offered. An
+// old worker that will not leave costs the grace and nothing more: the reload
+// brings the new version up, and neither the offer nor the note about a stuck
+// update comes back with it.
+func TestATapUpdatesAnOpenPanelPastAWorkerThatStays(t *testing.T) {
+	got := runTakeover(t, "left")
+	if got.Build != "v2" || got.Reloads != 1 {
+		t.Errorf("one tap brought up %q after %d reloads, expected v2 after one", got.Build, got.Reloads)
+	}
+	if got.Offered || got.Stuck {
+		t.Errorf("the panel came back on the new version with the offer %v and the note of a stuck update %v, expected neither", got.Offered, got.Stuck)
+	}
+}
+
+// A window opened after a deploy lets the new worker in, and the worker takes
+// every window over. One still open from before the deploy is offered the
+// update and stays as it is: nobody tapped anything in it.
+func TestAWindowFromBeforeTheDeployIsNotReloadedByAnother(t *testing.T) {
+	got := runTakeover(t, "another")
+	if got.Reloads != 0 || got.Build != "v1" {
+		t.Errorf("the window went through %d reloads and runs %q, expected it left alone on v1", got.Reloads, got.Build)
+	}
+	if !got.Offered || got.Under != "v2" {
+		t.Errorf("the update is offered: %v, under the worker %q; expected the offer under v2", got.Offered, got.Under)
 	}
 }
 
