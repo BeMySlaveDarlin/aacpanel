@@ -910,7 +910,8 @@ on it is not taken for a new question. The
 claim keyed by conversation and message prevents a second paid call. The hook
 holds the stop for a confirmed question to the person and requires
 AskUserQuestion. A question takes priority over a manual action in the same
-verdict. Without a question, a nonempty manual action holds the stop when no
+verdict. Without a question, a nonempty manual action is drafted into a card, and holds
+the stop only when the draft leaves it to the session and no
 `do` act is open and requires `request` or `secret_ask`. A timeout, unreadable
 verdict, subagent, Codex session, session outside the panel or answering round
 holds nothing. Repeated and concurrent Stops read the saved verdict instead of
@@ -918,6 +919,25 @@ spending another call. The price is one model call and its latency on each
 candidate, plus a correction turn when the hook blocks; failure leaves the turn
 free to stop. Disabling the live model check removes both corrections. No scan
 of the collector's waiting cards classifies prose.
+
+A manual action rarely needs the session again: its message usually holds the
+whole step. When the conversation has no open `do` act, the service asks haiku,
+run as the check above runs sonnet, to draft the request from the message, what
+the person said, and the open requests of the same contour; those of another
+contour are never told. The whole conversation is not given: the models share
+no prompt cache, so reading it would cost what the saved turn does. The draft
+ends in a card, in no card because one stands or another session leads the
+step, or in the step left to the session, which the hook then holds as before —
+as it does when the draft fails, comes late or names any other reason. A
+command enters a card only when the message holds it character for character,
+since it gets a Run button; one the model wrote or completed leaves the step to
+the session. Such an act carries `source: panel`. No tool call stands behind it
+in the transcript, so the feed places it by its time and its header says it is
+from the agent's words. The turn stays ended: the hook leaves a line in the
+state directory, and the stamp tells the session with its next prompt which
+request stands and not to post it again. The price is a second model call on
+turns that ask for manual work, several seconds before they end, and now and
+then a card nobody needed, which the person cancels.
 
 A new call withdraws its open predecessor, and closed calls expire after thirty
 days.

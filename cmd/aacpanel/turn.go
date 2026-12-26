@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"aacpanel/internal/act"
+	"aacpanel/internal/host"
 	"aacpanel/internal/question"
+	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
@@ -28,8 +31,15 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a turn needs its conversation, message id and text", http.StatusBadRequest)
 		return
 	}
+	// The card is told to the hook that caused it alone: it leaves the session
+	// a word of it, and a repeated Stop has nothing to add.
+	var card map[string]string
 	answer := func(what, action string, block bool) {
-		writeJSON(w, map[string]any{"question": what, "action": action, "block": block})
+		out := map[string]any{"question": what, "action": action, "block": block}
+		if card != nil {
+			out["card"] = card
+		}
+		writeJSON(w, out)
 	}
 	if s.db == nil || s.host == nil {
 		answer("", "", false)
@@ -70,6 +80,11 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 				form, verdict = got, "no"
 				if len(got.Questions) > 0 {
 					verdict = "yes"
+				} else if got.Action != "" {
+					var settled bool
+					if card, settled = s.draftCard(ctx, live, body.Message, body.Text, question.Tail(body.Human, question.HumanMax), got.Action); settled {
+						form.Action = ""
+					}
 				}
 			}
 		}
@@ -130,4 +145,44 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	answer("", v.Action, block)
+}
+
+// draftCard spares the session a turn spent on putting its own words into a
+// request: a cheap model writes the card, and the panel puts it into the feed.
+// settled says the step needs nothing more of the session — its card is up, or
+// one stood already. Anything else, a failure and a lack of time among them,
+// leaves the step to the session, which the hook then holds as before.
+func (s *Server) draftCard(ctx context.Context, live host.LiveSession, message, text, human, step string) (card map[string]string, settled bool) {
+	rows, err := s.db.StandingCards(ctx, live.SessionID)
+	if err != nil {
+		log.Printf("the open cards: %v", err)
+		return nil, false
+	}
+	in := personrequest.DraftInput{Action: step}
+	for _, row := range rows {
+		if row.Conversation == live.SessionID {
+			return nil, false
+		}
+		one := personrequest.Standing{Session: row.Session, Title: row.Title, Steps: []string{}}
+		for _, st := range row.Body.Chain {
+			one.Steps = append(one.Steps, question.Line(st.Text, personrequest.StandingMax))
+		}
+		in.Cards = append(in.Cards, one)
+	}
+	draft, err := s.exec.DraftCard(ctx, live.Name, live.SessionID, text, human, in)
+	if err != nil {
+		log.Printf("the card of a step was not drafted: %v", err)
+		return nil, false
+	}
+	if draft.Verdict != personrequest.DraftCard {
+		return nil, draft.Verdict == personrequest.DraftNone
+	}
+	blocking := false
+	row, err := s.putAct(ctx, live, act.Input{Kind: "do", Title: draft.Title, Blocking: &blocking,
+		Body: act.Body{Chain: draft.Steps, Source: act.SourcePanel, Message: message}})
+	if err != nil {
+		log.Printf("the drafted card was not put into the feed: %v", err)
+		return nil, false
+	}
+	return map[string]string{"id": row.ID, "title": row.Title}, true
 }

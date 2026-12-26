@@ -266,7 +266,7 @@ func TestAuditedAnswersEveryQuestionTheExecutorAnswers(t *testing.T) {
 	askers := []reflect.Type{
 		reflect.TypeFor[action.Asker](), reflect.TypeFor[action.WindowAsker](), reflect.TypeFor[action.ModelsAsker](),
 		reflect.TypeFor[action.McpAsker](), reflect.TypeFor[action.StatusAsker](), reflect.TypeFor[action.CommandsAsker](),
-		reflect.TypeFor[action.QuestionAsker](), reflect.TypeFor[action.SideAsker](), reflect.TypeFor[action.SetupAsker](), reflect.TypeFor[action.GuardKeeper](),
+		reflect.TypeFor[action.QuestionAsker](), reflect.TypeFor[action.CardDrafter](), reflect.TypeFor[action.SideAsker](), reflect.TypeFor[action.SetupAsker](), reflect.TypeFor[action.GuardKeeper](),
 		reflect.TypeFor[action.ChecklistAsker](), reflect.TypeFor[action.ChildrenAsker](), reflect.TypeFor[action.ChildAsker](),
 		reflect.TypeFor[action.Capable](), reflect.TypeFor[action.Opener](), reflect.TypeFor[action.Restarter](), reflect.TypeFor[action.CodexModelsAsker](),
 		reflect.TypeFor[action.AgyModelsAsker](), reflect.TypeFor[action.TermsAsker](), reflect.TypeFor[action.SecretsAsker](),
@@ -311,6 +311,7 @@ func TestTheWrapperPassesOnEveryQuestionOfTheExecutor(t *testing.T) {
 		"SetupAsker":          reflect.TypeFor[action.SetupAsker](),
 		"SideAsker":           reflect.TypeFor[action.SideAsker](),
 		"QuestionAsker":       reflect.TypeFor[action.QuestionAsker](),
+		"CardDrafter":         reflect.TypeFor[action.CardDrafter](),
 		"ChecklistAsker":      reflect.TypeFor[action.ChecklistAsker](),
 		"ChildrenAsker":       reflect.TypeFor[action.ChildrenAsker](),
 		"OpeningAsker":        reflect.TypeFor[action.OpeningAsker](),

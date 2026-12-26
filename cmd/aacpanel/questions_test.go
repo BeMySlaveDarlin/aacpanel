@@ -9,6 +9,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/question"
+	personrequest "aacpanel/internal/request"
 )
 
 type questionExecutor struct {
@@ -21,6 +22,9 @@ type questionExecutor struct {
 	alreadyAsked []string
 	human        string
 	noSummary    bool
+	drafts       atomic.Int32
+	drafted      personrequest.DraftInput
+	draft        personrequest.Draft
 }
 
 func (q *questionExecutor) Execute(context.Context, action.Request) (string, error) {
@@ -62,4 +66,13 @@ func (q *questionExecutor) Question(ctx context.Context, target, conversation, t
 
 func publishQuestions() []question.Question {
 	return []question.Question{{Question: "Publish?", Header: "Release", Options: []question.Option{{Label: "Publish"}, {Label: "Wait"}}}}
+}
+
+func (q *questionExecutor) DraftCard(ctx context.Context, target, conversation, text, human string, in personrequest.DraftInput) (personrequest.Draft, error) {
+	q.drafts.Add(1)
+	q.drafted = in
+	if q.draft.Verdict == "" {
+		return personrequest.Draft{}, errors.New("no draft")
+	}
+	return q.draft, nil
 }

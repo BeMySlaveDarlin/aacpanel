@@ -63,7 +63,7 @@ export function ChainCard({ item, record, onAnswer, onChainRun, onChainStop, onC
     const reason = record && cancelled(record) ? record.answer.note : "";
     return html`<article class=${`sent mrequest mchain${open && act.blocking && personsMove(act) ? " blocking" : ""}`}>
         <div class="senthead"><span class="sentico">${Icon.list()}</span>
-            <span class="sentlabel">chain · ${record && !open ? chainSummary(act) : `step ${act.step || 1} of ${steps.length}`}</span>
+            <span class="sentlabel">${act.source === "panel" ? "chain from the agent's words" : "chain"} · ${record && !open ? chainSummary(act) : `step ${act.step || 1} of ${steps.length}`}</span>
             <span class="sentat">${ago(act.created || item.at)}</span></div>
         <h3 class="requesttitle">${act.title}</h3>
         <div class="chainsteps">${steps.map((step, i) => html`<${ChainStep} key=${`${act.id}:${i}`}

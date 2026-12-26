@@ -11,24 +11,38 @@ import (
 	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
 	formquestion "aacpanel/internal/question"
+	"aacpanel/internal/request"
 	"aacpanel/internal/stream"
 )
 
 // Question takes the contour from the live session, never a path supplied by
 // the service, and asks claude -p as probeOf runs it.
 func (e *Executor) Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (formquestion.Verdict, error) {
-	s, err := findOneLiveSession(target)
-	if err != nil {
-		return formquestion.Verdict{}, err
-	}
-	if s.SessionID != conversation {
-		return formquestion.Verdict{}, errors.New("the session runs another conversation")
-	}
-	probe, err := probeOf(s)
+	probe, err := probeOfConversation(target, conversation)
 	if err != nil {
 		return formquestion.Verdict{}, err
 	}
 	return stream.ClassifyQuestion(ctx, probe, text, human, alreadyAsked)
+}
+
+// DraftCard asks for the card of a step in the contour Question asks in.
+func (e *Executor) DraftCard(ctx context.Context, target, conversation, text, human string, in request.DraftInput) (request.Draft, error) {
+	probe, err := probeOfConversation(target, conversation)
+	if err != nil {
+		return request.Draft{}, err
+	}
+	return stream.DraftCard(ctx, probe, text, human, in)
+}
+
+func probeOfConversation(target, conversation string) (stream.Probe, error) {
+	s, err := findOneLiveSession(target)
+	if err != nil {
+		return stream.Probe{}, err
+	}
+	if s.SessionID != conversation {
+		return stream.Probe{}, errors.New("the session runs another conversation")
+	}
+	return probeOf(s)
 }
 
 // probeOf is how the executor runs claude -p for a live session — the review

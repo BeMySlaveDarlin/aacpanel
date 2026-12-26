@@ -251,6 +251,19 @@ window.done = (async () => {
         [{ kind: "permit", blocking: true, at: Date.now() }]);
     out.order = ordered.map(item => item.kind).join(",") === "request,permit,brief";
     out.closedWins = movesOf(normalized, session.waiting, []).length === 0;
+    // A request the panel put up has no call to stand at: it stands by its time,
+    // between the rows it came between, and says whose words it holds.
+    const between = (ms) => new Date(Date.parse(at) + ms).toISOString();
+    const posted = { id: "4".repeat(32), kind: "do", source: "panel", state: "open", title: "Merge PR 7", created: between(1000), step: 1,
+        steps: [{ who: "you", text: "Merge it", command: "gh pr merge 7" }], outputs: [null] };
+    const around = [{ role: "ai", pos: 1, at, text: "Merge PR 7, please." }, { role: "me", pos: 2, at: between(2000), text: "ok" }];
+    const placed = withActReplies(around, { [posted.id]: posted });
+    const called = withActReplies(around, { [posted.id]: { ...posted, source: "" } });
+    const postedHost = document.createElement("div");
+    render(html`<${Row} item=${placed[1]} act=${posted} />`, postedHost);
+    out.panelCard = placed.map((row) => row.role).join() === "ai,request,me" && placed[1].id === posted.id && called.length === 2
+        && postedHost.querySelector(".mchain .sentlabel")?.textContent.startsWith("chain from the agent's words");
+    render(null, postedHost);
     out.detachedReply = withActReplies([items.at(-1)], normalized)[0]?.actReply === true;
     // A closed request or secret whose own row is out of the feed stands as its
     // card where the last of its replies was; an earlier reply draws nothing.

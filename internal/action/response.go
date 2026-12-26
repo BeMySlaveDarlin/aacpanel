@@ -7,6 +7,7 @@ import (
 	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/heavy"
 	"aacpanel/internal/question"
+	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/sessionintent"
 )
 
@@ -89,7 +90,9 @@ type Response struct {
 
 	Question  *question.Verdict `json:"question,omitempty"`
 	Checklist *ChecklistVerdict `json:"checklist,omitempty"`
-	Children  []ChildSession    `json:"children,omitempty"`
+	// Draft is the card AskDraft came to.
+	Draft    *personrequest.Draft `json:"draft,omitempty"`
+	Children []ChildSession       `json:"children,omitempty"`
 
 	Side *Side `json:"side,omitempty"`
 

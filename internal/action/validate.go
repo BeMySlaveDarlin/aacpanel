@@ -63,6 +63,9 @@ func (r WorkRecord) Validate(kind Kind, target string) error {
 
 // Validate checks the request before it reaches anything that executes.
 func (r Request) Validate() error {
+	if r.Draft != nil && r.Ask != AskDraft {
+		return badRequest("only the draft of a card carries what it is drafted from")
+	}
 	if r.Checklist != nil && r.Ask != AskChecklist {
 		return badRequest("only a checklist review carries its input")
 	}
@@ -140,7 +143,7 @@ func (r Request) Validate() error {
 			return validateGuards(r)
 		case AskPlugin:
 			return validatePluginOp(r)
-		case AskPermission, AskWindow, AskModels, AskMcp, AskStatus, AskCommands, AskSide, AskSetup, AskProcesses, AskIntent, AskQuestion, AskOpening, AskChild, AskChecklist, AskChildren:
+		case AskPermission, AskWindow, AskModels, AskMcp, AskStatus, AskCommands, AskSide, AskSetup, AskProcesses, AskIntent, AskQuestion, AskOpening, AskChild, AskChecklist, AskChildren, AskDraft:
 			if r.Target == "" {
 				return badRequest("question %q without a session name", r.Ask)
 			}
@@ -152,6 +155,9 @@ func (r Request) Validate() error {
 			}
 			if r.Ask == AskQuestion {
 				return validateQuestion(r)
+			}
+			if r.Ask == AskDraft {
+				return validateDraft(r)
 			}
 			if r.Ask == AskChecklist {
 				return validateChecklist(r)

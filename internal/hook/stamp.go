@@ -92,6 +92,9 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	if role != "" {
 		lines = append(lines, role)
 	}
+	if agent, _ := fields["agent_id"].(string); agent == "" {
+		lines = append(lines, takeCards(dir, id)...)
+	}
 	sweepStamps(dir, float64(now.Unix()-stampKeep))
 	return Reply{Context: strings.Join(lines, "\n")}
 }
@@ -683,7 +686,7 @@ func sweepStamps(dir string, before float64) {
 	}
 	for _, e := range entries {
 		name := e.Name()
-		own := strings.HasPrefix(name, "stamp-") || strings.HasPrefix(name, "role-")
+		own := strings.HasPrefix(name, "stamp-") || strings.HasPrefix(name, "role-") || strings.HasPrefix(name, cardPrefix)
 		if !own || !(strings.HasSuffix(name, ".state") || strings.HasSuffix(name, ".state.tmp")) {
 			continue
 		}

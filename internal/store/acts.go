@@ -69,6 +69,30 @@ func (s *Store) OpenActs(ctx context.Context, conversations []string) ([]act.Rec
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
 }
 
+// StandingCards are the open requests of the contour a conversation runs in,
+// its own among them, by the contour each conversation was last seen under. A
+// card of another contour is never told: its words belong to another account.
+func (s *Store) StandingCards(ctx context.Context, conversation string) ([]act.Record, error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		WITH seen AS (
+			SELECT DISTINCT ON (conversation) conversation, contour FROM session_living
+			 WHERE conversation = $1 OR conversation IN (SELECT conversation FROM acts WHERE kind='do' AND state IN ('open','failed'))
+			 ORDER BY conversation, seen_at DESC
+		)
+		SELECT `+actColumns+` FROM acts WHERE kind='do' AND state IN ('open','failed') AND conversation IN (
+			SELECT o.conversation FROM seen o JOIN seen me ON me.conversation = $1 AND me.contour = o.contour
+			UNION SELECT $1
+		) ORDER BY created_at DESC, id LIMIT $2`, conversation, request.DraftCardsMax)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (act.Record, error) { return readAct(row) })
+}
+
 func (s *Store) ActsOf(ctx context.Context, conversation string) ([]act.Record, error) {
 	pool, err := s.Pool()
 	if err != nil {

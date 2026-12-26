@@ -78,8 +78,18 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 		Question string `json:"question"`
 		Action   string `json:"action"`
 		Block    bool   `json:"block"`
+		Card     struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"card"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&verdict) != nil || !verdict.Block {
+	if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&verdict) != nil {
+		return Reply{}
+	}
+	if verdict.Card.ID != "" {
+		leaveCard(hostcfg.Load().StateDir, id, verdict.Card.ID, verdict.Card.Title)
+	}
+	if !verdict.Block {
 		return Reply{}
 	}
 	if what := question.Line(verdict.Question, 140); what != "" {

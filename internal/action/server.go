@@ -494,6 +494,19 @@ func (s *Server) handle(ctx context.Context, req Request) Response {
 		}
 		return Response{ID: req.ID, OK: true, Checklist: &verdict}
 	}
+	if req.Ask == AskDraft {
+		drafter, ok := s.exec.(CardDrafter)
+		if !ok {
+			return Failed(req.ID, errors.New("this executor does not draft cards"), 0)
+		}
+		ctx, cancel := context.WithTimeout(ctx, s.timeout)
+		defer cancel()
+		draft, err := drafter.DraftCard(ctx, req.Target, req.Conversation, req.Text, req.Human, *req.Draft)
+		if err != nil {
+			return Failed(req.ID, err, 0)
+		}
+		return Response{ID: req.ID, OK: true, Draft: &draft}
+	}
 	if req.Ask == AskQuestion {
 		asker, ok := s.exec.(QuestionAsker)
 		if !ok {

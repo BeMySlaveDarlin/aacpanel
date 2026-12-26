@@ -15,6 +15,10 @@ import (
 	"aacpanel/internal/request"
 )
 
+// SourcePanel marks a request the panel put into the feed from what the agent
+// wrote. No call of the agent stands behind it, so the feed places it by time.
+const SourcePanel = "panel"
+
 type Body struct {
 	Steps     string              `json:"-"`
 	Chain     []request.Step      `json:"-"`

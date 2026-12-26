@@ -62,17 +62,25 @@ func (s *Server) createAct(w http.ResponseWriter, r *http.Request, conversation 
 		s.operateChain(w, r, live, input)
 		return
 	}
-	row, err := s.db.CreateAct(r.Context(), live.SessionID, live.Name, input)
+	row, err := s.putAct(r.Context(), live, input)
 	if err != nil {
 		actError(w, err)
 		return
+	}
+	writeJSON(w, map[string]string{"id": row.ID})
+}
+
+func (s *Server) putAct(ctx context.Context, live host.LiveSession, input act.Input) (act.Record, error) {
+	row, err := s.db.CreateAct(ctx, live.SessionID, live.Name, input)
+	if err != nil {
+		return row, err
 	}
 	// secret_ask calls the phone after it has a durable act.
 	from, _ := row.CommandWindow()
 	if row.Kind == "do" && s.push != nil && from == "" {
 		s.push.Send(notify.Requested(notify.Session{ID: live.SessionID, Name: live.Name, CWD: live.CWD}, row.ID, row.Title))
 	}
-	writeJSON(w, map[string]string{"id": row.ID})
+	return row, nil
 }
 
 func actError(w http.ResponseWriter, err error) {

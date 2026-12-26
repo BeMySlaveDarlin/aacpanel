@@ -28,6 +28,7 @@ import (
 	"aacpanel/internal/mcp"
 	"aacpanel/internal/observer"
 	"aacpanel/internal/question"
+	"aacpanel/internal/request"
 	"aacpanel/internal/rundir"
 	"aacpanel/internal/sessionintent"
 	"aacpanel/internal/statusline"
@@ -1004,6 +1005,14 @@ func (a audited) Question(ctx context.Context, target, conversation, text, human
 		return question.Verdict{}, fmt.Errorf("this executor does not classify questions")
 	}
 	return asker.Question(ctx, target, conversation, text, human, alreadyAsked)
+}
+
+func (a audited) DraftCard(ctx context.Context, target, conversation, text, human string, in request.DraftInput) (request.Draft, error) {
+	drafter, ok := a.next.(action.CardDrafter)
+	if !ok {
+		return request.Draft{}, fmt.Errorf("this executor does not draft cards")
+	}
+	return drafter.DraftCard(ctx, target, conversation, text, human, in)
 }
 
 func (a audited) ChecklistCurrent(ctx context.Context, target, conversation string, input action.ChecklistInput) (action.ChecklistVerdict, error) {

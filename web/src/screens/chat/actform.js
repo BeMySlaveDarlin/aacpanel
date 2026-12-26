@@ -99,19 +99,21 @@ export function AskCard({ item, record }) {
     </article>`;
 }
 
-// Closed asks stay in the feed at their recorded time, even without a transcript marker.
-function withAskMarkers(items, acts, tail) {
-    const asks = Object.values(acts).filter((act) => act.kind === "ask" && !actOpen(act));
+// Some acts have no call in the transcript to stand at: a closed ask, and a
+// request the panel put up from the agent's own words. They stand by their time.
+function withActMarkers(items, acts, tail) {
+    const unmarked = Object.values(acts).filter((act) => act.kind === "ask" ? !actOpen(act) : act.kind === "do" && act.source === "panel");
     const list = [...items];
     const first = timeOf(items.find((item) => item.at) || {});
     const last = timeOf(items.findLast((item) => item.at) || {});
-    for (const act of asks) {
-        if (list.some((item) => item.role === "ask" && item.id === act.id)) continue;
+    for (const act of unmarked) {
+        const role = kindOf[act.kind] || act.kind;
+        if (list.some((item) => item.role === role && item.id === act.id)) continue;
         const at = act.created;
         const stamp = timeOf({ at });
         if (!stamp || stamp < first || !tail && stamp > last) continue;
         const n = list.findLastIndex((item) => timeOf(item) <= stamp);
-        list.splice(n + 1, 0, { role: "ask", id: act.id, title: act.title, at, pos: list[n]?.pos ?? 0 });
+        list.splice(n + 1, 0, { role, id: act.id, title: act.title, at, pos: list[n]?.pos ?? 0 });
     }
     return list;
 }
@@ -119,7 +121,7 @@ function withAskMarkers(items, acts, tail) {
 // Only an id present in the act data identifies a reply; its prose can change
 // without changing how the feed groups it. Legacy replies keep their parser.
 export function withActReplies(items, acts, tail = true) {
-    items = withAskMarkers(items, acts, tail);
+    items = withActMarkers(items, acts, tail);
     const markers = new Set(items.filter((item) => ["request", "secret", "ask"].includes(item.role)).map((item) => item.id));
     const known = Object.values(acts).filter((act) => ["do", "secret", "ask"].includes(act.kind) && (isChain(act) || act.state !== "open"));
     const replies = new Map();
