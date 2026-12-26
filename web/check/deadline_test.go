@@ -108,14 +108,30 @@ func TestTheQuietButtonLetsTheWorkerGoAtItsDeadline(t *testing.T) {
 	}
 }
 
+// A press that opens the panel waits for the browser to report the window, and
+// on a phone it never does for an installed panel. The press ends at the
+// deadline by itself: closing the panel and opening it again has to bring the
+// new version up without a tap to cut the press short.
+func TestAPressThatOpensThePanelLetsTheWorkerGo(t *testing.T) {
+	got := runDeadline(t, []deadlineWorld{{Name: "the browser never reports the window", Event: "notificationclick", Opens: true}})[0]
+	if got.Outcome != "settled" {
+		t.Error("the press was still waiting for its window when the test gave up: the old worker stays with it")
+	}
+	if got.Deadline < 10000 || got.Deadline > 15000 {
+		t.Errorf("the press gave itself %d ms, expected between 10000 and 15000: under the grace a tapped update has", got.Deadline)
+	}
+}
+
 // deadlineWorld is one event the worker gets and the server behind it: Event
-// is the event dispatched, Deaf a request that does not hear the abort, and
-// Answers a server that takes the request at once.
+// is the event dispatched, Deaf a request that does not hear the abort,
+// Answers a server that takes the request at once, and Opens a press of the
+// notification itself, its window never reported.
 type deadlineWorld struct {
 	Name    string `json:"name"`
 	Event   string `json:"event"`
 	Deaf    bool   `json:"deaf"`
 	Answers bool   `json:"answers"`
+	Opens   bool   `json:"opens"`
 }
 
 type deadlineRun struct {
@@ -172,7 +188,7 @@ for (const w of worlds) {
     const self = {
         location: { origin: ORIGIN },
         addEventListener: (type, fn) => { (handlers[type] ||= []).push(fn); },
-        clients: { claim: async () => {}, matchAll: async () => [], openWindow: async () => null },
+        clients: { claim: async () => {}, matchAll: async () => [], openWindow: () => (w.opens ? new Promise(() => {}) : Promise.resolve(null)) },
         skipWaiting: () => {},
         registration: {
             pushManager: { subscribe: async () => ({
@@ -201,7 +217,8 @@ for (const w of worlds) {
 
     boot(self, caches, fetch);
     for (const fn of handlers[w.event] || []) {
-        fn({ ...shapes[w.event], waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})) });
+        const shape = w.opens ? { action: "", notification: { close() {}, data: {} } } : shapes[w.event];
+        fn({ type: w.event, ...shape, waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})) });
     }
     let guard;
     const held = new Promise((done) => { guard = tick(() => done("held"), GUARD_MS); });

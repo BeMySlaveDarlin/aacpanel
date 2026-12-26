@@ -1,8 +1,8 @@
-// The deadline of the requests the service worker sends on its own, inside an
-// event of its own: a renewal of the push subscription, a press of the button
-// that quiets a push.
+// The deadline of what the service worker waits for inside an event of its own:
+// a renewal of the push subscription, a press of the button that quiets a
+// push, a press of the push itself that opens the panel.
 
-// DEADLINE_MS is how long such a request may take. The browser keeps the old
+// DEADLINE_MS is how long such a wait may take. The browser keeps the old
 // worker alive for as long as the event waits, and a newer worker waiting
 // behind it: a server that is down or restarting — a release is exactly when
 // it does — would hold the release back. The panel offers a new version, the

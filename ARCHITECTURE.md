@@ -5007,6 +5007,11 @@ fetch events that were waiting on a cache from starting more network work.
 It keeps its release event alive briefly so a queued fetch cannot restart the
 worker and lose the handover state before activation.
 If the takeover fails, this bypass expires and ordinary caching resumes.
+A press of a notification counts as work of the old worker too. Chrome on
+Android starts the installed panel and never tells the worker that the window
+is open, and the browser would hold a new version back for the five minutes it
+gives such an event. The press is therefore named among the requests in flight,
+cut by the release and given up at a deadline shorter than the takeover grace.
 If the takeover grace expires, the page asks that worker for its in-flight
 requests before reloading and keeps
 the snapshot in this tab's session storage. Coming back to a waiting update

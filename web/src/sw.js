@@ -1,3 +1,4 @@
+import { within } from "./deadline.js";
 import { quiet, quietOf } from "./quiet.js";
 import { renew } from "./renewal.js";
 
@@ -176,7 +177,7 @@ self.addEventListener("notificationclick", (event) => {
     }
     const url = data.url || "";
 
-    event.waitUntil((async () => {
+    hold(event, async () => {
         const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
         for (const client of clients) {
             if (!client.url.includes(self.location.origin)) continue;
@@ -185,8 +186,20 @@ self.addEventListener("notificationclick", (event) => {
             return;
         }
         await self.clients.openWindow(url || SHELL_URL);
-    })());
+    });
 });
+
+// hold waits for a window the way the worker waits for a request: named among
+// what it has out, cut by RELEASE and given up at the deadline. Chrome on a
+// phone starts the installed panel for openWindow and never settles the
+// promise; an event left waiting for it holds a new worker back for minutes,
+// through a tap on the update and through closing the panel alike.
+function hold(event, work) {
+    const entry = { path: event.type, since: Date.now(), ctl: new AbortController() };
+    live.add(entry);
+    const cut = new Promise((done) => entry.ctl.signal.addEventListener("abort", done));
+    event.waitUntil(Promise.race([within(work), cut]).finally(() => live.delete(entry)));
+}
 
 // show takes an open window of the panel to the screen: by driving the window
 // where the browser lets the worker do that, by telling the page otherwise —
@@ -248,11 +261,12 @@ const RELEASE_MS = 20000;
 const RELEASE_SETTLE_MS = 100;
 let releasedUntil = 0;
 
-// The requests the worker has out on the page's behalf, each from the moment
-// it is sent until the page has had its body to the end, or it failed. The
-// browser keeps a new worker waiting for as long as the old one streams an
-// answer, and a body that stalls never ends: only the worker can cut what it
-// fetched, so it keeps every request where a word from the page reaches it.
+// What the worker has out: the requests on the page's behalf, each from the
+// moment it is sent until the page has had its body to the end, or it failed,
+// and a press of a notification still waiting for its window. The browser keeps
+// a new worker waiting for as long as the old one streams an answer, and a body
+// that stalls never ends: only the worker can cut what it fetched, so it keeps
+// every request where a word from the page reaches it.
 const live = new Set();
 const sent = new WeakMap();
 
@@ -321,7 +335,7 @@ function listed() {
     return [...live].map((entry) => ({ path: entry.path, secs: Math.round((now - entry.since) / 1000) }));
 }
 
-// release cuts every request still out and says which they were.
+// release cuts everything still out and says what it was.
 function release() {
     releasedUntil = Date.now() + RELEASE_MS;
     const cut = listed();

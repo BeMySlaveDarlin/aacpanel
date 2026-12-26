@@ -23,7 +23,8 @@ const NEAR = params.get("near");
 // old one answers what it has out but cannot be made to let go. "asking": the
 // panel's own worker under a page that lives the way the phone does and keeps
 // asking. "pictures": the panel's own worker under a feed that keeps loading
-// pictures.
+// pictures. "pressed": the panel's own worker on a phone that opened the panel
+// from a notification, its press still waiting for the window.
 const old = params.get("old");
 const noteKey = "fixture";
 const reloadKey = "aacpanel:self-reload";
@@ -207,6 +208,33 @@ async function plugins() {
     return null;
 }
 
+// inflight is what the worker that controls the page says it has out.
+function inflight() {
+    return new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = (event) => resolve(event.data.live.map((r) => r.path));
+        navigator.serviceWorker.controller.postMessage({ type: "INFLIGHT" }, [channel.port2]);
+    });
+}
+
+// pressed is the panel a phone opened from a notification: nothing is asked of
+// the worker, and the press it was opened with is still under way.
+async function pressed() {
+    let announced = false;
+    const registration = await pwa.register(() => { announced = true; });
+    if (!(await until(() => navigator.serviceWorker.controller, 10000))) return { error: "no worker took the page" };
+    api.install();
+    navigator.serviceWorker.controller.postMessage({ type: "PRESS" });
+
+    await fetch("/bump");
+    await registration.update();
+    if (!(await until(() => announced, 10000))) return { error: "the new version was never offered" };
+    const named = await inflight();
+    sessionStorage.setItem(noteKey, JSON.stringify({ tapAt: Date.now(), named }));
+    pwa.apply();
+    return null;
+}
+
 async function afterReload(note) {
     note.reloads = (note.reloads || 0) + 1;
     sessionStorage.setItem(noteKey, JSON.stringify(note));
@@ -217,11 +245,12 @@ async function afterReload(note) {
         afterTap: Date.now() - note.tapAt,
         version: await pwa.runningVersion(),
         why: mark ? mark.why : "",
+        named: note.named,
     };
 }
 
 const note = JSON.parse(sessionStorage.getItem(noteKey) || "null");
-const scenes = { asking, pictures, plugins, "plugins-peer": plugins };
+const scenes = { asking, pictures, pressed, plugins, "plugins-peer": plugins };
 (note ? afterReload(note) : (scenes[old] || firstLoad)()).then(
     (result) => { if (result) window.result = result; },
     (err) => { window.result = { error: String(err && err.stack || err) }; },

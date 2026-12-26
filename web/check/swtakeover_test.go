@@ -49,6 +49,26 @@ self.addEventListener("fetch", (event) => {
 });
 `
 
+// openedFromPush stands before the panel's own worker for a phone that opened
+// the installed panel from a notification: the browser starts the app and
+// never tells the worker that the window is open. The press reaches the
+// worker's own handler inside a real event, so the browser waits for it as it
+// does for a press in the shade, which no test can make.
+const openedFromPush = `
+const listen = self.addEventListener.bind(self);
+let pressed = null;
+self.addEventListener = (type, fn, ...rest) => {
+    if (type === "notificationclick") pressed = fn;
+    listen(type, fn, ...rest);
+};
+self.clients.matchAll = async () => [];
+self.clients.openWindow = () => new Promise(() => {});
+listen("message", (event) => {
+    if (!event.data || event.data.type !== "PRESS") return;
+    pressed({ type: "notificationclick", action: "", notification: { close() {}, data: {} }, waitUntil: (work) => event.waitUntil(work) });
+});
+`
+
 // The grace the page gives the old worker before it reloads anyway, as the
 // panel has it, and the grace the scenes of an old worker that never lets go
 // are built with. Those scenes wait the grace out by design — waiting it out
@@ -155,12 +175,14 @@ type takeoverRun struct {
 	Asks     bool   `json:"asks"`
 	Toast    string `json:"toast"`
 	Sub      string `json:"sub"`
+	// Named is what the old worker said it had out just before the tap.
+	Named []string `json:"named"`
 }
 
 // runTakeover serves the page, two panels and two versions of the worker, and
 // follows the page across its reloads. old is the first version: "takeover",
-// "asking" and "pictures" for the panel's own worker, "silent" and "answers"
-// for heldWorker.
+// "asking" and "pictures" for the panel's own worker, "pressed" for the same
+// one behind openedFromPush, "silent" and "answers" for heldWorker.
 func runTakeover(t *testing.T, old string) takeoverRun {
 	t.Helper()
 	chrome := chromeBinary()
@@ -172,6 +194,8 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 	switch old {
 	case "takeover", "asking", "pictures", "plugins", "plugins-peer":
 		workers[1] = builtWorkerAs(t, "v1")
+	case "pressed":
+		workers[1] = openedFromPush + builtWorkerAs(t, "v1")
 	default:
 		workers[1] = fmt.Sprintf(heldWorker, old == "answers")
 	}
@@ -520,6 +544,25 @@ func TestAnUpdateTakesOverPluginsAndAnotherClient(t *testing.T) {
 				t.Errorf("the new version came up %d ms after the tap: the takeover waited on the old worker", got.AfterTap)
 			}
 		})
+	}
+}
+
+// A phone opens the installed panel from a notification, and the browser never
+// answers the worker that asked for the window: the press stays an event under
+// way for minutes, with no request to show for it, and holds the new version
+// back. One tap brings it up all the same, and until then the worker names the
+// press among what it has out.
+func TestAnUpdateTakesOverAPanelOpenedFromAPush(t *testing.T) {
+	got := runTakeover(t, "pressed")
+	if len(got.Named) != 1 || got.Named[0] != "notificationclick" {
+		t.Errorf("before the tap the old worker named %q as what it has out, expected the press of the notification", got.Named)
+	}
+	if !got.Reloaded || got.Version != "v2" || got.Why != "takeover" || got.Reloads != 1 {
+		t.Errorf("one tap on a panel opened from a push came back as %+v; expected one reload under v2 after a takeover — "+
+			"the press waits for a window the browser never reports, and the old worker stays with it", got)
+	}
+	if got.AfterTap > 10000 {
+		t.Errorf("the new version came up %d ms after the tap: the takeover waited on the old worker", got.AfterTap)
 	}
 }
 
