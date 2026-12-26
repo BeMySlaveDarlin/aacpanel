@@ -108,7 +108,10 @@ func TestCodexUpdateInstallsChecksAndRestarts(t *testing.T) {
 			t.Fatal(err)
 		}
 		putUpdateFile(t, hooksPath, string(hooks), 0o600)
-		entry := map[string]any{"cwd": home, "hooks": []any{map[string]any{"key": hooksPath + ":pre_tool_use:0:0", "command": panelTools + " hook ask-hook", "handlerType": "command", "enabled": true, "trustStatus": "trusted"}}}
+		entry := map[string]any{"cwd": home, "hooks": []any{
+			map[string]any{"key": hooksPath + ":pre_tool_use:0:0", "command": panelTools + " hook ask-hook", "handlerType": "command", "enabled": true, "trustStatus": "trusted"},
+			map[string]any{"key": hooksPath + ":stop:0:0", "command": "AACP_HOOK_CODEX_HOME=" + home + " " + panelTools + " hook turn", "handlerType": "command", "enabled": true, "trustStatus": "trusted"},
+		}}
 		if daemon := daemons[home]; daemon != nil {
 			putUpdateFile(t, filepath.Join(home, "running-version"), "1.0.0", 0o600)
 			daemon.Hooks(entry)

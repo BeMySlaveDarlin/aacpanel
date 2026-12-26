@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ import (
 const turnWait = 15 * time.Second
 
 var turnTimeout = turnWait
+
+var turnUUIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 func turn(_ string, payload []byte, _ time.Time) Reply {
 	p, ok := loadNumbers(payload).(map[string]any)
@@ -32,7 +35,10 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 		return Reply{}
 	}
 	if _, codex := codexHome(nil, p); codex {
-		return Reply{}
+		return codexTurn(p)
+	}
+	if fromAgy() {
+		return agyTurn(p)
 	}
 	id, _ := p["session_id"].(string)
 	message, text := stopAgentText(p)
@@ -48,6 +54,10 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 		return Reply{}
 	}
 	path, _ := p["transcript_path"].(string)
+	return postTurnCheck(id, name, message, text, askedBefore(path), humanSaid(path), "AskUserQuestion", true)
+}
+
+func postTurnCheck(id, name, message, text string, asked []string, human, questionTool string, allowAction bool) Reply {
 	body, err := json.Marshal(struct {
 		Conversation string   `json:"conversation"`
 		Session      string   `json:"session"`
@@ -55,7 +65,7 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 		Text         string   `json:"text"`
 		Asked        []string `json:"asked,omitempty"`
 		Human        string   `json:"human,omitempty"`
-	}{id, name, message, text, askedBefore(path), humanSaid(path)})
+	}{id, name, message, text, asked, human})
 	if err != nil {
 		return Reply{}
 	}
@@ -93,13 +103,315 @@ func turn(_ string, payload []byte, _ time.Time) Reply {
 		return Reply{}
 	}
 	if what := question.Line(verdict.Question, 140); what != "" {
-		return Reply{Block: "This turn asks the person a question in prose: “" + what + "”. A prose question does not reach the person. Ask it through AskUserQuestion. If it is not a question for the person, end the turn."}
+		return Reply{Block: "This turn asks the person a question in prose: “" + what + "”. A prose question does not reach the person. Ask it through " + questionTool + ". If it is not a question for the person, end the turn."}
+	}
+	if !allowAction {
+		return Reply{}
 	}
 	action := question.Line(verdict.Action, 140)
 	if action == "" {
 		return Reply{}
 	}
 	return Reply{Block: "This turn asks the person to do something by hand: “" + action + "”. Hand it over as an act so the panel shows it as their move — request with steps (a command goes into its step), or secret_ask for a credential. If it already is an act or is not for the person, end the turn."}
+}
+
+func codexTurn(p map[string]any) Reply {
+	id, _ := p["session_id"].(string)
+	if len(id) < 8 || !turnUUIDRE.MatchString(id) {
+		return Reply{}
+	}
+	name := "codex-" + id[len(id)-8:]
+	path, _ := p["transcript_path"].(string)
+	text, _ := p["last_assistant_message"].(string)
+	text = strings.TrimSpace(text)
+	if text == "" {
+		text = codexLastAgentText(path, id)
+	}
+	if text == "" || !question.Candidate(text) {
+		return Reply{}
+	}
+	return postTurnCheck(id, name, syntheticUUID(id, text), text, codexAskedBefore(path, id), codexHumanSaid(path, id), "the client's question tool", false)
+}
+
+func codexContentText(parts any, kind string) string {
+	items, _ := parts.([]any)
+	var out []string
+	for _, raw := range items {
+		part := object(raw)
+		if part["type"] == kind {
+			if s, ok := part["text"].(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+func codexItem(record map[string]any, thread string) (map[string]any, bool) {
+	if record["type"] != "event_msg" {
+		return nil, false
+	}
+	payload := object(record["payload"])
+	if payload["type"] != "item_completed" {
+		return nil, false
+	}
+	if tid, _ := payload["thread_id"].(string); tid != "" && thread != "" && tid != thread {
+		return nil, false
+	}
+	item, ok := payload["item"].(map[string]any)
+	return item, ok
+}
+
+func codexLastAgentText(path, thread string) string {
+	for record := range newestFirst(path) {
+		if item, ok := codexItem(record, thread); ok {
+			switch item["type"] {
+			case "UserMessage":
+				return ""
+			case "AgentMessage":
+				if item["delivery"] == "async" {
+					continue
+				}
+				if text := codexContentText(item["content"], "Text"); text != "" {
+					return text
+				}
+			}
+			continue
+		}
+		if record["type"] == "event_msg" && object(record["payload"])["type"] == "task_started" {
+			return ""
+		}
+		if record["type"] == "response_item" {
+			payload := object(record["payload"])
+			if payload["type"] == "message" && payload["role"] == "assistant" {
+				if text := codexContentText(payload["content"], "output_text"); text != "" {
+					return text
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func codexHumanSaid(path, thread string) string {
+	var said []string
+	for record := range newestWithin(path, formsTail, func(raw []byte) bool {
+		return bytes.Contains(raw, []byte(`"UserMessage"`))
+	}) {
+		item, ok := codexItem(record, thread)
+		if !ok || item["type"] != "UserMessage" {
+			continue
+		}
+		if text := codexContentText(item["content"], "text"); text != "" {
+			said = append(said, text)
+			break
+		}
+	}
+	slices.Reverse(said)
+	return question.Tail(strings.Join(said, "\n\n"), question.HumanMax)
+}
+
+const codexDismissed = "The person put the question away and will answer in the conversation."
+
+func codexAskedBefore(path, thread string) []string {
+	var asked []string
+	for record := range newestWithin(path, formsTail, func(raw []byte) bool {
+		return bytes.Contains(raw, []byte(`"verified_answer"`)) || bytes.Contains(raw, []byte(`"async"`))
+	}) {
+		if record["type"] == "retained_context" {
+			payload := object(record["payload"])
+			if payload["type"] != "verified_answer" {
+				continue
+			}
+			qs, _ := payload["questions"].([]any)
+			for _, raw := range qs {
+				q := object(raw)
+				text, _ := q["question"].(string)
+				line := askedLine("", text)
+				if line == "" {
+					continue
+				}
+				ansRaw, _ := q["answer"].(string)
+				var answers []string
+				for _, l := range strings.Split(ansRaw, "\n") {
+					l = strings.TrimSpace(l)
+					if l == "" || l == "user_note: "+codexDismissed || l == codexDismissed {
+						continue
+					}
+					answers = append(answers, strings.TrimPrefix(l, "user_note: "))
+				}
+				if answer := question.Line(strings.Join(answers, "; "), 48); answer != "" {
+					line += " — answer: " + answer
+				}
+				if asked = append(asked, line); len(asked) == question.AskedMax {
+					return asked
+				}
+			}
+			continue
+		}
+		if item, ok := codexItem(record, thread); ok && item["type"] == "AgentMessage" && item["delivery"] == "async" {
+			qs, _ := item["questions"].([]any)
+			for _, raw := range qs {
+				q := object(raw)
+				title, _ := q["title"].(string)
+				if line := askedLine("", title); line != "" {
+					if asked = append(asked, line); len(asked) == question.AskedMax {
+						return asked
+					}
+				}
+			}
+		}
+	}
+	return asked
+}
+
+var (
+	agyUserReq = regexp.MustCompile(`(?s)<USER_REQUEST>\r?\n?(.*?)\r?\n?</USER_REQUEST>`)
+	agyMetaTag = regexp.MustCompile(`(?s)<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>`)
+	agyAskSlot = regexp.MustCompile(`(?m)^A(\d+):\s*`)
+)
+
+func unwrapAgyUser(content string) string {
+	if content == "" {
+		return ""
+	}
+	if m := agyUserReq.FindStringSubmatch(content); len(m) > 1 {
+		return strings.TrimSpace(m[1])
+	}
+	return strings.TrimSpace(agyMetaTag.ReplaceAllString(content, ""))
+}
+
+func agyTurn(p map[string]any) Reply {
+	if errText, _ := p["agy_error"].(string); errText != "" {
+		return Reply{}
+	}
+	id, _ := p["session_id"].(string)
+	if id == "" || notSession.MatchString(id) || !turnUUIDRE.MatchString(id) {
+		return Reply{}
+	}
+	_, _, name, transcript, _ := agyHookSession(p, id)
+	if name == "" && len(id) >= 8 {
+		name = "agy-" + id[len(id)-8:]
+	}
+	if name == "" {
+		return Reply{}
+	}
+	text, _ := p["last_assistant_message"].(string)
+	text = strings.TrimSpace(text)
+	message := ""
+	if text != "" {
+		message = syntheticUUID(id, text)
+	} else {
+		message, text = agyLastAgentText(id, transcript)
+	}
+	if text == "" || message == "" || !question.Candidate(text) {
+		return Reply{}
+	}
+	return postTurnCheck(id, name, message, text, agyAskedBefore(transcript), agyHumanSaid(transcript, p), "ask_question", false)
+}
+
+func agyLastAgentText(conversation, path string) (string, string) {
+	for record := range checklistRecords(path) {
+		switch record["type"] {
+		case "USER_INPUT", "CHECKPOINT":
+			return "", ""
+		case "PLANNER_RESPONSE":
+			if text, _ := record["content"].(string); strings.TrimSpace(text) != "" {
+				tipKey := pyStr(record["step_index"]) + ":" + pyStr(record["created_at"])
+				return agyMessageUUID(conversation, tipKey), strings.TrimSpace(text)
+			}
+		}
+	}
+	return "", ""
+}
+
+func agyHumanSaid(path string, p map[string]any) string {
+	for record := range newestWithin(path, formsTail, func(raw []byte) bool {
+		return bytes.Contains(raw, []byte(`"USER_INPUT"`))
+	}) {
+		if record["type"] != "USER_INPUT" {
+			continue
+		}
+		if content, _ := record["content"].(string); content != "" {
+			if text := unwrapAgyUser(content); text != "" {
+				return question.Tail(text, question.HumanMax)
+			}
+		}
+		break
+	}
+	prompt, _ := p["prompt"].(string)
+	return question.Tail(unwrapAgyUser(prompt), question.HumanMax)
+}
+
+func agyAskedAnswers(content string) map[int]string {
+	out := map[int]string{}
+	matches := agyAskSlot.FindAllStringSubmatchIndex(content, -1)
+	for i, m := range matches {
+		idx := 0
+		fmt.Sscanf(content[m[2]:m[3]], "%d", &idx)
+		end := len(content)
+		if i+1 < len(matches) {
+			end = matches[i+1][0]
+		}
+		val := strings.TrimSpace(content[m[1]:end])
+		if val == "" || val == codexDismissed || val == "User Skipped" {
+			continue
+		}
+		out[idx] = val
+	}
+	return out
+}
+
+func agyAskedBefore(path string) []string {
+	var asked []string
+	var pending map[int]string
+	for record := range newestWithin(path, formsTail, func(raw []byte) bool {
+		return bytes.Contains(raw, []byte(`"ask_question"`)) || bytes.Contains(raw, []byte(`"GENERIC"`))
+	}) {
+		switch record["type"] {
+		case "GENERIC":
+			content, _ := record["content"].(string)
+			if agyAskSlot.MatchString(content) {
+				pending = agyAskedAnswers(content)
+			}
+		case "PLANNER_RESPONSE":
+			calls, _ := record["tool_calls"].([]any)
+			for _, raw := range calls {
+				call := object(raw)
+				if call["name"] != "ask_question" {
+					continue
+				}
+				args := object(call["args"])
+				qs, _ := args["questions"].([]any)
+				for idx, rawQ := range qs {
+					q := object(rawQ)
+					text, _ := q["question"].(string)
+					header, _ := q["header"].(string)
+					line := askedLine(header, text)
+					if line == "" {
+						continue
+					}
+					if ans := question.Line(pending[idx+1], 48); ans != "" {
+						line += " — answer: " + ans
+					}
+					if asked = append(asked, line); len(asked) == question.AskedMax {
+						return asked
+					}
+				}
+				pending = nil
+			}
+		}
+	}
+	return asked
+}
+
+// syntheticUUID derives a deterministic version-8 UUID from a conversation id
+// and key so repeated Stop hooks deduplicate on the service.
+func syntheticUUID(id, key string) string {
+	sum := sha256.Sum256([]byte(id + "\x00" + key))
+	sum[6] = sum[6]&0x0f | 0x80
+	sum[8] = sum[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
 // Stream callbacks can precede the transcript write, so Stop's text is
@@ -122,10 +434,7 @@ func stopAgentText(p map[string]any) (string, string) {
 		}
 	}
 	id, _ := p["session_id"].(string)
-	sum := sha256.Sum256([]byte(id + "\x00" + text))
-	sum[6] = sum[6]&0x0f | 0x80
-	sum[8] = sum[8]&0x3f | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16]), text
+	return syntheticUUID(id, text), text
 }
 
 // askedBefore are the questions this conversation's agent already put to the

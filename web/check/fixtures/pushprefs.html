@@ -192,9 +192,9 @@ window.done = (async () => {
     // Another window of this device mutes a plugin event after the screen opened.
     prefs = { ...prefs, plugins: { gh_acme: { ci_failed: false, pr_merged: false } } };
 
-    out.checkDefault = row("Check turn endings with Sonnet").getAttribute("aria-checked") === "true";
-    out.checkOff = (await press(row("Check turn endings with Sonnet"))).checkQuestions === false;
-    out.checkOn = (await press(row("Check turn endings with Sonnet"))).checkQuestions === true;
+    out.checkDefault = row("Check turn endings").getAttribute("aria-checked") === "true";
+    out.checkOff = (await press(row("Check turn endings"))).checkQuestions === false;
+    out.checkOn = (await press(row("Check turn endings"))).checkQuestions === true;
     // A kind turned off, then on again.
     out.question = (await press(row("A question"))).off;
     out.questionShown = row("A question").getAttribute("aria-checked");

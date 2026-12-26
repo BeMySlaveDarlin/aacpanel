@@ -88,6 +88,18 @@ type idleChecklistRequest struct {
 	Codex        bool             `json:"codex,omitempty"`
 }
 
+func checklistItems(list map[string]any) []checklist.Item {
+	items, _ := list["items"].([]any)
+	steps := make([]checklist.Item, 0, len(items))
+	for _, value := range items {
+		item := object(value)
+		text, _ := item["text"].(string)
+		status, _ := item["status"].(string)
+		steps = append(steps, checklist.Item{Text: text, Status: status})
+	}
+	return steps
+}
+
 func remindChecklist(_ string, payload []byte, _ time.Time) Reply {
 	p, ok := loadNumbers(payload).(map[string]any)
 	if !ok {
@@ -129,15 +141,7 @@ func remindChecklist(_ string, payload []byte, _ time.Time) Reply {
 		return Reply{}
 	}
 	conversation, _ := id.(string)
-	items, _ := list["items"].([]any)
-	steps := make([]checklist.Item, 0, len(items))
-	for _, value := range items {
-		item := object(value)
-		text, _ := item["text"].(string)
-		status, _ := item["status"].(string)
-		steps = append(steps, checklist.Item{Text: text, Status: status})
-	}
-	return reviewIdleChecklist(idleChecklistRequest{Conversation: conversation, Session: sessionName(pid, session), Message: message, Span: span, Checklist: steps})
+	return reviewIdleChecklist(idleChecklistRequest{Conversation: conversation, Session: sessionName(pid, session), Message: message, Span: span, Checklist: checklistItems(list)})
 }
 
 func remindCodexChecklist(p map[string]any) Reply {
@@ -161,32 +165,167 @@ func remindCodexChecklist(p map[string]any) Reply {
 	}
 	transcript, _ := p["transcript_path"].(string)
 	written := checklistWritten(list, info.ModTime())
-	called := false
-	for record := range checklistRecords(transcript) {
-		at, known := stampOf(record)
-		if known && at <= written {
-			break
-		}
-		if !known || at <= written || record["type"] != "response_item" {
-			continue
-		}
-		switch object(record["payload"])["type"] {
-		case "function_call", "custom_tool_call", "local_shell_call", "web_search_call", "image_generation_call":
-			called = true
-		}
-		if called {
-			break
-		}
-	}
+	turn, _ := p["turn_id"].(string)
+	final, _ := p["last_assistant_message"].(string)
+	final = strings.TrimSpace(final)
+	message, span, called := codexChecklistSpan(id, turn, transcript, final, written)
 	if !called {
 		return Reply{}
 	}
-	turn, _ := p["turn_id"].(string)
 	name := ""
 	if len(id) >= 8 {
 		name = "codex-" + id[len(id)-8:]
 	}
-	return reviewIdleChecklist(idleChecklistRequest{Conversation: id, Session: name, Message: turn, Codex: true})
+	return reviewIdleChecklist(idleChecklistRequest{Conversation: id, Session: name, Message: message, Span: span, Checklist: checklistItems(list), Codex: true})
+}
+
+func codexChecklistSpan(id, turn, transcript, final string, written float64) (message, span string, called bool) {
+	var fragments []string
+	size := 0
+	tipKey := ""
+	seenAssistant := ""
+	for record := range checklistRecords(transcript) {
+		at, known := stampOf(record)
+		if !known {
+			continue
+		}
+		if tipKey == "" {
+			tipKey = pyStr(record["timestamp"]) + ":" + pyStr(record["type"])
+		}
+		if at <= written {
+			break
+		}
+		isCall := codexIsToolCall(record)
+		called = called || isCall
+		if size < action.ChecklistLogMax {
+			lines := codexChecklistLines(record, id, seenAssistant == "")
+			if len(lines) > 0 {
+				if seenAssistant == "" {
+					for _, l := range lines {
+						if after, ok := strings.CutPrefix(l, "ASSISTANT: "); ok {
+							seenAssistant = after
+							break
+						}
+					}
+				}
+				fragment := strings.Join(lines, "\n")
+				if len(fragments) == 0 || fragments[len(fragments)-1] != fragment {
+					fragments = append(fragments, fragment)
+					size += utf8.RuneCountInString(fragment) + 1
+				}
+			}
+		}
+	}
+	slices.Reverse(fragments)
+	if final != "" && (seenAssistant == "" || seenAssistant != checklistExcerpt(final, 3000)) {
+		fragments = append(fragments, "ASSISTANT: "+checklistExcerpt(final, 3000))
+	}
+	span = capChecklistSpan(fragments)
+	if turnUUIDRE.MatchString(turn) {
+		message = turn
+	} else if tipKey != "" {
+		message = syntheticUUID(id, tipKey)
+	} else {
+		message = syntheticUUID(id, "codex-checklist:"+turn)
+	}
+	return message, span, called
+}
+
+func codexIsToolCall(record map[string]any) bool {
+	if record["type"] != "response_item" {
+		return false
+	}
+	payload := object(record["payload"])
+	switch payload["type"] {
+	case "function_call", "custom_tool_call", "local_shell_call", "web_search_call", "image_generation_call":
+		name, _ := payload["name"].(string)
+		return name != checklistTool
+	}
+	return false
+}
+
+func codexChecklistLines(record map[string]any, thread string, newestAssistant bool) []string {
+	limit := 1400
+	if newestAssistant {
+		limit = 3000
+	}
+	if item, ok := codexItem(record, thread); ok {
+		switch item["type"] {
+		case "UserMessage":
+			if text := codexContentText(item["content"], "text"); text != "" {
+				return []string{"USER: " + checklistExcerpt(text, 500)}
+			}
+		case "AgentMessage":
+			if item["delivery"] != "async" {
+				if text := codexContentText(item["content"], "Text"); text != "" {
+					return []string{"ASSISTANT: " + checklistExcerpt(text, limit)}
+				}
+			}
+		}
+		return nil
+	}
+	if record["type"] != "response_item" {
+		return nil
+	}
+	payload := object(record["payload"])
+	switch payload["type"] {
+	case "message":
+		if payload["role"] == "assistant" {
+			if text := codexContentText(payload["content"], "output_text"); text != "" {
+				return []string{"ASSISTANT: " + checklistExcerpt(text, limit)}
+			}
+		}
+	case "function_call", "custom_tool_call", "local_shell_call", "web_search_call", "image_generation_call":
+		name, _ := payload["name"].(string)
+		if name == "" {
+			name, _ = payload["type"].(string)
+		}
+		arg := pyStr(payload["arguments"])
+		if arg == "" {
+			arg = pyStr(payload["input"])
+		}
+		if arg == "" {
+			raw, _ := json.Marshal(payload)
+			arg = string(raw)
+		}
+		return []string{"CALL " + name + ": " + checklistExcerpt(arg, 400)}
+	case "function_call_output", "custom_tool_call_output":
+		prefix := "  -> "
+		text := pyStr(payload["output"])
+		if strings.HasPrefix(strings.ToLower(text), "error") {
+			prefix = "  ERR "
+		}
+		if text != "" {
+			return []string{prefix + checklistExcerpt(strings.SplitN(text, "\n", 2)[0], 120)}
+		}
+	}
+	return nil
+}
+
+func capChecklistSpan(fragments []string) string {
+	runes := []rune(strings.Join(fragments, "\n"))
+	if len(runes) > action.ChecklistLogMax {
+		const cut = "[earlier part cut]\n"
+		return cut + string(runes[len(runes)-(action.ChecklistLogMax-len(cut)):])
+	}
+	return string(runes)
+}
+
+func agyHookSession(p map[string]any, id string) (home, cwd, name, transcript string, held bool) {
+	sum, isHeld := heldAgySession(id)
+	if isHeld {
+		home, cwd, name, transcript = sum.AgyHome, sum.CWD, sum.Name, sum.Transcript
+	} else {
+		cwd, _ = p["cwd"].(string)
+		name = strings.TrimSpace(os.Getenv("AACP_SESSION"))
+		artifact, _ := p["agy_artifact_dir"].(string)
+		home = agyHomeFromArtifact(artifact)
+		if home == "" {
+			home = agyPersonalHome()
+		}
+	}
+	transcript = agyChecklistTranscript(p, transcript, home, id)
+	return home, cwd, name, transcript, isHeld
 }
 
 func remindAgyChecklist(p map[string]any) Reply {
@@ -201,25 +340,14 @@ func remindAgyChecklist(p map[string]any) Reply {
 	if id == "" || notSession.MatchString(id) {
 		return Reply{}
 	}
-	var home, cwd, name, fallbackTranscript string
-	sum, held := heldAgySession(id)
-	if held {
-		home, cwd, name, fallbackTranscript = sum.AgyHome, sum.CWD, sum.Name, sum.Transcript
-	} else {
-		cwd, _ = p["cwd"].(string)
-		artifact, _ := p["agy_artifact_dir"].(string)
-		home = agyHomeFromArtifact(artifact)
-		if home == "" {
-			home = agyPersonalHome()
-		}
-	}
+	home, cwd, name, transcript, held := agyHookSession(p, id)
 	if home == "" || cwd == "" {
 		return Reply{}
 	}
 	var list map[string]any
 	var written float64
 	var ok bool
-	if held {
+	if held || name != "" {
 		list, written, ok = readChecklist(home, cwd, name, id)
 		if ok && name == "" && !pyEqual(list["sessionId"], id) {
 			return Reply{}
@@ -233,24 +361,15 @@ func remindAgyChecklist(p map[string]any) Reply {
 	if !ok || !unfinished(list) {
 		return Reply{}
 	}
-	transcript := agyChecklistTranscript(p, fallbackTranscript, home, id)
 	message, span, called := agyChecklistSpan(id, transcript, written)
 	if !called || strings.TrimSpace(span) == "" || message == "" {
 		return Reply{}
-	}
-	items, _ := list["items"].([]any)
-	steps := make([]checklist.Item, 0, len(items))
-	for _, value := range items {
-		item := object(value)
-		text, _ := item["text"].(string)
-		status, _ := item["status"].(string)
-		steps = append(steps, checklist.Item{Text: text, Status: status})
 	}
 	sessName := name
 	if sessName == "" && len(id) >= 8 {
 		sessName = "agy-" + id[len(id)-8:]
 	}
-	return reviewIdleChecklist(idleChecklistRequest{Conversation: id, Session: sessName, Message: message, Span: span, Checklist: steps})
+	return reviewIdleChecklist(idleChecklistRequest{Conversation: id, Session: sessName, Message: message, Span: span, Checklist: checklistItems(list)})
 }
 
 func agyChecklistTranscript(p map[string]any, holderTranscript, home, id string) string {

@@ -24,7 +24,7 @@
 │ In codex settings — ~/.codex/hooks.json,                 │
 │ ~/.codex/config.toml                                     │
 │   · question hook · MCP server                           │
-│   · 4 hooks, trusted · 22 tools approved                 │
+│   · 5 hooks, trusted · 22 tools approved                 │
 │ Values                                                   │
 │   host lab (hostname) · home session lab (host name)     │
 │   state /var/lib/aacpanel (recommended) · projects under │

@@ -236,12 +236,27 @@ func TestTaskSummaryRunsCodexEphemeralWithModelAndEffort(t *testing.T) {
 	if err := os.MkdirAll(codexHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	realAuth := filepath.Join(codexHome, "auth.json")
+	if err := os.WriteFile(realAuth, []byte(`{"token":"ok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexHome, "AGENTS.md"), []byte("rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(registry.CodexHomesEnv, codexHome)
 	codexScript := filepath.Join(root, "fake-codex")
 	body := `#!/bin/sh
 umask 077
 printf '%s\n' "$@" > '` + log + `.codex.args'
-env > '` + log + `.codex.env'
+{
+  env
+  if [ -e "$CODEX_HOME/AGENTS.md" ]; then echo "TEST_AGENTS=present"; else echo "TEST_AGENTS=absent"; fi
+  if [ -e "$CODEX_HOME/config.toml" ]; then echo "TEST_CONFIG=present"; else echo "TEST_CONFIG=absent"; fi
+  echo "TEST_AUTH_LINK=$(readlink "$CODEX_HOME/auth.json" || true)"
+} > '` + log + `.codex.env'
 cat > '` + log + `.codex.prompt'
 out=""
 while [ "$#" -gt 0 ]; do
@@ -310,8 +325,14 @@ printf '{"items":[{"project":"shop","status":"done","text":"Verified stock.","re
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(rawEnv), "CODEX_HOME="+codexHome+"\n") || strings.Contains(string(rawEnv), "CLAUDECODE=") {
+	envText := string(rawEnv)
+	if strings.Contains(envText, "CODEX_HOME="+codexHome+"\n") || strings.Contains(envText, "CLAUDECODE=") ||
+		!strings.Contains(envText, "TEST_AGENTS=absent\n") || !strings.Contains(envText, "TEST_CONFIG=absent\n") ||
+		!strings.Contains(envText, "TEST_AUTH_LINK="+realAuth+"\n") {
 		t.Errorf("codex env did not isolate CODEX_HOME: %s", rawEnv)
+	}
+	if _, err := os.Stat(realAuth); err != nil {
+		t.Errorf("real auth.json missing after codex summary: %v", err)
 	}
 }
 

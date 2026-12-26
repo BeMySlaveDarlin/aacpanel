@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/host"
 	"aacpanel/internal/notify"
 	"aacpanel/internal/plugin"
+	"aacpanel/internal/question"
 	"aacpanel/internal/store"
 )
 
@@ -737,4 +738,87 @@ done
 		t.Fatalf("poll 4 = (%d, %v), want (1, nil)", pushed, err)
 	}
 	st.expectPush(t, tablet, 2*time.Second, "pr_merged from instance baseline on tablet")
+}
+
+func TestPushPrefsTurnChecks(t *testing.T) {
+	prevCXQ, prevCXC := question.CheckCodexQuestion, question.CheckCodexChecklist
+	prevAGQ, prevAGC := question.CheckAgyQuestion, question.CheckAgyChecklist
+	t.Cleanup(func() {
+		question.CheckCodexQuestion, question.CheckCodexChecklist = prevCXQ, prevCXC
+		question.CheckAgyQuestion, question.CheckAgyChecklist = prevAGQ, prevAGC
+	})
+
+	p := newPollProbe(t, t.Context(), "push-turn-checks")
+	srv := p.srv
+	for _, tc := range []struct {
+		name       string
+		agentsJSON string
+		cxQ, cxC   bool
+		agQ, agC   bool
+		wantAgents []string
+		wantChecks []pushTurnCheck
+	}{
+		{
+			name:       "claude only",
+			agentsJSON: `["claude"]`,
+			wantAgents: []string{"claude"},
+			wantChecks: []pushTurnCheck{{Agent: "claude", Model: "sonnet", Questions: true, Manual: true, Checklist: true, ChecklistModel: "haiku"}},
+		},
+		{
+			name:       "codex only disabled",
+			agentsJSON: `["codex"]`,
+			wantAgents: []string{"codex"},
+			wantChecks: []pushTurnCheck{},
+		},
+		{
+			name:       "codex questions only",
+			agentsJSON: `["codex"]`,
+			cxQ:        true,
+			wantAgents: []string{"codex"},
+			wantChecks: []pushTurnCheck{{Agent: "codex", Model: "gpt-6-luna", Effort: "low", Questions: true}},
+		},
+		{
+			name:       "codex questions and checklist",
+			agentsJSON: `["codex"]`,
+			cxQ:        true,
+			cxC:        true,
+			wantAgents: []string{"codex"},
+			wantChecks: []pushTurnCheck{{Agent: "codex", Model: "gpt-6-luna", Effort: "low", Questions: true, Checklist: true}},
+		},
+		{
+			name:       "current defaults all three",
+			agentsJSON: `["claude","codex","agy"]`,
+			cxQ:        true,
+			agQ:        true,
+			agC:        true,
+			wantAgents: []string{"claude", "codex", "agy"},
+			wantChecks: []pushTurnCheck{
+				{Agent: "claude", Model: "sonnet", Questions: true, Manual: true, Checklist: true, ChecklistModel: "haiku"},
+				{Agent: "codex", Model: "gpt-6-luna", Effort: "low", Questions: true},
+				{Agent: "agy", Model: "gemini-4-hydrogen", Effort: "low", Questions: true, Checklist: true},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			question.CheckCodexQuestion, question.CheckCodexChecklist = tc.cxQ, tc.cxC
+			question.CheckAgyQuestion, question.CheckAgyChecklist = tc.agQ, tc.agC
+			srv.host = hostWith(t, `{"at":1,"host":{"agents":`+tc.agentsJSON+`}}`)
+			code, gotMap := pushCall(t, srv.apiPushPrefs, http.MethodGet, "")
+			if code != http.StatusOK {
+				t.Fatalf("apiPushPrefs: %d %+v", code, gotMap)
+			}
+			srcRaw, err := json.Marshal(gotMap["sources"])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got pushSources
+			if err := json.Unmarshal(srcRaw, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Agents, tc.wantAgents) || !reflect.DeepEqual(got.TurnChecks, tc.wantChecks) {
+				t.Fatalf("got agents=%v checks=%+v, want agents=%v checks=%+v",
+					got.Agents, got.TurnChecks, tc.wantAgents, tc.wantChecks)
+			}
+		})
+	}
 }

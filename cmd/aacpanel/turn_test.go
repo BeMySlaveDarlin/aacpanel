@@ -130,7 +130,6 @@ func TestTurnClaimsOneVerdictAndRequiresStructuredQuestionsOrManualWorkPG(t *tes
 		row      string
 	}{
 		{name: "disabled checker", disabled: true},
-		{name: "codex", row: `,"agent":"codex"`},
 		{name: "outside panel", row: `,"outside":true`},
 		{name: "other session", row: `,"session":"other"`},
 	} {
@@ -286,5 +285,67 @@ func TestTurnRepeatWaitsForTheClaimedVerdictPG(t *testing.T) {
 	}
 	if q.calls.Load() != 1 {
 		t.Fatalf("concurrent stops called the classifier %d times", q.calls.Load())
+	}
+}
+
+func TestTurnCodexAgyPG(t *testing.T) {
+	p := newPollProbe(t, t.Context(), "turn-cx-agy")
+	pool, _ := p.db.Pool()
+	t.Cleanup(func() {
+		pool.Exec(context.Background(), "DELETE FROM text_questions WHERE conversation=$1", requestConversation)
+	})
+	q := &questionExecutor{}
+	path := socketPath(t, "turn-ca.sock")
+	executor := action.NewServer(path, q, time.Second)
+	ln, err := executor.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); executor.Run(ctx, ln) }()
+	t.Cleanup(func() { cancel(); <-done })
+	p.srv.exec = action.NewClient(path, time.Second)
+
+	prevCX, prevAG := question.CheckCodexQuestion, question.CheckAgyQuestion
+	t.Cleanup(func() { question.CheckCodexQuestion, question.CheckAgyQuestion = prevCX, prevAG })
+
+	// Default disabled: zero executor calls for both Codex and Agy.
+	question.CheckCodexQuestion, question.CheckAgyQuestion = false, false
+	for i, agent := range []string{"codex", "agy"} {
+		p.srv.host = hostWith(t, `{"sessions":[{"sessionId":"`+requestConversation+`","session":"sentinel","agent":"`+agent+`"}]}`)
+		before := q.calls.Load()
+		got := turnRequest(t, p.srv, fmt.Sprintf("22345678-1234-1234-1234-%012d", i), "Publish? The checks passed.")
+		if got.Block || got.Question != "" || q.calls.Load() != before {
+			t.Fatalf("disabled %s: %+v calls=%d", agent, got, q.calls.Load()-before)
+		}
+	}
+
+	// Enabled: question holds, report releases, action alone does NOT hold, error releases.
+	question.CheckCodexQuestion, question.CheckAgyQuestion = true, true
+	seq := 10
+	for _, agent := range []string{"codex", "agy"} {
+		p.srv.host = hostWith(t, `{"sessions":[{"sessionId":"`+requestConversation+`","session":"sentinel","agent":"`+agent+`"}]}`)
+		for _, tc := range []struct {
+			name, action string
+			yes, failed  bool
+			wantBlock    bool
+			wantQuestion string
+		}{
+			{name: "question", yes: true, wantBlock: true, wantQuestion: "Publish?"},
+			{name: "report"},
+			{name: "action-only", action: "Merge PR 61"},
+			{name: "failed", yes: true, failed: true},
+		} {
+			t.Run(agent+"/"+tc.name, func(t *testing.T) {
+				seq++
+				q.yes, q.action, q.failed = tc.yes, tc.action, tc.failed
+				id := fmt.Sprintf("22345678-1234-1234-1234-%012d", seq)
+				got := turnRequest(t, p.srv, id, "Publish? The checks passed.")
+				if got.Block != tc.wantBlock || got.Question != tc.wantQuestion || (tc.action != "" && got.Action != "") {
+					t.Fatalf("%s/%s: got %+v, want block=%v question=%q", agent, tc.name, got, tc.wantBlock, tc.wantQuestion)
+				}
+			})
+		}
 	}
 }

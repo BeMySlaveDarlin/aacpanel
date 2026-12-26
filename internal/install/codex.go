@@ -1342,7 +1342,7 @@ func CheckCodexHooks(ctx context.Context, program, home string, hooks []byte) (s
 			if p.Event != h.Event || p.Group.str("matcher") != h.Matcher {
 				return "", fmt.Errorf("codex hook %s has the wrong event or matcher in %s", h.Hook, codexHooksFile(home))
 			}
-			if h.Part == "relay" {
+			if h.Hook == askHook.Hook {
 				relay++
 			}
 			want = append(want, codex.HookCheck{Name: h.Hook, Key: p.Key, Command: p.Entry.str("command")})

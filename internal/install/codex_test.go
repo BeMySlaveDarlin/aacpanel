@@ -182,13 +182,14 @@ func TestTheHooksOfCodexAreWiredAndTrusted(t *testing.T) {
 		t.Errorf("the stamp: %q", got)
 	}
 	for e, want := range map[string][]string{"Stop": {"bash /home/u/atlas-scripts/cost-snapshot/cost-snapshot.sh",
+		"AACP_HOOK_CODEX_HOME=" + codexHome + " " + executor + " hook turn",
 		"AACP_HOOK_CODEX_HOME=" + codexHome + " " + executor + " hook checklist-reminder"},
 		"SessionStart": {"bash /home/u/atlas-scripts/agent-context/session-context.sh codex", executor + " hook task-context"}} {
 		if got := commandsOf(t, hooks, e); !slices.Equal(got, want) {
 			t.Errorf("the machine's %s: %q", e, got)
 		}
 	}
-	for _, place := range []string{"pre_tool_use:0:0", "user_prompt_submit:0:0", "stop:1:0", "session_start:1:0"} {
+	for _, place := range []string{"pre_tool_use:0:0", "user_prompt_submit:0:0", "stop:1:0", "stop:2:0", "session_start:1:0"} {
 		if got, want := trustOf(config, place), hashAt(t, hooks, place); got != want {
 			t.Errorf("%s is trusted as %q, codex reads it as %q:\n%s", place, got, want, config)
 		}
@@ -271,15 +272,16 @@ func TestCodexStopRemindersFollowTheKitAndKeepTheirTrust(t *testing.T) {
 	w := Wiring{Clone: repo, Exec: executor, State: "/srv/panel state", Kit: []string{"relay", "nudge", "background"}}
 	hooks, config, _ := wireCodex(t, atlasCodex, atlasConfig, w)
 	want := []string{"bash /home/u/atlas-scripts/cost-snapshot/cost-snapshot.sh",
+		"AACP_HOOK_CODEX_HOME=/home/u/.codex " + executor + " hook turn",
 		"AACP_HOOK_CODEX_HOME=/home/u/.codex " + executor + " hook checklist-reminder",
 		"AACP_HOOK_CODEX_HOME=/home/u/.codex AACP_STATE_DIR='/srv/panel state' " + executor + " hook background-reminder"}
 	if got := commandsOf(t, hooks, "Stop"); !slices.Equal(got, want) {
 		t.Fatalf("Stop commands %q, want %q", got, want)
 	}
-	for i, name := range []string{"checklist-reminder", "background-reminder"} {
+	for i, name := range []string{"turn", "checklist-reminder", "background-reminder"} {
 		place := "stop:" + strconv.Itoa(i+1) + ":0"
 		timeout := "5"
-		if name == "checklist-reminder" {
+		if name == "checklist-reminder" || name == "turn" {
 			timeout = "20"
 		}
 		if trustOf(config, place) != hashAt(t, hooks, place) || timeoutOf(t, hooks, "Stop", want[i+1]) != timeout {
@@ -292,7 +294,7 @@ func TestCodexStopRemindersFollowTheKitAndKeepTheirTrust(t *testing.T) {
 	}
 	w.Kit = []string{"relay"}
 	hooks, config, _ = wireCodex(t, hooks, config, w)
-	if got := commandsOf(t, hooks, "Stop"); !slices.Equal(got, want[:1]) || trustOf(config, "stop:1:0") != "" || trustOf(config, "stop:2:0") != "" {
+	if got := commandsOf(t, hooks, "Stop"); !slices.Equal(got, want[:2]) || trustOf(config, "stop:2:0") != "" || trustOf(config, "stop:3:0") != "" {
 		t.Fatalf("unchecked reminders or their trust stayed:\n%s\n%s", hooks, config)
 	}
 }
@@ -466,6 +468,8 @@ func codexHookListing(home, executor, state, trust string, enabled, stamp bool, 
 	}
 	hooks = append(hooks, map[string]any{"key": path + ":session_start:" + strconv.Itoa(group) + ":0", "handlerType": "command", "command": executor + " hook task-context", "enabled": true, "trustStatus": "trusted"})
 	hooks = append(hooks, map[string]any{"key": path + ":stop:" + strconv.Itoa(group) + ":0", "handlerType": "command",
+		"command": "AACP_HOOK_CODEX_HOME=" + shellQuote(home) + " " + executor + " hook turn", "enabled": true, "trustStatus": "trusted"})
+	hooks = append(hooks, map[string]any{"key": path + ":stop:" + strconv.Itoa(group+1) + ":0", "handlerType": "command",
 		"command": "AACP_HOOK_CODEX_HOME=" + shellQuote(home) + " " + executor + " hook checklist-reminder", "enabled": true, "trustStatus": "trusted"})
 	if stamp && trust != "" {
 		hooks = append(hooks, map[string]any{"key": path + ":user_prompt_submit:0:0", "handlerType": "command",

@@ -6,11 +6,42 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/schema"
 )
+
+func (e *Executor) runOneShot(ctx context.Context, what string, spec launcher.SummarySpec) (launcher.Summary, error) {
+	bin, err := launcherPath()
+	if err != nil {
+		return launcher.Summary{}, err
+	}
+	limit := spec.Timeout
+	if limit <= 0 {
+		limit = launcher.SummaryTimeout
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		if left := time.Until(deadline); left > 0 && left < limit {
+			limit = left
+		}
+	}
+	spec.Timeout = limit
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	var report launcher.Summary
+	if err := e.runUnit(ctx, bin, summaryFlag, what, e.memory.Session, spec, &report); err != nil {
+		return launcher.Summary{}, err
+	}
+	if strings.TrimSpace(report.Text) == "" || len(report.Text) > 64<<10 || report.Model == "" {
+		return launcher.Summary{}, fmt.Errorf("the launcher returned an invalid summary")
+	}
+	if spec.Model != "" && report.Model != spec.Model {
+		return launcher.Summary{}, fmt.Errorf("the launcher returned model %q instead of %q", report.Model, spec.Model)
+	}
+	return report, nil
+}
 
 func (e *Executor) taskSummary(ctx context.Context, req action.Request) (string, error) {
 	if req.Project == nil || req.Contour == "" || strings.TrimSpace(req.Text) == "" || len(req.Text) > 256<<10 {
@@ -26,10 +57,6 @@ func (e *Executor) taskSummary(ctx context.Context, req action.Request) (string,
 		effort = req.Summary.Effort
 	}
 	if err := served(agent); err != nil {
-		return "", err
-	}
-	bin, err := launcherPath()
-	if err != nil {
 		return "", err
 	}
 	spec := launcher.SummarySpec{
@@ -84,18 +111,9 @@ func (e *Executor) taskSummary(ctx context.Context, req action.Request) (string,
 		return "", fmt.Errorf("unknown summary agent %q", agent)
 	}
 
-	var report launcher.Summary
-	ctx, cancel := context.WithTimeout(ctx, launcher.SummaryTimeout)
-	defer cancel()
-	err = e.runUnit(ctx, bin, summaryFlag, "summarizing tasks", e.memory.Session, spec, &report)
+	report, err := e.runOneShot(ctx, "summarizing tasks", spec)
 	if err != nil {
 		return "", err
-	}
-	if strings.TrimSpace(report.Text) == "" || len(report.Text) > 64<<10 || report.Model == "" {
-		return "", fmt.Errorf("the launcher returned an invalid summary")
-	}
-	if spec.Model != "" && report.Model != spec.Model {
-		return "", fmt.Errorf("the launcher returned model %q instead of %q", report.Model, spec.Model)
 	}
 	raw, err := json.Marshal(report)
 	return string(raw), err

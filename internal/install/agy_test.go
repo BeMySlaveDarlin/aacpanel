@@ -361,7 +361,7 @@ func TestAgyHooksGoIntoTheirOwnGroup(t *testing.T) {
 	}
 	for event, wantHooks := range map[string][]string{
 		"PreInvocation": {"prompt-stamp"},
-		"Stop":          {"checklist-reminder", "background-reminder"},
+		"Stop":          {"turn", "checklist-reminder", "background-reminder"},
 		"PreToolUse":    {"heavy-gate"},
 		"SessionStart":  {"task-context"},
 	} {

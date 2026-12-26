@@ -523,12 +523,18 @@ checks that session's own account row or its agent's contour block (`gemini`,
 `codex`, or root Claude) for the reset time and marks a conversation still
 stopped after the reset as waiting for a person.
 
-**Questions use the client's question tool.** Claude's `turn` Stop hook checks
-candidate turn endings synchronously. A confirmed question to the person holds
-the stop and asks the session to use AskUserQuestion. A question in prose creates
-no waiting card, act, parent letter or push. The collector indexes actionable
-cards without inferring questions from assistant text or treating human input
-as an answer to that text. Native question dialogs keep their own answer path.
+**Questions use the client's question tool.** The `turn` Stop hook checks
+candidate turn endings synchronously. Claude uses Sonnet, Codex uses
+`gpt-6-luna` low, and Gemini uses `gemini-4-hydrogen` low (both sharing the
+one-off summary runner behind per-agent switches in `internal/question`, with
+`CodexQuestionEnabled`, `AgyQuestionEnabled` and `AgyChecklistEnabled` on and
+`CodexChecklistEnabled` off). A confirmed question to the person holds the stop
+and asks the session to use its client question tool (`AskUserQuestion`, the
+client's question tool on Codex, or `ask_question` on Gemini). A question in
+prose creates no waiting card, act, parent letter or push. The collector indexes
+actionable cards without inferring questions from assistant text or treating
+human input as an answer to that text. Native question dialogs keep their own
+answer path.
 
 The model check runs only through the hook. Notifications holds its live switch,
 on by default: off lets candidate turns stop without the model check. A missing
@@ -610,8 +616,9 @@ conversation in the state directory — since agy keeps every injected step in
 the conversation. The stamp names the date, the load, the disks and the
 alarms: the snapshot keeps no context or limits of agy's. The background
 reminder goes by `fullyIdle`, background work present at successive stops,
-and the checklist nudge is not wired, for it finds a session's checklist and
-work by the files of claude's or codex's sessions. A holder of the stream
+and the checklist nudge reads the session's checklist and transcript
+(`transcript_full.jsonl` when present), and the `turn` Stop hook checks
+candidate turn endings when enabled for Gemini. A holder of the stream
 serves no agy, so an agy hook answers wherever agy runs.
 
 **The heavy gate.** On a machine of many sessions their tests at once take
@@ -896,36 +903,49 @@ service restarts. Closure stops the ladder. Open incoming and outgoing claims
 travel in the session snapshot separately from the person's waiting work and
 do not contribute to the move counter.
 
-Claude's synchronous `turn` Stop hook takes `last_assistant_message` from the
-event, falling back to the transcript when that text is absent or empty, then
-calls the local `/api/turn` endpoint with a fifteen-second deadline. A matching
-text record in the current turn supplies the message UUID; without one, the
-hook uses a deterministic version-eight UUID from SHA-256 of the conversation,
-a NUL separator and the trimmed text. The hook does not wait for the transcript
-write: stream callbacks can precede it. A shared cheap filter admits a question
-mark outside code and links, request words in the
-last eight hundred characters, or a code fence in the last twelve hundred.
-Sonnet runs in the session's contour with no conversation, tools or MCP:
-haiku read the same text differently from run to run. With
-the text goes what the person said in the turn, its prompt and what was queued
-into it since, so that the agent waiting for what the person said they would
-send is not taken for a question; and what the agent already asked through AskUserQuestion, read from
-the transcript: at most eight questions, newest first, each named by its
-form's header and both ends of its text, since a form often asks last, and
-with its answer when it has one, so a retelling of a form, a report of its answer or waiting
-on it is not taken for a new question. The
+The synchronous `turn` Stop hook takes `last_assistant_message` from the
+event, falling back to the transcript (`transcript_path` on Claude, rollout
+items on Codex, `transcript_full.jsonl` on Gemini) when that text is absent or
+empty, then calls the local `/api/turn` endpoint with a fifteen-second deadline
+(fourteen seconds on the service). On Claude, a matching text record in the
+current turn supplies the message UUID; without one (and on Codex, or on Gemini
+with Stop text), the hook uses a deterministic version-eight UUID from SHA-256
+of the conversation, a NUL separator and the trimmed text. The hook does not
+wait for the transcript write: stream callbacks can precede it. A shared cheap
+filter admits a question mark outside code and links, request words in the last
+eight hundred characters, or a code fence in the last twelve hundred. Claude runs Sonnet in the session's contour with no conversation, tools or MCP:
+haiku read the same text differently from run to run. Codex (`gpt-6-luna` low)
+and Gemini (`gemini-4-hydrogen` low) run through `internal/launcher`'s one-off
+`Summarize` path (controlled by `CodexQuestionEnabled` and `AgyQuestionEnabled`
+in `internal/question`, both enabled) with the same system prompt, no tools, and
+no saved session. Codex runs with a temporary `CODEX_HOME` containing only a
+symlink to the real home's `auth.json` so `AGENTS.md` and `config.toml` do not
+bloat every prompt while in-place token refreshes still hit the real file; a
+home without `auth.json` fails explicitly. Gemini places the system prompt in
+its temporary custom agent file and sends only the JSON data in `session/prompt`.
+With
+the text goes what the person said in the turn (prompt and queued input on
+Claude, `UserMessage` on Codex, unwrapped `USER_INPUT` or `lastUserInput` on
+Gemini), so that waiting for what the person said they would send is not taken
+for a question; and what the agent already asked through its question form
+(`AskUserQuestion` on Claude, `verified_answer` / async `AgentMessage` on Codex,
+`ask_question` on Gemini): at most eight questions, newest first, each bounded
+to 200 characters and with its answer when it has one, so a retelling of a form,
+a report of its answer or waiting on it is not taken for a new question. The
 claim keyed by conversation and message prevents a second paid call. The hook
-holds the stop for a confirmed question to the person and requires
-AskUserQuestion. A question takes priority over a manual action in the same
-verdict. Without a question, a nonempty manual action is drafted into a card, and holds
-the stop only when the draft leaves it to the session and no
-`do` act is open and requires `request` or `secret_ask`. A timeout, unreadable
-verdict, subagent, Codex session, session outside the panel or answering round
-holds nothing. Repeated and concurrent Stops read the saved verdict instead of
-spending another call. The price is one model call and its latency on each
-candidate, plus a correction turn when the hook blocks; failure leaves the turn
-free to stop. Disabling the live model check removes both corrections. No scan
-of the collector's waiting cards classifies prose.
+holds the stop for a confirmed question to the person and requires the agent's
+question tool. A question takes priority over a manual action in the same
+verdict. Only Claude handles `action` and drafts a card: on Codex and Gemini,
+`action` neither calls `draftCard` nor holds the turn. Without a question on
+Claude, a nonempty manual action is drafted into a card, and holds the stop
+only when the draft leaves it to the session and no `do` act is open and
+requires `request` or `secret_ask`. A timeout, missing model, unreadable
+verdict, subagent, disabled agent switch, session outside the panel or
+answering round holds nothing. Repeated and concurrent Stops read the saved
+verdict instead of spending another call. The price is one model call and its
+latency on each candidate, plus a correction turn when the hook blocks; failure
+leaves the turn free to stop. Disabling the live model check removes both
+corrections. No scan of the collector's waiting cards classifies prose.
 
 A manual action rarely needs the session again: its message usually holds the
 whole step. When the conversation has no open `do` act, the service asks haiku,
@@ -1727,11 +1747,13 @@ The prompt stamp takes a Codex thread's limits from the row — a contour's, or
 an account's of a working contour — whose Codex home matches the session row,
 and names only the windows that account reports.
 The installed hook command carries `AACP_HOOK_CODEX_HOME` for a thread not yet
-in the snapshot. Codex Stop reminders read the thread's checklist and the
-tool calls since it was last sent from its rollout; background reminders track the
-presence of terminals across stops, since the snapshot holds their count,
-not their identities or ages. Both use a blocking reason and leave the
-answering round alone through `stop_hook_active`.
+in the snapshot. Codex Stop hooks run `turn` (checking prose questions with
+`gpt-6-luna` low), `checklist-reminder` (sending the thread's checklist and
+condensed rollout log; `CodexChecklistEnabled` stays off, so work holds the stop
+directly), and `background-reminder` (tracking the presence of
+terminals across stops, since the snapshot holds their count, not their
+identities or ages). All use a blocking reason and leave the answering round
+alone through `stop_hook_active`.
 
 - **Thread summaries are polled.** Every two seconds the executor lists
   the loaded threads and reads each one, and writes a state file per thread in
@@ -4409,23 +4431,27 @@ through a closed read-only question: screen grouping grants no ownership, and
 the service gains no access to host files. Open requests do not postpone the
 check, since a person's answer can take hours.
 
-For Claude the hook sends the steps from the checklist file it read with its
-timestamp and a condensed log since that write, limited to its last ten
-thousand characters. The final text and message key follow the `turn` hook's
-Stop source; text not yet in the transcript is appended to the log. The service
-sends those steps and that log to a tool-free, non-persistent haiku call in the
-session's contour. Only `current`
-with confidence of at least 0.7 frees an idle stop;
-an unreadable verdict, failure or timeout holds it. Haiku never writes the
-checklist: the session sends the whole list, or ends without a word if it
-already matches. The answering round is never held again. A Codex thread has
-another journal format and takes no haiku review: work before an idle stop
-holds it directly. Repeated checks of one conversation and message share their
-answer in process memory for ten minutes, including concurrent requests. The
-hook waits fifteen seconds; settings and the holder give it twenty. The price
-is a model call and its latency before an idle stop with work, possible missed
-changes despite a confident verdict, and an extra session turn on a failed
-review.
+For Claude, Codex and Gemini the hook sends the steps from the checklist file
+it read with its timestamp and a condensed log since that write, limited to its
+last ten thousand characters. The final text and message key follow the `turn`
+hook's Stop source; text not yet in the transcript is appended to the log. The
+service sends those steps and that log to a tool-free, non-persistent model
+call: Haiku on Claude, `gpt-6-luna` low on Codex, and `gemini-4-hydrogen` low on
+Gemini through `internal/launcher`'s `Summarize` path (`AgyChecklistEnabled`
+is on; `CodexChecklistEnabled` is off: on recorded turns that model held more
+than half of the checklists that were current, always sure of itself). Only
+`current` with confidence of at least 0.7 frees an idle stop (Codex and Gemini
+report confidence >= 0.8, so the shared threshold does not filter them further);
+an unreadable verdict, missing model, failure or timeout holds it. While a
+non-Claude check switch is off (or a legacy Codex hook sends no log), Codex
+holds directly after tool work and Gemini returns `current: false`. The
+model never writes the checklist: the session sends the whole list, or ends
+without a word if it already matches. The answering round is never held again.
+Repeated checks of one conversation and message share their answer in process
+memory for ten minutes, including concurrent requests. The hook waits fifteen
+seconds; settings and the holder give it twenty. The price is a model call and
+its latency before an idle stop with work, possible missed changes despite a
+confident verdict, and an extra session turn on a failed review.
 
 **A session can keep its own first and restart messages.** The tools of the
 conversation on the phone and the desktop open the Session messages sheet,

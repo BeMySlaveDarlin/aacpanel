@@ -7,18 +7,27 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/question"
 )
 
 //go:embed prompt-idle-v2.txt
 var checklistPrompt string
 
+// ChecklistPrompt returns the reviewed system prompt for idle checklist review.
+func ChecklistPrompt() string { return checklistPrompt }
+
+// ParseChecklistReply parses a model's raw text reply, stripping a single outer
+// Markdown code fence when the model wraps its JSON object in one.
+func ParseChecklistReply(text string) (action.ChecklistVerdict, error) {
+	return action.ParseChecklistVerdict(unwrapJSONFence(text))
+}
+
 func ClassifyChecklist(ctx context.Context, probe Probe, input action.ChecklistInput) (action.ChecklistVerdict, error) {
-	ctx, cancel := context.WithTimeout(ctx, 14*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, question.CheckTimeout)
 	defer cancel()
-	args := []string{"-p", "--output-format", "json", "--model", "haiku", "--no-session-persistence",
+	args := []string{"-p", "--output-format", "json", "--model", question.ClaudeChecklistModel, "--no-session-persistence",
 		"--strict-mcp-config", "--setting-sources", "project", "--max-turns", "1", "--tools", "",
 		"--system-prompt", checklistPrompt}
 	cmd := probe.command(ctx, args...)

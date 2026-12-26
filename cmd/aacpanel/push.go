@@ -9,6 +9,8 @@ import (
 
 	"aacpanel/internal/auth"
 	"aacpanel/internal/notify"
+	"aacpanel/internal/question"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
 
@@ -127,12 +129,68 @@ func (s *Server) saveDevicePushPrefs(ctx context.Context, device int64, p notify
 }
 
 // pushSources are what the choice of pushes can name: the contours with their
-// projects, the stacks the panel sees, the rules and the probes.
+// projects, the stacks the panel sees, the rules, the probes, and the agents
+// with their active turn-ending checks.
 type pushSources struct {
-	Contours []pushContour    `json:"contours"`
-	Stacks   []string         `json:"stacks"`
-	Rules    []store.PushRule `json:"rules"`
-	Probes   []pushProbe      `json:"probes"`
+	Contours   []pushContour    `json:"contours"`
+	Stacks     []string         `json:"stacks"`
+	Rules      []store.PushRule `json:"rules"`
+	Probes     []pushProbe      `json:"probes"`
+	Agents     []string         `json:"agents,omitempty"`
+	TurnChecks []pushTurnCheck  `json:"turnChecks"`
+}
+
+type pushTurnCheck struct {
+	Agent          string `json:"agent"`
+	Model          string `json:"model"`
+	Effort         string `json:"effort,omitempty"`
+	Questions      bool   `json:"questions,omitempty"`
+	Manual         bool   `json:"manual,omitempty"`
+	Checklist      bool   `json:"checklist,omitempty"`
+	ChecklistModel string `json:"checklistModel,omitempty"`
+}
+
+func (s *Server) pushTurnChecks() (enabled []string, checks []pushTurnCheck) {
+	all := []string{schema.AgentClaude, schema.AgentCodex, schema.AgentAgy}
+	enabled = all
+	if s.host != nil {
+		if named, ok := s.host.Agents(); ok {
+			enabled = make([]string, 0, len(all))
+			for _, a := range all {
+				if slices.Contains(named, a) {
+					enabled = append(enabled, a)
+				}
+			}
+		}
+	}
+	checks = make([]pushTurnCheck, 0, len(enabled))
+	for _, a := range enabled {
+		qOn := question.QuestionCheckEnabled(a)
+		cOn := question.ChecklistCheckEnabled(a)
+		if !qOn && !cOn {
+			continue
+		}
+		qModel, qEffort := question.CheckModel(a, false)
+		cModel, cEffort := question.CheckModel(a, true)
+		model, effort := qModel, qEffort
+		if !qOn {
+			model, effort = cModel, cEffort
+		}
+		checkModel := ""
+		if cOn && cModel != model {
+			checkModel = cModel
+		}
+		checks = append(checks, pushTurnCheck{
+			Agent:          a,
+			Model:          model,
+			Effort:         effort,
+			Questions:      qOn,
+			Manual:         qOn && a == schema.AgentClaude,
+			Checklist:      cOn,
+			ChecklistModel: checkModel,
+		})
+	}
+	return enabled, checks
 }
 
 // pushContour is a contour the choice can name, by Key: the key its pushes
@@ -160,7 +218,14 @@ func (s *Server) apiPushPrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	src := pushSources{Contours: []pushContour{}, Stacks: []string{}, Probes: []pushProbe{}}
+	agents, turnChecks := s.pushTurnChecks()
+	src := pushSources{
+		Contours:   []pushContour{},
+		Stacks:     []string{},
+		Probes:     []pushProbe{},
+		Agents:     agents,
+		TurnChecks: turnChecks,
+	}
 	if profiles, err := s.db.Profiles(ctx); err == nil {
 		for _, p := range profiles {
 			c := pushContour{Name: p.Name, Key: quietKey(p), ConfigDir: p.ConfigDir, Projects: []pushProject{}}

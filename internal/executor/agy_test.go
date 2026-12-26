@@ -715,12 +715,18 @@ func TestAgyRenameMetadataLettersAskersAndAmbiguity(t *testing.T) {
 	if err != nil || len(mcpView.Servers) != 1 || mcpView.Servers[0].Name != "aacpanel" {
 		t.Fatalf("Mcp = %+v, %v", mcpView, err)
 	}
-	verdict, err := e.ChecklistCurrent(ctx, "gem2", testAgySID, action.ChecklistInput{
+	t.Setenv("AACP_AGY", filepath.Join(t.TempDir(), "missing-agy"))
+	if _, err := e.ChecklistCurrent(ctx, "gem2", testAgySID, action.ChecklistInput{
 		Checklist: action.ChecklistState{Items: []checklist.Item{{Text: "step 1", Status: checklist.Active}}},
 		Log:       "CALL read",
-	})
-	if err != nil || verdict.Current || verdict.Confidence != 1 {
-		t.Fatalf("ChecklistCurrent = %+v, %v", verdict, err)
+	}); err == nil {
+		t.Fatalf("ChecklistCurrent unexpectedly succeeded without agy")
+	}
+	if _, err := e.ChecklistCurrent(ctx, "gem2", testAgySID2, action.ChecklistInput{
+		Checklist: action.ChecklistState{Items: []checklist.Item{{Text: "step 1", Status: checklist.Active}}},
+		Log:       "CALL read",
+	}); err == nil || !strings.Contains(err.Error(), "another conversation") {
+		t.Fatalf("ChecklistCurrent wrong conversation err = %v", err)
 	}
 	for name, askErr := range map[string]error{
 		"Side":      func() error { _, e := e.Side(ctx, "gem2", "hi", nil); return e }(),

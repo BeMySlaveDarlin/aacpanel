@@ -10,14 +10,103 @@ import (
 	"aacpanel/internal/accounttoken"
 	"aacpanel/internal/contourhome"
 	registry "aacpanel/internal/contours"
+	"aacpanel/internal/launcher"
 	formquestion "aacpanel/internal/question"
 	"aacpanel/internal/request"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/stream"
 )
 
+// checkTarget finds whether target names a live Codex or Gemini session and
+// returns its identity and working directory without touching external binaries.
+func (e *Executor) checkTarget(target, conversation string) (agent, home, dir string, matched bool, err error) {
+	if th, err := e.codexSession(target); err != nil {
+		return "", "", "", false, err
+	} else if th != nil {
+		if th.ID != conversation {
+			return "", "", "", false, errors.New("the session runs another conversation")
+		}
+		return schema.AgentCodex, th.Link.Home(), th.Link.Directory(th.ID), true, nil
+	}
+	if sum, err := e.agySession(target); err != nil {
+		return "", "", "", false, err
+	} else if sum != nil {
+		if sum.SessionID != conversation {
+			return "", "", "", false, errors.New("the session runs another conversation")
+		}
+		return schema.AgentAgy, "", sum.CWD, true, nil
+	}
+	if ts, err := e.agyTmuxSession(target); err != nil {
+		return "", "", "", false, err
+	} else if ts != nil {
+		if ts.SessionID != conversation {
+			return "", "", "", false, errors.New("the session runs another conversation")
+		}
+		return schema.AgentAgy, "", ts.CWD, true, nil
+	}
+	return "", "", "", false, nil
+}
+
+func checkSpec(agent, home, dir, prompt, sysPrompt string, isChecklist bool) (launcher.SummarySpec, error) {
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	model, effort := formquestion.CheckModel(agent, isChecklist)
+	spec := launcher.SummarySpec{
+		Agent:        agent,
+		Dir:          dir,
+		Prompt:       prompt,
+		SystemPrompt: sysPrompt,
+		Model:        model,
+		Effort:       effort,
+		Timeout:      formquestion.CheckTimeout,
+	}
+	switch agent {
+	case schema.AgentCodex:
+		bin, err := codexBin()
+		if err != nil {
+			return launcher.SummarySpec{}, err
+		}
+		spec.CodexBin = bin
+		spec.CodexHome = home
+	case schema.AgentAgy:
+		prog, found := launcher.AgyProgram()
+		if !found {
+			return launcher.SummarySpec{}, errors.New("agy is not installed on this host")
+		}
+		spec.AgyBin = prog
+	default:
+		return launcher.SummarySpec{}, fmt.Errorf("unsupported check agent %q", agent)
+	}
+	return spec, nil
+}
+
 // Question takes the contour from the live session, never a path supplied by
-// the service, and asks claude -p as probeOf runs it.
+// the service, and asks the session's agent model (claude -p for Claude, or a
+// one-off summary run for Codex and Gemini when enabled).
 func (e *Executor) Question(ctx context.Context, target, conversation, text, human string, alreadyAsked []string) (formquestion.Verdict, error) {
+	agent, home, dir, matched, err := e.checkTarget(target, conversation)
+	if err != nil {
+		return formquestion.Verdict{}, err
+	}
+	if matched {
+		if !formquestion.QuestionCheckEnabled(agent) {
+			return formquestion.Verdict{}, fmt.Errorf("%s turn question check is disabled", agent)
+		}
+		body, err := stream.QuestionPayload(text, human, alreadyAsked)
+		if err != nil {
+			return formquestion.Verdict{}, err
+		}
+		spec, err := checkSpec(agent, home, dir, string(body), stream.QuestionPrompt, false)
+		if err != nil {
+			return formquestion.Verdict{}, err
+		}
+		rep, err := e.runOneShot(ctx, "classifying turn question", spec)
+		if err != nil {
+			return formquestion.Verdict{}, err
+		}
+		return stream.ParseQuestionReply(rep.Text)
+	}
 	probe, err := probeOfConversation(target, conversation)
 	if err != nil {
 		return formquestion.Verdict{}, err

@@ -173,7 +173,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 
 	want := []prefsRow{
 		{Title: "A session calls you", Sub: "it was asked to — always comes", Role: "switch", On: "true", Disabled: true, Lock: "always"},
-		{Title: "Check turn endings with Sonnet", Sub: "questions use AskUserQuestion; manual work uses request", Role: "switch", On: "true"},
+		{Title: "Check turn endings", Sub: "Claude (Sonnet/Haiku): questions, manual work, checklists", Role: "switch", On: "true"},
 		{Title: "A question", Role: "switch", On: "true"},
 		{Title: "Waits for a permission", Role: "switch", On: "true"},
 		{Title: "A brief is ready", Role: "switch", On: "true"},
@@ -349,6 +349,81 @@ func TestEveryQuietKindHasASwitchOnNotifications(t *testing.T) {
 	for k := range onScreen {
 		if !want[k] {
 			t.Errorf("notifications.js has a switch for %q, which is not in notify.KindsOff()", k)
+		}
+	}
+}
+
+func TestTurnCheckCopy(t *testing.T) {
+	cases := []struct {
+		name    string
+		sources map[string]any
+		want    map[string]any
+	}{
+		{
+			"legacy server omits turnChecks",
+			map[string]any{},
+			map[string]any{"title": "Check turn endings", "sub": "Claude (Sonnet/Haiku): questions, manual work, checklists"},
+		},
+		{
+			"claude only",
+			map[string]any{"agents": []string{"claude"}, "turnChecks": []any{
+				map[string]any{"agent": "claude", "model": "sonnet", "questions": true, "manual": true, "checklist": true, "checklistModel": "haiku"},
+			}},
+			map[string]any{"title": "Check turn endings", "sub": "Claude (Sonnet/Haiku): questions, manual work, checklists"},
+		},
+		{
+			"all three current defaults",
+			map[string]any{"agents": []string{"claude", "codex", "agy"}, "turnChecks": []any{
+				map[string]any{"agent": "claude", "model": "sonnet", "questions": true, "manual": true, "checklist": true, "checklistModel": "haiku"},
+				map[string]any{"agent": "codex", "model": "gpt-6-luna", "effort": "low", "questions": true},
+				map[string]any{"agent": "agy", "model": "gemini-4-hydrogen", "effort": "low", "questions": true, "checklist": true},
+			}},
+			map[string]any{"title": "Check turn endings", "sub": "Claude (Sonnet/Haiku): questions, manual work, checklists · Codex (gpt-6-luna low): questions · Gemini (gemini-4-hydrogen low): questions, checklists"},
+		},
+		{
+			"all three with codex checklist enabled",
+			map[string]any{"agents": []string{"claude", "codex", "agy"}, "turnChecks": []any{
+				map[string]any{"agent": "claude", "model": "sonnet", "questions": true, "manual": true, "checklist": true, "checklistModel": "haiku"},
+				map[string]any{"agent": "codex", "model": "gpt-6-luna", "effort": "low", "questions": true, "checklist": true},
+				map[string]any{"agent": "agy", "model": "gemini-4-hydrogen", "effort": "low", "questions": true, "checklist": true},
+			}},
+			map[string]any{"title": "Check turn endings", "sub": "Claude (Sonnet/Haiku): questions, manual work, checklists · Codex (gpt-6-luna low): questions, checklists · Gemini (gemini-4-hydrogen low): questions, checklists"},
+		},
+		{
+			"codex only questions",
+			map[string]any{"agents": []string{"codex"}, "turnChecks": []any{
+				map[string]any{"agent": "codex", "model": "gpt-6-luna", "effort": "low", "questions": true},
+			}},
+			map[string]any{"title": "Check turn endings", "sub": "Codex (gpt-6-luna low): questions"},
+		},
+		{
+			"codex only with checklist",
+			map[string]any{"agents": []string{"codex"}, "turnChecks": []any{
+				map[string]any{"agent": "codex", "model": "gpt-6-luna", "effort": "low", "questions": true, "checklist": true},
+			}},
+			map[string]any{"title": "Check turn endings", "sub": "Codex (gpt-6-luna low): questions, checklists"},
+		},
+		{
+			"gemini only",
+			map[string]any{"agents": []string{"agy"}, "turnChecks": []any{
+				map[string]any{"agent": "agy", "model": "gemini-4-hydrogen", "effort": "low", "questions": true, "checklist": true},
+			}},
+			map[string]any{"title": "Check turn endings", "sub": "Gemini (gemini-4-hydrogen low): questions, checklists"},
+		},
+		{
+			"disabled for codex and gemini",
+			map[string]any{"agents": []string{"codex", "agy"}, "turnChecks": []any{}},
+			map[string]any{"title": "Check turn endings", "sub": "not active for Codex, Gemini"},
+		},
+	}
+	calls := make([][]any, len(cases))
+	for i, c := range cases {
+		calls[i] = []any{c.sources}
+	}
+	got := runModuleJS(t, "src/screens/notifications.js", "turnCheckCopy", calls)
+	for i, c := range cases {
+		if m, ok := got[i].(map[string]any); !ok || m["title"] != c.want["title"] || m["sub"] != c.want["sub"] {
+			t.Errorf("%s: got %#v, want %#v", c.name, got[i], c.want)
 		}
 	}
 }

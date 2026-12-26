@@ -46,10 +46,15 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 	}
 	// listing is what codex's hooks/list says of the hooks a home reads,
 	// keyed by the path the home reads hooks.json at.
-	listing := func(home, trust string) map[string]any {
-		return map[string]any{"cwd": home, "hooks": []any{map[string]any{
-			"key": filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0", "command": panelTools + " hook ask-hook",
-			"handlerType": "command", "enabled": true, "trustStatus": trust}}}
+	listing := func(home, cmdHome, trust string) map[string]any {
+		return map[string]any{"cwd": home, "hooks": []any{
+			map[string]any{
+				"key": filepath.Join(home, "hooks.json") + ":pre_tool_use:0:0", "command": panelTools + " hook ask-hook",
+				"handlerType": "command", "enabled": true, "trustStatus": trust},
+			map[string]any{
+				"key": filepath.Join(home, "hooks.json") + ":stop:0:0", "command": "AACP_HOOK_CODEX_HOME=" + cmdHome + " " + panelTools + " hook turn",
+				"handlerType": "command", "enabled": true, "trustStatus": trust},
+		}}
 	}
 	checked := func(name string) string {
 		return "hooks/list " + name + " — the installed panel hooks are present, trusted and enabled"
@@ -71,7 +76,7 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 	idle, busy := codextest.New(t), codextest.New(t)
 	for home, daemon := range map[string]*codextest.Server{one: idle, two: busy} {
 		daemon.Agent("codex/1.0.0")
-		daemon.Hooks(listing(home, "trusted"))
+		daemon.Hooks(listing(home, agent.Shared(), "trusted"))
 		serve(t, daemon, home)
 		putUpdateFile(t, filepath.Join(home, "running-version"), "1.0.0", 0o600)
 	}
@@ -88,7 +93,7 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 		t.Fatal(err)
 	}
 	putUpdateFile(t, hooksPath, string(hooks), 0o600)
-	hooksProgram := codextest.HooksProgram(t, listing(personal, "trusted"))
+	hooksProgram := codextest.HooksProgram(t, listing(personal, personal, "trusted"))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	e.codex = codex.Start(ctx, registry.CodexHomes(), nil)
@@ -204,7 +209,7 @@ func TestACodexUpdateInstallsOnceForTheAccountsOfAContour(t *testing.T) {
 			len(busy.Calls("hooks/list")), state.Detail)
 	}
 
-	idle.Hooks(listing(one, "untrusted"))
+	idle.Hooks(listing(one, agent.Shared(), "untrusted"))
 	channel.latest.Store("9.9.10")
 	_, err = e.Execute(t.Context(), req(action.CodexUpdate, "host"))
 	if err == nil || !strings.Contains(err.Error(), "codex hooks of work/one") || !strings.Contains(err.Error(), "does not trust hook") {

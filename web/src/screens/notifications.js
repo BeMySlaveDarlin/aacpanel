@@ -203,6 +203,45 @@ function useDeviceName() {
     return name;
 }
 
+// turnCheckCopy describes which agents and models check turn endings.
+// Missing turnChecks keeps the legacy Claude-only wording for older servers.
+export function turnCheckCopy(sources) {
+    const title = "Check turn endings";
+    const checks = Array.isArray(sources && sources.turnChecks)
+        ? sources.turnChecks
+        : [{ agent: "claude", model: "sonnet", questions: true, manual: true, checklist: true, checklistModel: "haiku" }];
+    const labelOf = (agent) => (agent === "claude" ? "Claude" : agent === "codex" ? "Codex" : agent === "agy" ? "Gemini" : agent);
+    const modelName = (m) => (m === "sonnet" ? "Sonnet" : m === "haiku" ? "Haiku" : m || "");
+    const modelOf = (c) => {
+        const base = modelName(c.model);
+        const pair = c.checklist && c.checklistModel && c.checklistModel !== c.model
+            ? `${base}/${modelName(c.checklistModel)}`
+            : base;
+        return c.effort ? `${pair} ${c.effort}` : pair;
+    };
+    const describe = (c) => {
+        const items = [];
+        const askQ = c.questions !== undefined ? Boolean(c.questions) : c.checklist !== false || Boolean(c.manual);
+        if (askQ) items.push("questions");
+        if (c.manual) items.push("manual work");
+        if (c.checklist) items.push("checklists");
+        const models = modelOf(c);
+        const head = models ? `${labelOf(c.agent)} (${models})` : labelOf(c.agent);
+        return items.length > 0 ? `${head}: ${items.join(", ")}` : head;
+    };
+    if (checks.length === 0) {
+        const enabled = Array.isArray(sources && sources.agents) ? sources.agents.map(labelOf).filter(Boolean) : [];
+        return {
+            title,
+            sub: enabled.length > 0 ? `not active for ${enabled.join(", ")}` : "not active for the enabled agents",
+        };
+    }
+    return {
+        title,
+        sub: checks.map(describe).join(" · "),
+    };
+}
+
 // Choice is every kind of news with its switch. The sources come from the
 // service with the choice: the contours of the map with their projects, the
 // stacks the panel sees, the rules and the probes.
@@ -211,6 +250,7 @@ function Choice({ prefs, sources, change }) {
     const contours = sources.contours || [];
     const rules = sources.rules || [];
     const probes = sources.probes || [];
+    const turnCheck = turnCheckCopy(sources);
 
     const heard = (kind) => !prefs.off.includes(kind);
     const kind = (id) => () => change((p) => ({ ...p, off: flip(p.off, id) }));
@@ -229,7 +269,7 @@ function Choice({ prefs, sources, change }) {
                     <div class="grouphead">needs you</div>
                     <section class="card nfcard">
                         <${Always} title="A session calls you" sub="it was asked to — always comes" />
-                        <${Kind} title="Check turn endings with Sonnet" sub="questions use AskUserQuestion; manual work uses request" on=${prefs.checkQuestions}
+                        <${Kind} title=${turnCheck.title} sub=${turnCheck.sub} on=${prefs.checkQuestions}
                             onFlip=${() => change((p) => ({ ...p, checkQuestions: !p.checkQuestions }))} />
                         <${Kind} title="A question" on=${heard("ask")} onFlip=${kind("ask")} />
                         <${Kind} title="Waits for a permission" on=${heard("wait")} onFlip=${kind("wait")} />

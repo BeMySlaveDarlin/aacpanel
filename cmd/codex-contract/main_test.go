@@ -65,8 +65,9 @@ func listedHooks(home, changed, trust string, enabled bool) []any {
 	for _, entry := range []struct{ name, place string }{
 		{"ask-hook", "pre_tool_use:0:0"},
 		{"prompt-stamp", "user_prompt_submit:0:0"},
-		{"checklist-reminder", "stop:0:0"},
-		{"background-reminder", "stop:1:0"},
+		{"turn", "stop:0:0"},
+		{"checklist-reminder", "stop:1:0"},
+		{"background-reminder", "stop:2:0"},
 	} {
 		if entry.name == changed && trust == "" {
 			continue
@@ -98,6 +99,7 @@ func TestTheReleaseAndHookTrustBothHaveToHold(t *testing.T) {
 		{"another formula", "prompt-stamp", "modified", "codex does not trust hook prompt-stamp", true, 1},
 		{"disabled", "prompt-stamp", "trusted", "is disabled", false, 1},
 		{"missing", "prompt-stamp", "", "0 times, want once", true, 1},
+		{"turn trust", "turn", "modified", "codex does not trust hook turn", true, 1},
 		{"checklist trust", "checklist-reminder", "modified", "codex does not trust hook checklist-reminder", true, 1},
 		{"background trust", "background-reminder", "modified", "codex does not trust hook background-reminder", true, 1},
 	} {
@@ -147,7 +149,7 @@ func TestTheReleaseAndHookTrustBothHaveToHold(t *testing.T) {
 			}
 		})
 	}
-	if len(srv.Calls("hooks/list")) != 9 {
+	if len(srv.Calls("hooks/list")) != 11 {
 		t.Fatal("the contract did not ask the daemon on every check")
 	}
 }

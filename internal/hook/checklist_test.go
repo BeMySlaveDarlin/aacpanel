@@ -223,6 +223,49 @@ func TestCodexChecklistWindow(t *testing.T) {
 	}
 }
 
+func TestCodexChecklistSendsCondensedLogAndSteps(t *testing.T) {
+	dir, _, _ := inPlace(t)
+	t.Setenv(CodexHomeEnv, "/home/u/.codex")
+	const thread = "01a12345-0000-7000-8000-00000000abcd"
+	began := time.Unix(1700000000, 0).UTC()
+	path := filepath.Join(checklist.Dir(), checklist.ThreadFile(thread))
+	writeJSON(t, path, map[string]any{"sessionId": thread, "items": []any{
+		map[string]any{"text": "Fix parser", "status": checklist.Active},
+		map[string]any{"text": "Report", "status": checklist.Pending},
+	}})
+	written := began.Add(-time.Minute)
+	if err := os.Chtimes(path, written, written); err != nil {
+		t.Fatal(err)
+	}
+	rollout := filepath.Join(dir, "rollout.jsonl")
+	writeFile(t, rollout, strings.Join([]string{
+		`{"timestamp":"` + began.Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"item_completed","thread_id":"` + thread + `","item":{"type":"UserMessage","content":[{"type":"text","text":"Fix it"}]}}}`,
+		`{"timestamp":"` + began.Add(time.Second).Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"go test ./..."}}`,
+		`{"timestamp":"` + began.Add(2*time.Second).Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"function_call_output","output":"PASS"}}`,
+		`{"timestamp":"` + began.Add(3*time.Second).Format(time.RFC3339Nano) + `","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"All tests pass."}]}}`,
+	}, "\n")+"\n")
+	var got idleChecklistRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+			t.Errorf("decode checklist request: %v", err)
+		}
+		_, _ = w.Write([]byte(`{"block":false}`))
+	}))
+	defer srv.Close()
+	t.Setenv("AACP_PANEL_URL", srv.URL)
+	payload := mustJSON(t, map[string]any{"hook_event_name": "Stop", "session_id": thread, "turn_id": "turn-1", "transcript_path": rollout})
+	if r := remindChecklist("Stop", payload, began.Add(time.Minute)); r.Block != "" {
+		t.Fatalf("unexpected hold: %+v", r)
+	}
+	if !got.Codex || len(got.Checklist) != 2 || !turnUUIDRE.MatchString(got.Message) ||
+		!strings.Contains(got.Span, "USER: Fix it") ||
+		!strings.Contains(got.Span, "CALL shell: go test ./...") ||
+		!strings.Contains(got.Span, "-> PASS") ||
+		!strings.Contains(got.Span, "ASSISTANT: All tests pass.") {
+		t.Fatalf("unexpected codex checklist payload: %+v", got)
+	}
+}
+
 func TestTheSharedCasesOfTheChecklistReminder(t *testing.T) {
 	c := readChecklistCases(t)
 	for _, cs := range c.Cases {

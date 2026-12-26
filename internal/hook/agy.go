@@ -90,8 +90,9 @@ type agyPayload struct {
 		Name string         `json:"name"`
 		Args map[string]any `json:"args"`
 	} `json:"toolCall"`
-	ContinuationActive bool  `json:"continuationActive"`
-	FullyIdle          *bool `json:"fullyIdle"`
+	ContinuationActive bool   `json:"continuationActive"`
+	FullyIdle          *bool  `json:"fullyIdle"`
+	Error              string `json:"error"`
 }
 
 // fromAgyPayload is agy's payload in claude's shape, and claude's event it
@@ -132,6 +133,9 @@ func fromAgyPayload(raw []byte) (event string, payload []byte, p agyPayload, err
 	}
 	if p.FullyIdle != nil {
 		in["fully_idle"] = *p.FullyIdle
+	}
+	if p.Error != "" {
+		in["agy_error"] = p.Error
 	}
 	payload, err = json.Marshal(in)
 	return event, payload, p, err

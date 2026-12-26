@@ -461,3 +461,68 @@ func mustJSON(t *testing.T, v any) []byte {
 	}
 	return raw
 }
+
+func TestCodexAndAgyTurnHooks(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_RUNTIME_DIR", filepath.Join(dir, "run"))
+	t.Setenv("AACP_STATE_DIR", filepath.Join(dir, "state"))
+
+	var received []turnBody
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body turnBody
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode turn body: %v", err)
+		}
+		received = append(received, body)
+		_, _ = w.Write([]byte(`{"question":"Deploy now?","action":"Run make deploy","block":true}`))
+	}))
+	defer srv.Close()
+	t.Setenv("AACP_PANEL_URL", srv.URL)
+
+	// Codex turn hook reads Stop text, human prompt and verified_answer, and names the client's question tool.
+	const thread = "01a12345-0000-7000-8000-00000000abcd"
+	rollout := filepath.Join(dir, "rollout.jsonl")
+	writeFile(t, rollout, strings.Join([]string{
+		`{"timestamp":"2026-10-10T10:00:00Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"` + thread + `","item":{"type":"UserMessage","content":[{"type":"text","text":"Check release"}]}}}`,
+		`{"timestamp":"2026-10-10T10:00:01Z","type":"retained_context","payload":{"type":"verified_answer","questions":[{"question":"Target env?","answer":"staging"}]}}`,
+		`{"timestamp":"2026-10-10T10:00:02Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"` + thread + `","item":{"type":"AgentMessage","content":[{"type":"Text","text":"Deploy now?"}]}}}`,
+	}, "\n")+"\n")
+	t.Setenv(CodexHomeEnv, "/home/u/.codex")
+	t.Setenv(AgyEnv, "")
+	cxPayload := mustJSON(t, map[string]any{"hook_event_name": "Stop", "session_id": thread, "turn_id": "t1", "transcript_path": rollout})
+	reply := turn("Stop", cxPayload, time.Now())
+	if !strings.Contains(reply.Block, "client's question tool") || strings.Contains(reply.Block, "AskUserQuestion") {
+		t.Fatalf("codex turn reply = %+v", reply)
+	}
+	if len(received) != 1 || received[0].Session != "codex-0000abcd" || received[0].Human != "Check release" ||
+		!slices.Equal(received[0].Asked, []string{"Target env? — answer: staging"}) || received[0].Text != "Deploy now?" {
+		t.Fatalf("codex turn body = %+v", received)
+	}
+
+	// Agy turn hook reads transcript_full.jsonl, unwraps USER_INPUT, skips error stops, and names ask_question.
+	t.Setenv(CodexHomeEnv, "")
+	t.Setenv(AgyEnv, "1")
+	t.Setenv("AACP_SESSION", "gem-work")
+	const sid = "ec33ebf9-0cba-4100-8142-c61503f6c587"
+	agyTx := filepath.Join(dir, "transcript_full.jsonl")
+	writeFile(t, agyTx, strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","created_at":"2026-10-10T10:00:00Z","content":"<USER_REQUEST>\nVerify deploy\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-10-10T10:00:01Z","tool_calls":[{"name":"ask_question","args":{"questions":[{"question":"Which region?","header":"Region"}]}}]}`,
+		`{"step_index":2,"type":"GENERIC","created_at":"2026-10-10T10:00:02Z","content":"Created At: 2026-10-10T10:00:02Z\nA1: eu-central"}`,
+		`{"step_index":3,"type":"PLANNER_RESPONSE","created_at":"2026-10-10T10:00:03Z","content":"Deploy now?"}`,
+	}, "\n")+"\n")
+	agyErr := mustJSON(t, map[string]any{"hook_event_name": "Stop", "session_id": sid, "agy_transcript": agyTx, "agy_error": "cancelled"})
+	if r := turn("Stop", agyErr, time.Now()); r.Block != "" || len(received) != 1 {
+		t.Fatalf("agy error stop should skip: %+v calls=%d", r, len(received))
+	}
+	agyOK := mustJSON(t, map[string]any{"hook_event_name": "Stop", "session_id": sid, "agy_transcript": agyTx})
+	r := turn("Stop", agyOK, time.Now())
+	if !strings.Contains(r.Block, "ask_question") || len(received) != 2 {
+		t.Fatalf("agy turn reply = %+v calls=%d", r, len(received))
+	}
+	if received[1].Session != "gem-work" || received[1].Human != "Verify deploy" ||
+		!slices.Equal(received[1].Asked, []string{"[Region] Which region? — answer: eu-central"}) {
+		t.Fatalf("agy turn body = %+v", received[1])
+	}
+}

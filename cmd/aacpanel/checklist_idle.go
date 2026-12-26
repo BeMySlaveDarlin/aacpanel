@@ -11,6 +11,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/host"
+	"aacpanel/internal/question"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/session"
 )
@@ -116,11 +117,13 @@ func (s *Server) apiChecklistIdle(w http.ResponseWriter, r *http.Request) {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	d.DisallowUnknownFields()
 	if d.Decode(&body) != nil || !uuidRE.MatchString(body.Conversation) || !uuidRE.MatchString(body.Message) || body.Session == "" ||
-		len([]rune(body.Span)) > action.ChecklistLogMax || (body.Codex && body.Span != "") || (!body.Codex && (strings.TrimSpace(body.Span) == "" || len(body.Checklist) == 0)) {
+		len([]rune(body.Span)) > action.ChecklistLogMax ||
+		(!body.Codex && (strings.TrimSpace(body.Span) == "" || len(body.Checklist) == 0)) ||
+		(body.Codex && ((strings.TrimSpace(body.Span) == "") != (len(body.Checklist) == 0))) {
 		http.Error(w, "a checklist review needs its conversation, session, message, steps and work log", http.StatusBadRequest)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), question.CheckTimeout)
 	defer cancel()
 	block := s.idleChecklists.check(ctx, body.Conversation+"\x00"+body.Message, func() bool {
 		return s.reviewIdleChecklist(ctx, body.Conversation, body.Session, body.Span, body.Checklist, body.Codex, time.Now())
@@ -185,9 +188,9 @@ func (s *Server) reviewIdleChecklist(ctx context.Context, conversation, name, sp
 	if checklistChildWorking(children, snapshot.Sessions) {
 		return false
 	}
-	if codex {
+	if codex && (!question.ChecklistCheckEnabled(schema.AgentCodex) || strings.TrimSpace(span) == "" || len(steps) == 0) {
 		return true
 	}
 	verdict, err := s.exec.ChecklistCurrent(ctx, name, conversation, action.ChecklistInput{Checklist: action.ChecklistState{Items: steps}, Log: span})
-	return err != nil || !(verdict.Current && verdict.Confidence >= 0.7)
+	return err != nil || !(verdict.Current && verdict.Confidence >= question.ChecklistConfidence)
 }

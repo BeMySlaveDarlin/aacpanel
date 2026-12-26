@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/agy"
@@ -100,6 +101,7 @@ func (e *Executor) runUnit(ctx context.Context, bin, mode, what string, held hos
 	cmd := exec.CommandContext(ctx, systemdRunPath(), launchArgs(env, bin, mode, e.cores, held, e.tasks)...)
 	cmd.Env = env
 	cmd.Stdin = bytes.NewReader(body)
+	cmd.WaitDelay = time.Second
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
 

@@ -46,15 +46,16 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	live, ok := s.host.LiveSessionOf(body.Conversation)
-	if !ok || live.Outside || live.Name != body.Session || live.Agent == schema.AgentCodex || live.Agent == schema.AgentAgy {
+	if !ok || live.Outside || live.Name != body.Session || !question.QuestionCheckEnabled(live.Agent) {
 		answer("", "", false)
 		return
 	}
+	isClaude := live.Agent != schema.AgentCodex && live.Agent != schema.AgentAgy
 	if !question.Candidate(body.Text) || !s.pushPrefs(r.Context()).ClassifyQuestions() {
 		answer("", "", false)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 14*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), question.CheckTimeout)
 	defer cancel()
 	claimed, err := s.db.ClaimTurnQuestion(ctx, body.Conversation, body.Message)
 	if err != nil {
@@ -80,7 +81,7 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 				form, verdict = got, "no"
 				if len(got.Questions) > 0 {
 					verdict = "yes"
-				} else if got.Action != "" {
+				} else if isClaude && got.Action != "" {
 					var settled bool
 					if card, settled = s.draftCard(ctx, live, body.Message, body.Text, question.Tail(body.Human, question.HumanMax), got.Action); settled {
 						form.Action = ""
@@ -130,7 +131,7 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	block := false
-	if v.Action != "" {
+	if isClaude && v.Action != "" {
 		acts, err := s.db.OpenActs(ctx, []string{body.Conversation})
 		if err != nil {
 			answer("", v.Action, false)
@@ -143,6 +144,10 @@ func (s *Server) apiTurn(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+	}
+	if !isClaude {
+		answer("", "", false)
+		return
 	}
 	answer("", v.Action, block)
 }

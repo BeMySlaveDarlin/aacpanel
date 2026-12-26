@@ -16,6 +16,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/checklist"
 	"aacpanel/internal/host"
+	"aacpanel/internal/question"
 	"aacpanel/internal/store"
 )
 
@@ -327,5 +328,54 @@ func TestChecklistIdleCache(t *testing.T) {
 	cache.mu.Unlock()
 	if !cache.check(t.Context(), "conversation/message", func() bool { calls.Add(1); return true }) || calls.Load() != 2 {
 		t.Fatal("the expired verdict was reused")
+	}
+}
+
+func TestChecklistIdleCodexEnabledPG(t *testing.T) {
+	s, e := idleChecklistProbe(t)
+	checklistSnapshot(t, s, "codex", "")
+	prev := question.CheckCodexChecklist
+	t.Cleanup(func() { question.CheckCodexChecklist = prev })
+
+	// Half-empty codex payload is rejected.
+	w := httptest.NewRecorder()
+	s.apiChecklistIdle(w, httptest.NewRequest(http.MethodPost, "/api/checklist/idle",
+		strings.NewReader(`{"conversation":"`+requestConversation+`","session":"sentinel","message":"32345678-1234-1234-1234-000000000001","codex":true,"span":"CALL Edit: main.go"}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("half-empty codex request: %d %s", w.Code, w.Body.String())
+	}
+
+	callWithLog := func(msg string) bool {
+		body := fmt.Sprintf(`{"conversation":%q,"session":"sentinel","message":%q,"codex":true,"span":"CALL Edit: main.go","checklist":[{"text":"Fix the hook","status":"active"}]}`, requestConversation, msg)
+		rec := httptest.NewRecorder()
+		s.apiChecklistIdle(rec, httptest.NewRequest(http.MethodPost, "/api/checklist/idle", strings.NewReader(body)))
+		var reply struct {
+			Block *bool `json:"block"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &reply) != nil || reply.Block == nil {
+			t.Fatalf("codex idle review: %d %s", rec.Code, rec.Body.String())
+		}
+		return *reply.Block
+	}
+
+	// Disabled holds without calling executor.
+	question.CheckCodexChecklist = false
+	if !callWithLog("32345678-1234-1234-1234-000000000010") || e.calls.Load() != 0 {
+		t.Fatalf("disabled codex did not hold without calling executor: calls=%d", e.calls.Load())
+	}
+
+	// Enabled reviews and honors verdict and threshold.
+	question.CheckCodexChecklist = true
+	e.verdict, e.failed = action.ChecklistVerdict{Current: true, Confidence: 0.8}, false
+	if callWithLog("32345678-1234-1234-1234-000000000011") || e.calls.Load() != 1 {
+		t.Fatalf("enabled current codex checklist was held: calls=%d", e.calls.Load())
+	}
+	e.verdict, e.failed = action.ChecklistVerdict{Current: false, Confidence: 0.9}, false
+	if !callWithLog("32345678-1234-1234-1234-000000000012") || e.calls.Load() != 2 {
+		t.Fatalf("enabled stale codex checklist was released: calls=%d", e.calls.Load())
+	}
+	e.failed = true
+	if !callWithLog("32345678-1234-1234-1234-000000000013") || e.calls.Load() != 3 {
+		t.Fatalf("errored codex checklist was released: calls=%d", e.calls.Load())
 	}
 }

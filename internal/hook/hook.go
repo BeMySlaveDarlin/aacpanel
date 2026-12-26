@@ -115,7 +115,7 @@ type handler struct {
 // does.
 var handlers = map[string]handler{
 	"task-context":        {Spec: Spec{Event: "SessionStart", Timeout: 3, Codex: true, Agy: true}, Answer: taskContext},
-	"turn":                {Spec: Spec{Event: "Stop", Timeout: 20}, Wait: turnWait, Answer: turn},
+	"turn":                {Spec: Spec{Event: "Stop", Timeout: 20, Codex: true, Agy: true}, Wait: turnWait, Answer: turn},
 	"artifact-copy":       {Spec: Spec{Event: "PostToolUse", Matcher: copyTool, Timeout: 10}, Wait: copyWait, Answer: copyPage},
 	"ask-hook":            {Spec: Spec{Event: "PreToolUse", Matcher: relayTool, Timeout: 5, Codex: true}, Wait: relayWait, Answer: relayQuestion},
 	"background-reminder": {Spec: Spec{Event: "Stop", Timeout: 5, State: true, Codex: true, Agy: true}, Answer: remindBackground},

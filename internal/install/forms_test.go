@@ -241,12 +241,12 @@ func TestTheExecutorsHookIsToldWhereverTheExecutorLies(t *testing.T) {
 // A hook of the executor that waits before it answers has a timeout past
 // the wait with a second to spare: claude kills a hook at its timeout, and
 // an answer lost at the timeout cannot reach the session.
-func TestTurnWiringIsClaudeOnlyAndHasNoScriptAlias(t *testing.T) {
+func TestTurnWiringIsCodexAndAgyAndHasNoScriptAlias(t *testing.T) {
 	for _, h := range kitHooks {
 		if h.Hook != "turn" {
 			continue
 		}
-		if h.Part != "relay" || h.Event != "Stop" || h.Codex || !h.owns("/opt/panel/bin/aacpanel-exec hook turn") || h.owns("/opt/panel/bin/aacpanel-exec hook ask-hook") {
+		if h.Part != "relay" || h.Event != "Stop" || !h.Codex || !h.Agy || !h.owns("/opt/panel/bin/aacpanel-exec hook turn") || h.owns("/opt/panel/bin/aacpanel-exec hook ask-hook") {
 			t.Fatalf("turn wiring: %+v", h)
 		}
 		return

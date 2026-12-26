@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -637,7 +638,12 @@ func TestAgyModelsRoutingAndGuardsPG(t *testing.T) {
 		t.Errorf("claim from outside agy: %d %q, want 409", w.Code, w.Body.String())
 	}
 
-	// apiTurn ignores agy sessions without calling the classifier.
+	// apiTurn classifies held agy sessions and ignores outside agy sessions.
+	if pool, err := sc.srv.db.Pool(); err == nil {
+		t.Cleanup(func() {
+			_, _ = pool.Exec(context.Background(), "DELETE FROM text_questions WHERE conversation=$1", agyConvWork)
+		})
+	}
 	turnReq := httptest.NewRequest(http.MethodPost, "/api/turn", strings.NewReader(
 		`{"conversation":"`+agyConvWork+`","session":"agy-22222222","message":"11111111-1111-4111-8111-111111111111","text":"Should I deploy this now?"}`))
 	tw := httptest.NewRecorder()
@@ -645,9 +651,24 @@ func TestAgyModelsRoutingAndGuardsPG(t *testing.T) {
 	if tw.Code != http.StatusOK || !strings.Contains(tw.Body.String(), `"block":false`) {
 		t.Fatalf("apiTurn for agy: %d %s", tw.Code, tw.Body.String())
 	}
+	var gotTurn action.Request
+	select {
+	case gotTurn = <-sc.fake.got:
+	default:
+	}
+	if gotTurn.Ask != action.AskQuestion || gotTurn.Target != "agy-22222222" || gotTurn.Conversation != agyConvWork {
+		t.Fatalf("apiTurn for held agy sent %+v", gotTurn)
+	}
+	outTurnReq := httptest.NewRequest(http.MethodPost, "/api/turn", strings.NewReader(
+		`{"conversation":"`+agyConvOutside+`","session":"agy-44444444","message":"22222222-2222-4222-8222-222222222222","text":"Should I deploy this now?"}`))
+	otw := httptest.NewRecorder()
+	sc.srv.apiTurn(otw, outTurnReq)
+	if otw.Code != http.StatusOK || !strings.Contains(otw.Body.String(), `"block":false`) {
+		t.Fatalf("apiTurn for outside agy: %d %s", otw.Code, otw.Body.String())
+	}
 	select {
 	case req := <-sc.fake.got:
-		t.Fatalf("apiTurn for agy contacted executor: %+v", req)
+		t.Fatalf("apiTurn for outside agy contacted executor: %+v", req)
 	default:
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -29,13 +30,29 @@ type SummarySpec struct {
 	ClaudeBin string `json:"claudeBin,omitempty"`
 	ConfigDir string `json:"configDir,omitempty"`
 	// ConfigOverride gives ConfigDir over the route of ClaudeBin, as Spec's.
-	ConfigOverride bool   `json:"configOverride,omitempty"`
-	CodexBin       string `json:"codexBin,omitempty"`
-	CodexHome      string `json:"codexHome,omitempty"`
-	AgyBin         string `json:"agyBin,omitempty"`
-	Prompt         string `json:"prompt"`
-	Model          string `json:"model,omitempty"`
-	Effort         string `json:"effort,omitempty"`
+	ConfigOverride bool          `json:"configOverride,omitempty"`
+	CodexBin       string        `json:"codexBin,omitempty"`
+	CodexHome      string        `json:"codexHome,omitempty"`
+	AgyBin         string        `json:"agyBin,omitempty"`
+	Prompt         string        `json:"prompt"`
+	SystemPrompt   string        `json:"systemPrompt,omitempty"`
+	Timeout        time.Duration `json:"timeout,omitempty"`
+	Model          string        `json:"model,omitempty"`
+	Effort         string        `json:"effort,omitempty"`
+}
+
+func specSystemPrompt(spec SummarySpec) string {
+	if spec.SystemPrompt != "" {
+		return spec.SystemPrompt
+	}
+	return summarySystemPrompt
+}
+
+func specTimeout(spec SummarySpec) time.Duration {
+	if spec.Timeout > 0 {
+		return spec.Timeout
+	}
+	return SummaryTimeout
 }
 
 type Summary struct {
@@ -61,12 +78,15 @@ type Summary struct {
 //     PreToolUse hook in the temporary --gemini_dir, plan mode, empty mcpServers,
 //     and rejection of every session/request_permission callback.
 func Summarize(ctx context.Context, spec SummarySpec) (Summary, error) {
-	if !strings.HasPrefix(spec.Dir, "/") || strings.TrimSpace(spec.Prompt) == "" {
-		return Summary{}, fmt.Errorf("a summary needs an absolute project directory and a prompt")
+	if strings.TrimSpace(spec.Prompt) == "" {
+		return Summary{}, fmt.Errorf("a summary needs a prompt")
 	}
 	agent := spec.Agent
 	if agent == "" {
 		agent = schema.AgentClaude
+	}
+	if agent == schema.AgentClaude && !strings.HasPrefix(spec.Dir, "/") {
+		return Summary{}, fmt.Errorf("a summary needs an absolute project directory and a prompt")
 	}
 	switch agent {
 	case schema.AgentClaude:
@@ -106,7 +126,7 @@ func summarizeClaude(ctx context.Context, spec SummarySpec) (Summary, error) {
 	host := hostcfg.Load()
 	env, _ := childEnv(os.Environ(), Params{Env: map[string]string{"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "4096"}}, host.Display, host.Lang, config)
 	env = signedWith(env, config, token, onToken)
-	ctx, cancel := context.WithTimeout(ctx, SummaryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, specTimeout(spec))
 	defer cancel()
 	args := []string{"-p", "--model", spec.Model}
 	if spec.Effort != "" {
@@ -117,7 +137,7 @@ func summarizeClaude(ctx context.Context, spec SummarySpec) (Summary, error) {
 		"--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
 		"--disable-slash-commands", "--settings", `{"disableAllHooks":true}`,
 		"--max-turns", "1", "--no-chrome",
-		"--system-prompt", summarySystemPrompt)
+		"--system-prompt", specSystemPrompt(spec))
 	cmd := exec.CommandContext(ctx, choice.Path, args...)
 	cmd.Dir, cmd.Env, cmd.Stdin = spec.Dir, env, strings.NewReader(spec.Prompt)
 	out, errs := summaryOutput{max: 64 << 10}, summaryOutput{max: 8 << 10}
@@ -168,18 +188,43 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 	if spec.CodexBin == "" || !filepath.IsAbs(spec.CodexHome) {
 		return Summary{}, fmt.Errorf("a codex summary needs the codex binary and an absolute codex home")
 	}
+	realAuth := filepath.Join(spec.CodexHome, "auth.json")
+	info, err := os.Stat(realAuth)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Summary{}, fmt.Errorf("codex home %s has no auth.json: sign in to codex first", spec.CodexHome)
+		}
+		return Summary{}, fmt.Errorf("cannot read auth.json in codex home %s: %w", spec.CodexHome, err)
+	}
+	if info.IsDir() {
+		return Summary{}, fmt.Errorf("codex home %s auth.json is a directory", spec.CodexHome)
+	}
 	tmpDir, err := os.MkdirTemp("", "aacp-summary-codex-*")
 	if err != nil {
 		return Summary{}, fmt.Errorf("could not prepare a temporary directory for codex: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
+	// Use a temporary CODEX_HOME holding only a symlink to the real auth.json
+	// so AGENTS.md and config.toml do not bloat every prompt while in-place
+	// token refreshes still land in the real file. os.RemoveAll unlinks the
+	// symlink without following it.
+	codexHome := filepath.Join(tmpDir, "codex-home")
+	workDir := filepath.Join(tmpDir, "work")
+	for _, dir := range []string{codexHome, workDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return Summary{}, fmt.Errorf("could not prepare temporary codex directory: %w", err)
+		}
+	}
+	if err := os.Symlink(realAuth, filepath.Join(codexHome, "auth.json")); err != nil {
+		return Summary{}, fmt.Errorf("could not link codex auth.json: %w", err)
+	}
 	outPath := filepath.Join(tmpDir, "reply.txt")
 
 	host := hostcfg.Load()
 	baseEnv, _ := childEnv(os.Environ(), Params{}, host.Display, host.Lang, "")
-	env := codexEnv(baseEnv, spec.CodexHome)
+	env := codexEnv(baseEnv, codexHome)
 
-	ctx, cancel := context.WithTimeout(ctx, SummaryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, specTimeout(spec))
 	defer cancel()
 	args := []string{
 		"exec", "--ephemeral", "--ignore-user-config", "--ignore-rules",
@@ -187,7 +232,7 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 		"-c", `web_search="disabled"`,
 		"-c", `mcp_servers={}`,
 		"-c", `approval_policy="never"`,
-		"-C", tmpDir, "-o", outPath,
+		"-C", workDir, "-o", outPath,
 	}
 	for _, feat := range codexSummaryDisabledFeatures {
 		args = append(args, "--disable", feat)
@@ -200,8 +245,8 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 	}
 	args = append(args, "-")
 	cmd := exec.CommandContext(ctx, spec.CodexBin, args...)
-	cmd.Dir, cmd.Env = tmpDir, env
-	cmd.Stdin = strings.NewReader(summarySystemPrompt + "\n\n" + spec.Prompt)
+	cmd.Dir, cmd.Env = workDir, env
+	cmd.Stdin = strings.NewReader(specSystemPrompt(spec) + "\n\n" + spec.Prompt)
 	out, errs := summaryOutput{max: 64 << 10}, summaryOutput{max: 8 << 10}
 	cmd.Stdout, cmd.Stderr = &out, &errs
 	cmd.WaitDelay = time.Second
@@ -236,7 +281,7 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 
 const agySummaryAgentName = "summary"
 
-const agySummaryAgentMD = `---
+const agySummaryAgentHeader = `---
 name: summary
 description: Stand-up summary writer with no tools
 tools: []
@@ -247,7 +292,7 @@ inheritMcp: false
 ---
 # System Prompt
 
-` + summarySystemPrompt + "\n"
+`
 
 const agySummarySettingsJSON = `{
   "permissions": {
@@ -283,7 +328,7 @@ const agySummaryHooksJSON = `{
 }
 `
 
-func prepareAgySummaryHome(homeDir string) error {
+func prepareAgySummaryHome(homeDir, systemPrompt string) error {
 	agentDir := filepath.Join(homeDir, "config", "agents")
 	settingsDir := filepath.Join(homeDir, "antigravity-cli")
 	for _, dir := range []string{agentDir, settingsDir} {
@@ -291,7 +336,8 @@ func prepareAgySummaryHome(homeDir string) error {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(agentDir, agySummaryAgentName+".md"), []byte(agySummaryAgentMD), 0o600); err != nil {
+	agentMD := agySummaryAgentHeader + systemPrompt + "\n"
+	if err := os.WriteFile(filepath.Join(agentDir, agySummaryAgentName+".md"), []byte(agentMD), 0o600); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(homeDir, "config", "hooks.json"), []byte(agySummaryHooksJSON), 0o600); err != nil {
@@ -312,14 +358,15 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 	defer os.RemoveAll(tmpDir)
 	homeDir := filepath.Join(tmpDir, "home")
 	workDir := filepath.Join(tmpDir, "work")
-	if err := prepareAgySummaryHome(homeDir); err != nil {
+	sysPrompt := specSystemPrompt(spec)
+	if err := prepareAgySummaryHome(homeDir, sysPrompt); err != nil {
 		return Summary{}, fmt.Errorf("could not configure temporary agy summary home: %w", err)
 	}
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return Summary{}, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, SummaryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, specTimeout(spec))
 	defer cancel()
 	args := append(AgyArgs(homeDir), "--agent", agySummaryAgentName, "--include-default-customizations=false")
 	cmd := exec.CommandContext(ctx, program, args...)
@@ -437,6 +484,14 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 			return Summary{}, fmt.Errorf("agy acp could not set model %q: %w", base, err)
 		}
 		if len(next) > 0 {
+			for _, o := range next {
+				if o.ID == "model" && o.CurrentValue != "" {
+					if gotBase, _ := agy.SplitModelID(o.CurrentValue); gotBase != base {
+						return Summary{}, fmt.Errorf("agy acp selected model %q instead of %q", gotBase, base)
+					}
+					break
+				}
+			}
 			opts = next
 		}
 		usedModel = base
@@ -454,7 +509,7 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 		}
 	}
 	if _, err := client.Prompt(ctx, sess.SessionID, []agy.ContentBlock{
-		{Type: "text", Text: summarySystemPrompt + "\n\n" + spec.Prompt},
+		{Type: "text", Text: spec.Prompt},
 	}); err != nil {
 		if ctx.Err() != nil {
 			return Summary{}, fmt.Errorf("the summary timed out or was cancelled: %w", ctx.Err())

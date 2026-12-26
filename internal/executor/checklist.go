@@ -2,10 +2,12 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
 	"aacpanel/internal/action"
+	formquestion "aacpanel/internal/question"
 	"aacpanel/internal/stream"
 )
 
@@ -13,21 +15,27 @@ func (e *Executor) ChecklistCurrent(ctx context.Context, target, conversation st
 	if err := (action.Request{Ask: action.AskChecklist, Target: target, Conversation: conversation, Checklist: &input}).Validate(); err != nil {
 		return action.ChecklistVerdict{}, err
 	}
-	if sum, err := e.agySession(target); err != nil {
+	agent, home, dir, matched, err := e.checkTarget(target, conversation)
+	if err != nil {
 		return action.ChecklistVerdict{}, err
-	} else if sum != nil {
-		if sum.SessionID != conversation {
-			return action.ChecklistVerdict{}, errors.New("the session runs another conversation")
-		}
-		return action.ChecklistVerdict{Current: false, Confidence: 1}, nil
 	}
-	if ts, err := e.agyTmuxSession(target); err != nil {
-		return action.ChecklistVerdict{}, err
-	} else if ts != nil {
-		if ts.SessionID != conversation {
-			return action.ChecklistVerdict{}, errors.New("the session runs another conversation")
+	if matched {
+		if !formquestion.ChecklistCheckEnabled(agent) {
+			return action.ChecklistVerdict{Current: false, Confidence: 1}, nil
 		}
-		return action.ChecklistVerdict{Current: false, Confidence: 1}, nil
+		body, err := json.Marshal(input)
+		if err != nil {
+			return action.ChecklistVerdict{}, err
+		}
+		spec, err := checkSpec(agent, home, dir, string(body), stream.ChecklistPrompt(), true)
+		if err != nil {
+			return action.ChecklistVerdict{}, err
+		}
+		rep, err := e.runOneShot(ctx, "reviewing checklist", spec)
+		if err != nil {
+			return action.ChecklistVerdict{}, err
+		}
+		return stream.ParseChecklistReply(rep.Text)
 	}
 	s, err := findOneLiveSession(target)
 	if err != nil {
