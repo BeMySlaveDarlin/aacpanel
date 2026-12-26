@@ -150,7 +150,7 @@ func (s *Server) hostSnapshot(ctx context.Context) ([]byte, error) {
 	// The account is a layer too: a project that repeats what its account
 	// says is not setting anything of its own.
 	s.fillMap(list)
-	tree := profileMap(list, s.home)
+	tree := profileMapFor(list, s.home, s.defaultAgent())
 	if len(tree) == 0 {
 		return payload, nil
 	}
@@ -270,11 +270,23 @@ func spliceField(payload []byte, key string, value any) ([]byte, error) {
 }
 
 func profileMap(list []store.Profile, home string) []profileNode {
+	return profileMapFor(list, home, schema.AgentClaude)
+}
+
+func profileMapFor(list []store.Profile, home, fallbackAgent string) []profileNode {
 	order := make([]store.Profile, len(list))
 	copy(order, list)
 	sort.SliceStable(order, func(i, j int) bool {
 		return order[i].Prefix == "" && order[j].Prefix != ""
 	})
+
+	hasDefaultConfig := false
+	for _, profile := range order {
+		if contours.IsDefaultConfig(profile.ConfigDir, home) {
+			hasDefaultConfig = true
+			break
+		}
+	}
 
 	out := make([]profileNode, 0, len(order))
 	for _, profile := range order {
@@ -294,7 +306,7 @@ func profileMap(list []store.Profile, home string) []profileNode {
 					Session:       sessionNameOf(p),
 					Line:          p.Line,
 					Own:           ownValues(baseEff, p.Effective),
-					Agent:         agentOf(p.Effective),
+					Agent:         agentOf(p.Effective, fallbackAgent),
 					CodexOff:      codexOff(profile, group, p),
 					ClaudeOff:     claudeOff(profile, group, p),
 					AgyOff:        agyOff(profile, group, p),
@@ -314,7 +326,9 @@ func profileMap(list []store.Profile, home string) []profileNode {
 			accounts = append(accounts, accountNode{ID: a.ID, Agent: a.Agent, Name: a.Name, Sort: a.Sort, Auth: a.Auth})
 		}
 		out = append(out, profileNode{ID: profile.ID, Profile: profile.Name,
-			Default: contours.IsDefaultConfig(profile.ConfigDir, home), CodexHome: profile.CodexHome, Groups: groups,
+			Default: contours.IsDefaultConfig(profile.ConfigDir, home) ||
+				(!hasDefaultConfig && cleanDir(profile.ConfigDir) == "" && profile.Name == contours.Personal),
+			CodexHome: profile.CodexHome, Groups: groups,
 			Accounts: accounts})
 	}
 	return out
@@ -382,19 +396,18 @@ func codexOff(profile store.Profile, group store.ProfileGroup, p store.ProfilePr
 		"the contour — bind one", profile.Name)
 }
 
-// agentOf is the agent the effective values of a project start: codex or agy
-// where they say so, and claude for anything else, as the executor reads the
-// launch.
-func agentOf(values []schema.Value) string {
+// agentOf is the agent the effective values of a project start: claude, codex
+// or agy where they say so, and fallback (claude if empty) for anything else.
+func agentOf(values []schema.Value, fallback string) string {
 	for _, v := range values {
 		if v.Key == "agent" {
-			if v.Value == schema.AgentCodex {
-				return schema.AgentCodex
-			}
-			if v.Value == schema.AgentAgy {
-				return schema.AgentAgy
+			if v.Value == schema.AgentClaude || v.Value == schema.AgentCodex || v.Value == schema.AgentAgy {
+				return v.Value.(string)
 			}
 		}
+	}
+	if fallback != "" {
+		return fallback
 	}
 	return schema.AgentClaude
 }
@@ -578,13 +591,19 @@ func (s *Server) launchOf(ctx context.Context, found mapProject) (*action.Projec
 	if err != nil {
 		return nil, fmt.Errorf("project %q cannot be opened: %w", found.project.Name, err)
 	}
+	agent := action.LaunchAgentOr(launch, s.defaultAgent())
+	if action.LaunchAgent(launch) != agent {
+		if launch, err = withAgent(launch, agent); err != nil {
+			return nil, fmt.Errorf("project %q cannot be opened: %w", found.project.Name, err)
+		}
+	}
 	want := &action.Project{
 		Path:      dir,
 		Session:   sessionNameOf(found.project),
 		Launch:    launch,
 		ClaudeBin: found.profile.ClaudeBin,
 	}
-	if err := s.startOn(ctx, want, found, action.LaunchAgent(launch)); err != nil {
+	if err := s.startOn(ctx, want, found, agent); err != nil {
 		return nil, err
 	}
 	return want, nil
@@ -682,17 +701,34 @@ func (s *Server) serves(agent string) error {
 	return nil
 }
 
+// defaultAgent is the agent started when neither the map nor the request names
+// one: the first served agent in AACP_AGENTS order, or claude when the
+// snapshot names none.
+func (s *Server) defaultAgent() string {
+	if s.host != nil {
+		if agents, named := s.host.Agents(); named {
+			for _, a := range agents {
+				if a == schema.AgentClaude || a == schema.AgentCodex || a == schema.AgentAgy {
+					return a
+				}
+			}
+		}
+	}
+	return schema.AgentClaude
+}
+
 // startOf is the agent a session.open or a resume of a conversation starts:
-// the one New asks for, else the one the project's launch says — claude's for
-// a resume — and claude for a session the map does not hold.
-func startOf(agent string, want *action.Project) string {
+// the one the call asks for, else the one the project's launch says, else the
+// host's defaultAgent.
+func (s *Server) startOf(agent string, want *action.Project) string {
 	if agent != "" {
 		return agent
 	}
+	fallback := s.defaultAgent()
 	if want != nil {
-		return action.LaunchAgent(want.Launch)
+		return action.LaunchAgentOr(want.Launch, fallback)
 	}
-	return schema.AgentClaude
+	return fallback
 }
 
 // wokenOn puts a conversation the panel put to sleep back on the home it ran

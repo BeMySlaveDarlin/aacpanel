@@ -5,7 +5,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { agentKey } from "./agent.js";
-import { contourOf } from "./contour.js";
+import { PERSONAL, contourOf } from "./contour.js";
 import { plural } from "./format.js";
 
 // The agents an account signs in, in the order the screens list them.
@@ -76,12 +76,19 @@ export function accountRows(profiles) {
 const OWN_LIMITS = { claude: (c) => c, codex: (c) => c.codex, agy: (c) => c.gemini };
 
 // ownRows are the subscriptions of the personal contour — the one the
-// snapshot's map marks default — an agent each, where the snapshot has
-// windows of it, with the live sessions of the agent on the contour's own
-// homes. The personal contour holds no accounts: its claude and codex sign in
-// in their own homes and agy on the host, so nothing of a row is the map's.
-export function ownRows(snapshot) {
-    const entry = ((snapshot && snapshot.profileMap) || []).find((p) => p.default);
+// snapshot's map marks default, or when profiles carry no ~/.claude directory
+// the contour named personal without a configDir — an agent each, where the
+// snapshot has windows of it, with the live sessions of the agent on the
+// contour's own homes. The personal contour holds no accounts: its claude and
+// codex sign in in their own homes and agy on the host, so nothing of a row
+// is the map's.
+export function ownRows(snapshot, profiles) {
+    let entry = ((snapshot && snapshot.profileMap) || []).find((p) => p.default);
+    if (!entry && Array.isArray(profiles)) {
+        const hasClaudeHome = profiles.some((p) => p.configDir && p.configDir.replace(/\/+$/, "").endsWith("/.claude"));
+        const own = !hasClaudeHome ? profiles.find((p) => !p.configDir && p.name === PERSONAL) : null;
+        if (own) entry = { id: own.id, profile: own.name };
+    }
     const c = entry ? contourOf(snapshot.limits, entry.profile, entry.id) : null;
     if (!c) return [];
     const sessions = snapshot.sessions || [];
@@ -89,7 +96,8 @@ export function ownRows(snapshot) {
         agent,
         name: entry.profile,
         limits: OWN_LIMITS[agent](c) || null,
-        live: sessions.filter((s) => s.contour === entry.id && !s.accountId && agentKey(s) === agent),
+        live: sessions.filter((s) => (s.contour === entry.id || (!s.contour && s.profile === entry.profile))
+            && !s.accountId && agentKey(s) === agent),
     })).filter((row) => windowsOf(row.limits).length > 0);
 }
 

@@ -440,7 +440,12 @@ func projects() ([]project, error) {
 	if err != nil {
 		return nil, fmt.Errorf("home directory: %w", err)
 	}
-	return []project{homeProject(home, homeSessionName())}, nil
+	p := homeProject(home, homeSessionName())
+	if agent := registry.DefaultAgent(); agent != schema.AgentClaude {
+		p.Launch = []byte(fmt.Sprintf(`{"agent":%q}`, agent))
+		p.Contour = registry.Personal
+	}
+	return []project{p}, nil
 }
 
 func homeProject(home, name string) project {

@@ -1349,11 +1349,15 @@ export const ACTIONS = {
     },
     "project.move": {
         title: (target, params) => `Move project "${params.name}"?`,
-        effect: (params) => `Move from "${params.from}" to "${params.to}": Claude conversation history, subagents, project memory, `
+        effect: (params) => (params.history === false
+            ? `Move the map entry from "${params.from}" to "${params.to}". Conversations stay with their accounts and homes: `
+                + "Claude history moves only between contours that both have a Claude directory. "
+                + "Close all live sessions of this project in every contour first; new sessions use the destination account."
+            : `Move from "${params.from}" to "${params.to}": Claude conversation history, subagents, project memory, `
             + "file history and session files, including tasks, todos and session-keyed plans. "
             + "Close all live sessions of this project in every contour first. A differing file at the destination refuses the move. "
             + "The map changes with the files; new sessions use the destination account. A host directory router must already point there. "
-            + "Codex threads are not moved. Shared prompt history, paste cache and plans without session IDs stay put.",
+            + "Codex and Gemini sessions stay in their homes. Shared prompt history, paste cache and plans without session IDs stay put."),
         done: (target, params) => `Project "${params.name}" moved`,
         ok: "Move project",
     },

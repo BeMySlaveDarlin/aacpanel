@@ -688,7 +688,7 @@ function OutsidePanel({ name, live, exec, snapshot, cwd, closing, restarting, ca
                                      keep=${keep} onDone=${onDone} onLook=${onLook} />
                 </ul>
             </section>
-            ${agy && html`
+            ${agy && !live.home && html`
                 <section class="toolsec toolend">
                     <ul class="mcplist toollist">
                         <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_OUTSIDE_CLOSE}

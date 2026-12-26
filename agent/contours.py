@@ -714,16 +714,28 @@ def _codex_home_of(name):
     return None
 
 
+def _agy_home_of(name):
+    """Returns the agy home of a contour: the listed one when its directory exists,
+    else the first agy account home of that contour, or None."""
+    for contour, d in listed_agy_homes():
+        if contour == name:
+            return d if os.path.isdir(d) else None
+    for contour, d in account_homes("agy"):
+        if contour == name:
+            return d
+    return None
+
+
 def described():
     """Returns the profiles with the state of their authorization and hooks.
 
-    A claude contour carries the codex home New offers codex by. A contour of
-    codex no claude contour carries stands alone, with its home and nothing of
-    claude's, under the name the installer gives it on the map: every one on
-    a host that does not serve claude, and on one that does a home no claude
-    account pairs with, and a working contour whose name no claude contour
-    bears, by the home of its first codex account. The first home of a name
-    stands for it, as the executor pairs them.
+    A claude contour carries the codex and agy homes New offers them by. A
+    contour of codex or agy no claude contour carries stands alone, with its
+    home and nothing of claude's, under the name the installer gives it on the
+    map: every one on a host that does not serve claude, and on one that does
+    a home no claude account pairs with, and a working contour whose name no
+    claude contour bears, by the home of its first account. The first home of
+    a name stands for it, as the executor pairs them.
     """
     out = _claude_described() if served("claude") else []
     named = {row["name"] for row in out}
@@ -731,7 +743,16 @@ def described():
         if contour in named or not os.path.isdir(d):
             continue
         named.add(contour)
-        out.append({"name": contour, "codexHome": d})
+        row = {"name": contour, "codexHome": d}
+        agy = _agy_home_of(contour)
+        if agy is not None:
+            row["agyHome"] = agy
+        out.append(row)
+    for contour, d in agy_homes():
+        if contour in named or not os.path.isdir(d):
+            continue
+        named.add(contour)
+        out.append({"name": contour, "agyHome": d})
     return out
 
 
@@ -767,6 +788,9 @@ def _claude_described():
         codex = _codex_home_of(name)
         if codex is not None:
             row["codexHome"] = codex
+        agy = _agy_home_of(name)
+        if agy is not None:
+            row["agyHome"] = agy
         out.append(row)
     return out
 

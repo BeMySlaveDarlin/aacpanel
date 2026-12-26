@@ -1040,15 +1040,22 @@ func resumedOn(r Request) error {
 // LaunchAgent is the agent a launch starts: codex or agy where it says so, and
 // claude for anything else.
 func LaunchAgent(launch []byte) string {
+	return LaunchAgentOr(launch, "claude")
+}
+
+// LaunchAgentOr is the agent a launch starts: the one it explicitly names
+// (claude, codex or agy), or fallback when launch leaves it unset (claude if
+// fallback is empty).
+func LaunchAgentOr(launch []byte, fallback string) string {
 	var l struct {
 		Agent string `json:"agent"`
 	}
 	_ = json.Unmarshal(launch, &l)
-	if l.Agent == ResumeCodex {
-		return ResumeCodex
+	if l.Agent == "claude" || l.Agent == ResumeCodex || l.Agent == ResumeAgy {
+		return l.Agent
 	}
-	if l.Agent == ResumeAgy {
-		return ResumeAgy
+	if fallback != "" {
+		return fallback
 	}
 	return "claude"
 }

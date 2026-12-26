@@ -803,6 +803,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			}
 		} else if agyResume {
 			agent = schema.AgentAgy
+		} else {
+			agent = schema.AgentClaude
 		}
 		dir, err := openDir(req.Kind, body.Params)
 		if err != nil {
@@ -879,7 +881,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			want, found, err = s.launchProject(r.Context(), body.Params, origin.cwd, req.Target)
 		}
 		if err == nil {
-			err = s.serves(startOf(agent, want))
+			err = s.serves(s.startOf(agent, want))
 		}
 		if err == nil && agyResume {
 			want, err = s.agyResumeBinding(r.Context(), &req, body.Params, origin, waking, want, found)
@@ -944,7 +946,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 				}
 			}
 			if req.Kind == action.SessionOpen {
-				err = pickAccount(want, found, body.Params, params)
+				err = s.pickAccount(want, found, body.Params, params)
 			} else if !agyResume && body.Params["account"] != nil {
 				err = errors.New("an account is picked for a new session alone: a conversation resumed goes on on " +
 					"the account the map binds")
@@ -959,7 +961,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 					return
 				}
 			}
-			if err := helperStart(want, body.Params, params); err != nil {
+			if err := s.helperStart(want, body.Params, params); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -969,11 +971,11 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 			if want.Codex != nil {
 				params["codex"] = want.Codex
 			}
-		} else if req.Kind == action.SessionOpen && agent == schema.AgentCodex {
+		} else if req.Kind == action.SessionOpen && s.startOf(agent, nil) == schema.AgentCodex {
 			http.Error(w, "codex starts only in a project of the map: its daemon is the one of the project's contour, "+
 				"and a session the map does not hold has no contour to take it from", http.StatusBadRequest)
 			return
-		} else if req.Kind == action.SessionOpen && agent == schema.AgentAgy {
+		} else if req.Kind == action.SessionOpen && s.startOf(agent, nil) == schema.AgentAgy {
 			http.Error(w, "Gemini starts only in a project of the map: its home is the one of the project's contour, "+
 				"and a session the map does not hold has no contour to take it from", http.StatusBadRequest)
 			return

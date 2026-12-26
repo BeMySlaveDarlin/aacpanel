@@ -475,6 +475,9 @@ func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (
 			if req.Sleeping {
 				return "", fmt.Errorf("Codex threads do not sleep")
 			}
+			if err := e.checkCloseHome(th.Link.Directory(th.ID), th.Name, th.Link.Title(th.ID), isHelperID(th.ID), isSupersededCodex(th)); err != nil {
+				return "", err
+			}
 			return e.codexClose(ctx, th)
 		}
 	}
@@ -484,6 +487,9 @@ func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (
 	if sum, ok := agy.ByConversation(conv); ok {
 		if req.Target != "" && req.Target != sum.Name {
 			return "", fmt.Errorf("conversation %s runs in session %s, not %s", conv, sum.Name, req.Target)
+		}
+		if err := e.checkCloseHome(sum.CWD, sum.Name, "", isHelperID(sum.SessionID), isSupersededProcess(sum.SessionID, agyPID(sum))); err != nil {
+			return "", err
 		}
 		if req.Kind == action.SessionKill {
 			return e.agyKill(ctx, sum)
@@ -500,6 +506,9 @@ func (e *Executor) stopByConversation(ctx context.Context, req action.Request) (
 		}
 		if req.Target != "" && req.Target != ts.Name {
 			return "", fmt.Errorf("conversation %s runs in session %s, not %s", conv, ts.Name, req.Target)
+		}
+		if err := e.checkCloseHome(ts.CWD, ts.Name, "", isHelperAgyTmux(ts), isSupersededProcess(ts.SessionID, ts.PID)); err != nil {
+			return "", err
 		}
 		if req.Kind == action.SessionKill {
 			return e.killAgyTmux(ctx, ts)
@@ -550,7 +559,7 @@ func (e *Executor) stopLiveClaude(ctx context.Context, req action.Request, s liv
 	if req.Target != "" && req.Target != s.Name {
 		return "", fmt.Errorf("conversation %s runs in session %s, not %s", req.Conversation, s.Name, req.Target)
 	}
-	proc, err := lookupAgentPID(s.PID, s.Name)
+	proc, err := e.lookupAgentPID(s.PID, s.Name, s.SessionID)
 	if err != nil {
 		return "", err
 	}
@@ -720,7 +729,7 @@ func (e *Executor) locateConvertSource(ctx context.Context, req action.Request, 
 	if targetAgent == schema.AgentClaude {
 		return convertSource{}, fmt.Errorf("session %s already runs %s", req.Target, schema.AgentClaude)
 	}
-	proc, err := lookupAgent(req.Target)
+	proc, err := e.lookupAgent(req.Target)
 	if err != nil {
 		return convertSource{}, err
 	}

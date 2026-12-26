@@ -197,8 +197,14 @@ func (e *Executor) agyAction(ctx context.Context, sum agy.Summary, req action.Re
 	case action.SessionFreeze, action.SessionThaw:
 		return e.agySleep(ctx, sum, req.Conversation, req.Kind == action.SessionFreeze)
 	case action.SessionClose:
+		if err := e.checkCloseHome(sum.CWD, sum.Name, "", isHelperID(sum.SessionID), isSupersededProcess(sum.SessionID, agyPID(sum))); err != nil {
+			return "", err
+		}
 		return e.agyClose(ctx, sum, req.Conversation, req.Sleeping, req.Caller)
 	case action.SessionKill:
+		if err := e.checkCloseHome(sum.CWD, sum.Name, "", isHelperID(sum.SessionID), isSupersededProcess(sum.SessionID, agyPID(sum))); err != nil {
+			return "", err
+		}
 		return e.agyKill(ctx, sum)
 	case action.SessionRestart:
 		detail, _, err := e.agyRestart(ctx, sum, req)

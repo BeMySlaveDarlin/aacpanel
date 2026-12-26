@@ -250,6 +250,29 @@ def children_of(parent_sid, live=None):
     return out
 
 
+def helper_identities():
+    """Returns (keys, session_ids) of every session_open ownership record."""
+    keys, sids = set(), set()
+    for records in _records_by_parent().values():
+        for rec in records:
+            if rec["key"]:
+                keys.add(rec["key"])
+            if rec["sessionId"]:
+                sids.add(rec["sessionId"])
+    return keys, sids
+
+
+def is_helper(row, keys, sids):
+    """Reports whether a live session row matches a session_open ownership record."""
+    okey = row.get("openedKey") or ""
+    sid = row.get("sessionId") or ""
+    if okey and okey in keys:
+        return True
+    if sid and (sid in keys or (not okey and sid in sids)):
+        return True
+    return False
+
+
 def merge_agents(native, children):
     """Merges live session_open children with native subagents.
 

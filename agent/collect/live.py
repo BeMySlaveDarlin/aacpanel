@@ -37,10 +37,18 @@ def main_of_home(sessions, main):
     with none under that name they all keep the mark, as a lone one does.
     """
     homes = [s for s in sessions if s.get("home")]
-    if len(homes) < 2 or not any((s.get("session") or "").lower() == main for s in homes):
+    if len(homes) < 2:
+        return
+
+    def is_main(s):
+        if (s.get("session") or "").lower() == main:
+            return True
+        return s.get("agent") == "codex" and (s.get("title") or "").lower() == main
+
+    if not any(is_main(s) for s in homes):
         return
     for s in homes:
-        s["home"] = (s.get("session") or "").lower() == main
+        s["home"] = is_main(s)
 
 
 def claude_config_dirs():
@@ -498,7 +506,6 @@ def _collect_sessions():
             s["permission"] = permission
         s.pop("transcript", None)
     agent.SESSION_STATE.forget(seen_transcripts)
-    main_of_home(data.get("sessions", []), home_session_name())
     # A codex thread has none of what the rows above are filled with: no file
     # of a claude session, no transcript of claude, and a checklist kept by
     # its thread rather than by a place. A codex no executor follows and no
@@ -513,6 +520,22 @@ def _collect_sessions():
     data["sessions"].extend(agy_rows)
     data["sessions"].extend(data.pop("agy", None) or [])
     ctx.sweep_caches()
+    # Mark Codex and Gemini sessions running directly in ~ as home candidates,
+    # exclude session_open helpers across all agents, then break ties by
+    # AACP_HOME_SESSION across all agents together.
+    home_dir = os.path.normpath(os.path.expanduser("~"))
+    helper_keys, helper_sids = opened.helper_identities()
+    for s in data["sessions"]:
+        if s.get("agent") in ("codex", "agy"):
+            cwd = (s.get("cwd") or "").strip()
+            if cwd and os.path.normpath(cwd) == home_dir:
+                s["home"] = True
+        if s.get("home") and opened.is_helper(s, helper_keys, helper_sids):
+            if s.get("agent") in ("codex", "agy"):
+                s.pop("home", None)
+            else:
+                s["home"] = False
+    main_of_home(data["sessions"], home_session_name())
     # The service finds the project of a session by its directory and does
     # not see the disk. A worktree kept beside its repository may lie under a
     # directory the walk of the projects stops at, so the repository a session

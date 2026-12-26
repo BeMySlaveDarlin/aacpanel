@@ -95,7 +95,7 @@ func (e *Executor) projectMove(ctx context.Context, req action.Request) (string,
 	if err := move.Apply(ctx, quiet); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Claude history of %s moved from %s to %s; Codex threads stay in their account", req.Target, registry.ContourOf(m.From), registry.ContourOf(m.To)), nil
+	return fmt.Sprintf("Claude history of %s moved from %s to %s; Codex and Gemini sessions stay in their homes", req.Target, registry.ContourOf(m.From), registry.ContourOf(m.To)), nil
 }
 
 func belongsToProject(cwd, project string) bool {
@@ -159,7 +159,7 @@ func projectQuiet(project string) error {
 				continue
 			}
 			pid := live.PID
-			if live.Agent == "codex" {
+			if live.Agent == "codex" || (live.Agent == "agy" && pid <= 0) {
 				pid = live.Holder
 			}
 			start, alive := procStart(pid)

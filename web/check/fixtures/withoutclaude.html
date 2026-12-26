@@ -1,0 +1,166 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div id="root"></div>
+<script type="module">
+// Covers hosts without Claude across five UI paths:
+// 1. ownRows / Accounts when personal has no Claude configDir (with and without profileMap entry).
+// 2. NewContour listing unpaired Codex/Gemini homes and posting configDir: "".
+// 3. ProjectTransfer help text when either side has no Claude configDir.
+// 4. HomeButton opening a live Codex/Agy home session instead of starting a duplicate.
+// 5. CodexSections, AgySections, and DesktopSessionPanel hiding Close on home sessions.
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { ownRows, setLayout } from "/src/accounts.js";
+import { NewContour } from "/src/screens/profiles/newcontour.js";
+import { ProjectTransfer } from "/src/screens/profiles/transfer.js";
+import { HomeButton } from "/src/ui/home.js";
+import { CodexSections } from "/src/screens/chat/codex.js";
+import { AgySections } from "/src/screens/chat/agy.js";
+import { DesktopSessionPanel } from "/src/screens/chat/sessiondesk.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const now = Math.floor(Date.now() / 1000);
+const win = (pct) => ({ pct, resetsAt: now + 3600 });
+const sent = [];
+const exec = { available: true, kinds: ["profile.add", "project.move", "session.open", "session.close", "session.restart", "session.reset", "session.stop"] };
+window.fetch = counted(async (url, init) => {
+    const u = String(url);
+    const method = (init && init.method) || "GET";
+    const body = init && init.body ? JSON.parse(init.body) : null;
+    if (u === "/api/exec" && method === "GET") {
+        return new Response(JSON.stringify(exec), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    if (method !== "GET") sent.push({ method, url: u, body });
+    return new Response(JSON.stringify({ ok: true, profiles: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+});
+
+const root = document.getElementById("root");
+const wrap = (node) => h(ToastHost, null, h(GateHost, null, node));
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = document) => Array.from(scope.querySelectorAll(sel));
+const labelsOf = (scope) => all("button, .toollabel", scope).map(text);
+const hasClose = (scope) => labelsOf(scope).some((t) => t.includes("Close the session") || t === "Close");
+
+window.done = (async () => {
+    const out = {};
+
+    // 1. ownRows without ~/.claude: both when personal is in profileMap (default: true)
+    // and when personal has no projects so it is only present in /api/profiles.
+    const snapMapped = {
+        profileMap: [{ id: 1, profile: "work", groups: [] }, { id: 2, profile: "personal", default: true, groups: [] }],
+        limits: { contours: [{ profile: "personal", contour: 2, codex: { fiveHour: win(25) }, gemini: { fiveHour: win(10) } }] },
+        sessions: [
+            { session: "cx-1", agent: "codex", contour: 2 },
+            { session: "ag-1", agent: "agy", profile: "personal" },
+        ],
+    };
+    out.ownMapped = ownRows(snapMapped).map((r) => ({ agent: r.agent, name: r.name, live: r.live.length }));
+
+    const snapNoMap = {
+        profileMap: [{ id: 1, profile: "work", groups: [] }],
+        limits: { contours: [{ profile: "personal", codex: { fiveHour: win(40) }, gemini: { fiveHour: win(20) } }] },
+        sessions: [
+            { session: "cx-1", agent: "codex", profile: "personal" },
+            { session: "ag-1", agent: "agy", profile: "personal" },
+        ],
+    };
+    const apiProfiles = [
+        { id: 1, name: "work", configDir: "" },
+        { id: 2, name: "personal", configDir: "" },
+    ];
+    out.ownFallback = ownRows(snapNoMap, apiProfiles).map((r) => ({ agent: r.agent, name: r.name, live: r.live.length }));
+
+    // 2. NewContour with unpaired Codex and Gemini homes.
+    setLayout({ host: { layout: 1 } });
+    const unmapped = [
+        { name: "side", configDir: "", codexHome: "/home/u/.codex-side" },
+        { name: "gem", configDir: "", agyHome: "/home/u/.gemini-gem" },
+    ];
+    render(wrap(html`<${NewContour} profiles=${apiProfiles} accounts=${unmapped} onClose=${() => {}} onDone=${() => {}} onManual=${() => {}} onAccounts=${() => {}} />`), root);
+    await quiet();
+    out.newContour = all(".pzaccount", root).map((b) => text(b));
+    all(".pzaccount", root)[1].click();
+    await quiet();
+    const confirmBtn = document.querySelector('.sheet.on[aria-label="action confirmation"] .btn.primary');
+    out.newContourConfirm = Boolean(confirmBtn);
+    if (confirmBtn) {
+        confirmBtn.click();
+        await quiet();
+    }
+    out.newContourSent = sent.slice();
+
+    // 3. ProjectTransfer help text.
+    const renderHelp = async (key, contour, profiles) => {
+        render(wrap(html`<${ProjectTransfer} key=${key} project=${{ id: 5, name: "shop" }} contour=${contour} profiles=${profiles} dirty=${false} onDone=${() => {}} onClose=${() => {}} />`), root);
+        await quiet();
+        return text(root.querySelector(".pffield .pfhelp"));
+    };
+    const cNoDir = { id: 1, name: "alpha", configDir: "" };
+    const cClaude = { id: 2, name: "beta", configDir: "/home/u/.claude" };
+    const gA = { id: 11, name: "G", groups: [{ id: 101, name: "g" }], configDir: "" };
+    const gC = { id: 22, name: "C", groups: [{ id: 202, name: "g" }], configDir: "/home/u/.claude-work" };
+    out.transferEmptySource = await renderHelp("empty", cNoDir, [cNoDir, gC]);
+    out.transferBothClaude = await renderHelp("both", cClaude, [cClaude, gC]);
+    out.transferMixedUnpicked = await renderHelp("mixed", cClaude, [cClaude, gA]);
+
+    // Pick empty destination in select.
+    const sel = root.querySelector('select[aria-label="destination contour and group"]');
+    sel.value = "101";
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+    await quiet();
+    out.transferEmptyDest = text(root.querySelector(".pffield .pfhelp"));
+
+    // 4. HomeButton opens live Codex/Agy home session without opening a duplicate,
+    // and stays idle when only a non-home helper exists.
+    const opened = [];
+    const beforeHome = sent.length;
+    const homeSnap = {
+        host: { home: "/home/u" },
+        profileMap: [{ id: 2, profile: "personal", default: true, groups: [{ name: "g", projects: [{ id: 9, name: "home", path: "/home/u", session: "home" }] }] }],
+        sessions: [{ session: "codex-1111aaaa", sessionId: "cx-main", agent: "codex", home: true, status: "idle" }],
+    };
+    render(wrap(html`<${HomeButton} snapshot=${homeSnap} exec=${exec} onChat=${(n, id) => opened.push([n, id])} />`), root);
+    await quiet();
+    root.querySelector(".homebtn").click();
+    await quiet();
+    out.homeOpened = opened;
+    out.homeSentCount = sent.length - beforeHome;
+    const helperOnlySnap = {
+        ...homeSnap,
+        sessions: [{ session: "codex-helper", sessionId: "cx-h", agent: "codex", status: "idle" }],
+    };
+    render(wrap(html`<${HomeButton} snapshot=${helperOnlySnap} exec=${exec} onChat=${() => {}} />`), root);
+    await quiet();
+    out.homeHelperLive = root.querySelector(".homebtn").classList.contains("live");
+
+    // 5. Close hidden when live.home is true, shown when false.
+    const checkClose = async (node) => {
+        render(wrap(node), root);
+        await quiet();
+        return hasClose(root);
+    };
+    const cxBase = { session: "codex-1111aaaa", sessionId: "cx-1", agent: "codex", transport: "stream", status: "idle" };
+    const agBase = { session: "gem-home", sessionId: "ag-1", agent: "agy", transport: "stream", status: "idle" };
+    const agOut = { ...agBase, outside: true };
+    const noop = () => {};
+    out.closeCodexHome = await checkClose(html`<${CodexSections} name="codex-1111aaaa" live=${{ ...cxBase, home: true }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeCodexNormal = await checkClose(html`<${CodexSections} name="codex-1111aaaa" live=${{ ...cxBase, home: false }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeAgyHome = await checkClose(html`<${AgySections} name="gem-home" live=${{ ...agBase, home: true }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeAgyNormal = await checkClose(html`<${AgySections} name="gem-home" live=${{ ...agBase, home: false }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeAgyOutHome = await checkClose(html`<${AgySections} name="gem-home" live=${{ ...agOut, home: true }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeAgyOutNormal = await checkClose(html`<${AgySections} name="gem-home" live=${{ ...agOut, home: false }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeDeskCodexHome = await checkClose(html`<${DesktopSessionPanel} name="codex-1111aaaa" live=${{ ...cxBase, home: true }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeDeskCodexNormal = await checkClose(html`<${DesktopSessionPanel} name="codex-1111aaaa" live=${{ ...cxBase, home: false }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeDeskAgyHome = await checkClose(html`<${DesktopSessionPanel} name="gem-home" live=${{ ...agBase, home: true }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeDeskAgyNormal = await checkClose(html`<${DesktopSessionPanel} name="gem-home" live=${{ ...agBase, home: false }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeDeskOutHome = await checkClose(html`<${DesktopSessionPanel} name="gem-home" live=${{ ...agOut, home: true }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+    out.closeDeskOutNormal = await checkClose(html`<${DesktopSessionPanel} name="gem-home" live=${{ ...agOut, home: false }} exec=${exec} snapshot=${homeSnap} onDone=${noop} onLook=${noop} />`);
+
+    return out;
+})();
+</script>

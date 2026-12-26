@@ -1249,7 +1249,9 @@ codex home, `~/.codex` included, and no daemon; no session of it starts or
 resumes — the panel refuses it before the executor is asked — no account of it
 is made, and neither the sheet of New nor the form of a new account offers it.
 Its own keys stay, for a run that chooses it again. Unset or empty, every
-agent is served, as before the installer wrote the key. The executor and the
+agent is served, as before the installer wrote the key. When neither the map
+nor a launch request names an agent, the panel starts the first agent listed in
+`AACP_AGENTS` (Claude when unset). The executor and the
 collector read it, each at its start.
 
 `AACP_CODEX` names the codex program the panel starts the daemon of a home and

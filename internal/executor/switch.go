@@ -60,7 +60,7 @@ func (e *Executor) sessionSwitch(ctx context.Context, target string, sw *action.
 			return "", err
 		}
 	}
-	proc, err := findAgent(target)
+	proc, err := e.findAgent(target)
 	if err != nil {
 		return "", err
 	}

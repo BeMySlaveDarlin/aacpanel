@@ -45,6 +45,22 @@ func Serves(agent string) bool {
 	return false
 }
 
+// DefaultAgent returns the first known agent listed in AgentsEnv, or "claude"
+// when unset, empty, or matching none of claude, codex, agy.
+func DefaultAgent() string {
+	raw := strings.TrimSpace(os.Getenv(AgentsEnv))
+	if raw == "" {
+		return "claude"
+	}
+	for _, name := range strings.Split(raw, ",") {
+		switch strings.TrimSpace(name) {
+		case "claude", "codex", "agy":
+			return strings.TrimSpace(name)
+		}
+	}
+	return "claude"
+}
+
 // DefaultConfig is the config directory claude reads when nothing names
 // another: .claude in the home directory. The contour kept there is the
 // personal one, whatever the map calls it and wherever it stands on it.

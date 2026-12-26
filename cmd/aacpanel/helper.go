@@ -20,7 +20,7 @@ import (
 // and the effort into the launch of this start, checked as the map checks its
 // own values, and the journal names them, since the launch is not journaled;
 // the map stays as it was, and keepStart keeps them for the session.
-func helperStart(p *action.Project, params, journal map[string]any) error {
+func (s *Server) helperStart(p *action.Project, params, journal map[string]any) error {
 	if value, present := params["openedBy"]; present {
 		var ok bool
 		p.OpenedBy, ok = value.(string)
@@ -45,6 +45,9 @@ func helperStart(p *action.Project, params, journal map[string]any) error {
 	agent, err := launchAgent(p.Launch)
 	if err != nil {
 		return err
+	}
+	if agent == "" {
+		agent = s.defaultAgent()
 	}
 	if agent == schema.AgentCodex {
 		if err := start.Validate(); err != nil {
@@ -79,7 +82,7 @@ func helperStart(p *action.Project, params, journal map[string]any) error {
 // binding. The journal names the account only where it is not the binding's,
 // and keepStart keeps it for the session then: a session opened on the bound
 // account follows the binding as every other does.
-func pickAccount(want *action.Project, found mapProject, params, journal map[string]any) error {
+func (s *Server) pickAccount(want *action.Project, found mapProject, params, journal map[string]any) error {
 	raw, present := params["account"]
 	if !present || raw == nil {
 		return nil
@@ -88,7 +91,7 @@ func pickAccount(want *action.Project, found mapProject, params, journal map[str
 	if name == "" {
 		return fmt.Errorf("account must name an account of the contour the project is of")
 	}
-	agent := action.LaunchAgent(want.Launch)
+	agent := action.LaunchAgentOr(want.Launch, s.defaultAgent())
 	for _, a := range found.profile.Accounts {
 		if a.Agent != agent || a.Name != name {
 			continue

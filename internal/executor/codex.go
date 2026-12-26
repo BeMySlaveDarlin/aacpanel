@@ -250,6 +250,9 @@ func (e *Executor) codexAction(ctx context.Context, th codex.Thread, req action.
 			return "", fmt.Errorf("session %s runs thread %s, not %s: a close closes only the thread it names",
 				th.Name, th.ID, req.Conversation)
 		}
+		if err := e.checkCloseHome(th.Link.Directory(th.ID), th.Name, th.Link.Title(th.ID), isHelperID(th.ID), isSupersededCodex(th)); err != nil {
+			return "", err
+		}
 		return e.codexClose(ctx, th)
 	case action.SessionRestart:
 		detail, _, err := e.codexRestart(ctx, th, req)

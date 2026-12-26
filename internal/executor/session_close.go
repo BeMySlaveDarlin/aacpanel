@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/agy"
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/observer"
 	"aacpanel/internal/stream"
@@ -38,7 +39,7 @@ type agentProc struct {
 // runs it: a late repeat of the call would otherwise close a session brought
 // up under the name since.
 func (e *Executor) sessionClose(ctx context.Context, target, conversation string, sleeping bool) (detail string, err error) {
-	p, err := findAgent(target)
+	p, err := e.findAgent(target)
 	if err != nil {
 		return "", err
 	}
@@ -91,9 +92,7 @@ func (e *Executor) sessionClose(ctx context.Context, target, conversation string
 
 func (e *Executor) sessionCloseLive(ctx context.Context, s liveSession, p agentProc, conversation string, sleeping bool) (detail string, err error) {
 	if p.Home && !isSupersededProcess(s.SessionID, s.PID) {
-		return "", fmt.Errorf(
-			"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
-			p.Session)
+		return "", homeCloseRefusal(p.Session)
 	}
 	if conversation != "" {
 		if s.SessionID != conversation {
@@ -162,7 +161,7 @@ func (e *Executor) closeClaudeSession(ctx context.Context, s liveSession, proc a
 // conversation or for a fresh start after readiness. It wins over saved messages.
 func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (detail string, ownership *action.OwnerTransfer, err error) {
 	target, resume := req.Target, req.Resume
-	p, err := lookupAgent(target)
+	p, err := e.lookupAgent(target)
 	if err != nil {
 		return "", nil, err
 	}
@@ -177,7 +176,7 @@ func (e *Executor) sessionRestart(ctx context.Context, req action.Request) (deta
 	if req.Project != nil {
 		return e.restartFromMap(ctx, target, p, req.Project, resume, req.Text, req.Anyway, req.Clean)
 	}
-	if !p.Home {
+	if !p.Home && !e.inMainHomeDir(p.Dir, p.Session) {
 		return "", nil, fmt.Errorf(
 			"session %s runs in %s, not in the home directory: a restart from scratch is for the host's "+
 				"main session only. Other sessions are closed here and opened again from the projects map, "+
@@ -452,7 +451,7 @@ func (e *Executor) closeAgent(ctx context.Context, p agentProc) (string, error) 
 }
 
 func (e *Executor) sessionKill(ctx context.Context, target string) (string, error) {
-	p, err := findAgent(target)
+	p, err := e.findAgent(target)
 	if err != nil {
 		return "", err
 	}
@@ -480,21 +479,19 @@ func (e *Executor) killAgentProc(ctx context.Context, p agentProc) (string, erro
 	return "", fmt.Errorf("session %s: agent %d survived KILL — look on the host", p.Session, p.Agent)
 }
 
-func lookupAgentPID(pid int, target string) (agentProc, error) {
+func (e *Executor) lookupAgentPID(pid int, target, conv string) (agentProc, error) {
 	if isAncestor(pid) {
 		return agentProc{}, fmt.Errorf(
 			"session %s is the one the executor itself runs in: closing it would leave it unable to report the result",
 			target)
 	}
-	home, _ := os.UserHomeDir()
-	pids, _ := claudePIDs()
 	dir := procCwd(pid)
 	if dir == "" {
 		dir = sessionFileCwd(pid)
 	}
 	return agentProc{
 		Session: target, Agent: pid, Konsole: konsoleOf(pid), Dir: dir,
-		Home: home != "" && dir == strings.TrimRight(home, "/") && mainAt(pids, home, target),
+		Home: e.isMainHome(dir, target, "", isHelperPID(pid, conv)),
 	}, nil
 }
 
@@ -546,20 +543,18 @@ func (e *Executor) pollEvery() time.Duration {
 // findAgent finds a live session by name for the actions that end it. The
 // host's main session is not among them: the panel does not close it, just as
 // it does not stop its own container.
-func findAgent(target string) (agentProc, error) {
-	p, err := lookupAgent(target)
+func (e *Executor) findAgent(target string) (agentProc, error) {
+	p, err := e.lookupAgent(target)
 	if err != nil {
 		return agentProc{}, err
 	}
 	if p.Home {
-		return agentProc{}, fmt.Errorf(
-			"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
-			p.Session)
+		return agentProc{}, homeCloseRefusal(p.Session)
 	}
 	return p, nil
 }
 
-func lookupAgent(target string) (agentProc, error) {
+func (e *Executor) lookupAgent(target string) (agentProc, error) {
 	if found, _, err := liveSessionsByName(target); err == nil {
 		for _, s := range found {
 			if s.Kind == "bg" {
@@ -570,7 +565,6 @@ func lookupAgent(target string) (agentProc, error) {
 	if strings.TrimSpace(target) == "" {
 		return agentProc{}, fmt.Errorf("the session name is empty")
 	}
-	home, _ := os.UserHomeDir()
 
 	pids, err := claudePIDs()
 	if err != nil {
@@ -599,7 +593,7 @@ func lookupAgent(target string) (agentProc, error) {
 		}
 		return agentProc{
 			Session: name, Agent: pid, Konsole: konsoleOf(pid), Dir: dir,
-			Home: home != "" && dir == strings.TrimRight(home, "/") && mainAt(pids, home, name),
+			Home: e.isMainHome(dir, name, "", isHelperPID(pid, "")),
 		}, nil
 	}
 
@@ -609,25 +603,111 @@ func lookupAgent(target string) (agentProc, error) {
 	return agentProc{}, fmt.Errorf("there is no session %q among the running ones: %s", target, strings.Join(known, ", "))
 }
 
-// mainAt says whether the session called name, running in the home directory,
-// is the host's main session: it is, unless another live session there goes
-// by the name the host gives its main session.
-func mainAt(pids []int, home, name string) bool {
-	main := homeSessionName()
-	if main == "" || strings.EqualFold(name, main) {
+func homeCloseRefusal(name string) error {
+	return fmt.Errorf(
+		"session %s runs in the home directory — it is the host's main session, and it is not closed from here",
+		name)
+}
+
+func isHelperID(id string) bool {
+	return id != "" && stream.OwnerOf(id).Conversation != ""
+}
+
+func isHelperPID(pid int, conv string) bool {
+	if isHelperID(conv) {
 		return true
 	}
+	if key, err := processOwnerKey(pid); err == nil && stream.OwnerOf(key).Conversation != "" {
+		return true
+	}
+	return false
+}
+
+func isHelperAgyTmux(ts agyTmux) bool {
+	return isHelperID(ts.SessionID) || isHelperPID(ts.PID, ts.SessionID)
+}
+
+func (e *Executor) checkCloseHome(dir, name, title string, helper, superseded bool) error {
+	if superseded || !e.isMainHome(dir, name, title, helper) {
+		return nil
+	}
+	return homeCloseRefusal(name)
+}
+
+// isMainHome says whether a live session running in dir is the host's main
+// session. Helpers opened via session_open never claim the mark.
+func (e *Executor) isMainHome(dir, name, title string, helper bool) bool {
+	if helper {
+		return false
+	}
+	return e.inMainHomeDir(dir, name, title)
+}
+
+// inMainHomeDir reports whether dir matches $HOME and name (or title for a
+// Codex thread) is the main session there, without excluding helpers so a
+// restart of an owned session running in $HOME still succeeds.
+func (e *Executor) inMainHomeDir(dir, name string, titles ...string) bool {
+	home, err := os.UserHomeDir()
 	home = strings.TrimRight(home, "/")
-	for _, pid := range pids {
-		other, ok := sessionName(pid)
-		if !ok || !strings.EqualFold(other, main) {
+	if err != nil || home == "" || strings.TrimRight(dir, "/") != home {
+		return false
+	}
+	title := ""
+	if len(titles) > 0 {
+		title = titles[0]
+	}
+	return e.mainAtHome(home, name, title)
+}
+
+// mainAtHome says whether the non-helper session called name (or title for a
+// Codex thread), running in home, is the host's main session: it is unless
+// another live non-helper session in home across any agent goes by the name
+// the host gives its main session.
+func (e *Executor) mainAtHome(home, name, title string) bool {
+	main := homeSessionName()
+	if main == "" || strings.EqualFold(name, main) || (title != "" && strings.EqualFold(title, main)) {
+		return true
+	}
+	if pids, err := claudePIDs(); err == nil {
+		for _, pid := range pids {
+			other, ok := sessionName(pid)
+			if !ok || !strings.EqualFold(other, main) || isHelperPID(pid, "") {
+				continue
+			}
+			dir := procCwd(pid)
+			if dir == "" {
+				dir = sessionFileCwd(pid)
+			}
+			if strings.TrimRight(dir, "/") == home {
+				return false
+			}
+		}
+	}
+	for _, th := range e.codex.All() {
+		otherTitle := th.Link.Title(th.ID)
+		if !strings.EqualFold(th.Name, main) && (otherTitle == "" || !strings.EqualFold(otherTitle, main)) {
 			continue
 		}
-		dir := procCwd(pid)
-		if dir == "" {
-			dir = sessionFileCwd(pid)
+		if isHelperID(th.ID) {
+			continue
 		}
-		if dir == home {
+		if strings.TrimRight(th.Link.Directory(th.ID), "/") == home {
+			return false
+		}
+	}
+	for _, sum := range agy.List() {
+		if !strings.EqualFold(sum.Name, main) || isHelperID(sum.SessionID) {
+			continue
+		}
+		if strings.TrimRight(sum.CWD, "/") == home {
+			return false
+		}
+	}
+	for _, ts := range allAgyTmuxSessions() {
+		if !strings.EqualFold(ts.Name, main) || isHelperAgyTmux(ts) {
+			continue
+		}
+		if strings.TrimRight(ts.CWD, "/") == home {
 			return false
 		}
 	}

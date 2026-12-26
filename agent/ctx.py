@@ -485,11 +485,13 @@ def codex_row(data, waits=None):
     """
     sid = data["sessionId"]
     name = data.get("name") if isinstance(data.get("name"), str) and data["name"] else f"codex-{sid[-8:]}"
-    contour = data.get("contour") if isinstance(data.get("contour"), str) else ""
+    codex_home = data.get("codexHome") if isinstance(data.get("codexHome"), str) else ""
+    contour = (data.get("contour") if isinstance(data.get("contour"), str) and data["contour"]
+               else (contours.codex_contour(codex_home) if codex_home else ""))
     path = codex.rollout_path(sid, contour)
     row = {
         "session": name, "sessionId": sid, "cwd": data.get("cwd") or "",
-        "profile": contour, "agent": "codex", "transport": "stream", "codexHome": data.get("codexHome") or "",
+        "profile": contour, "agent": "codex", "transport": "stream", "codexHome": codex_home,
         "model": data.get("model") or "", "effort": data.get("effort") or "",
         "startedAt": data.get("started") or None,
         **_filled(_fill(data, path)),

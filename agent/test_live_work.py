@@ -276,6 +276,57 @@ class TheMainSessionOfTheHost(unittest.TestCase):
         live.main_of_home(rows, "atlas")
         self.assertEqual([r["home"] for r in rows[:2]], [True, False])
 
+    def test_codex_and_agy_home_detection_excludes_helpers_and_breaks_ties(self):
+        dir = test_barrier.tmp_dir()
+        self.addCleanup(dir.cleanup)
+        self.addCleanup(setattr, notes, "BOARD", notes.BOARD)
+        notes.BOARD = notes.Board(os.path.join(dir.name, "notes.json"))
+        home = os.path.expanduser("~")
+        codex_rows = [
+            {"session": "codex-1111aaaa", "title": "atlas", "sessionId": "cx-main", "agent": "codex", "cwd": home},
+            {"session": "codex-2222bbbb", "sessionId": "cx-helper", "agent": "codex", "cwd": home},
+            {"session": "codex-3333cccc", "sessionId": "cx-proj", "agent": "codex", "cwd": "/srv/proj"},
+        ]
+        agy_rows = [
+            {"session": "gem-home", "sessionId": "ag-main", "agent": "agy", "cwd": home},
+            {"session": "gem-helper", "sessionId": "ag-helper", "agent": "agy", "cwd": home, "openedKey": "process-99-1"},
+        ]
+        for mod, name, value in (
+            (live.ctx, "sessions", lambda: {"sessions": []}),
+            (live.ctx, "codex_sessions", lambda held_by=None: [dict(r) for r in codex_rows]),
+            (live.ctx, "agy_sessions", lambda held_by=None: [dict(r) for r in agy_rows]),
+            (live, "session_profiles", dict),
+            (live, "session_births", dict),
+            (live, "live_session_waits", dict),
+            (live, "live_session_status", dict),
+            (live, "live_session_status_at", dict),
+            (live.opened, "helper_identities", lambda: ({"cx-helper", "process-99-1"}, set())),
+        ):
+            self.addCleanup(setattr, mod, name, getattr(mod, name))
+            setattr(mod, name, value)
+        old = os.environ.get("AACP_HOME_SESSION")
+        os.environ["AACP_HOME_SESSION"] = "atlas"
+        self.addCleanup(lambda: os.environ.pop("AACP_HOME_SESSION") if old is None
+                        else os.environ.__setitem__("AACP_HOME_SESSION", old))
+        got = {s["session"]: s.get("home") for s in live.sessions()["sessions"]}
+        self.assertEqual(got, {
+            "codex-1111aaaa": True,
+            "codex-2222bbbb": None,
+            "codex-3333cccc": None,
+            "gem-home": False,
+            "gem-helper": None,
+        })
+
+    def test_codex_row_infers_profile_from_codex_home(self):
+        import ctx
+        from unittest import mock
+        with mock.patch.object(ctx.contours, "codex_contour", return_value="personal"), \
+             mock.patch.object(ctx.codex, "rollout_path", return_value=""), \
+             mock.patch.object(ctx, "_account", return_value=None):
+            row = ctx.codex_row({"sessionId": "019a0000-0000-7000-8000-000000001234", "codexHome": "/home/u/.codex", "cwd": "/srv/p"})
+        self.assertEqual(row["profile"], "personal")
+        self.assertNotIn("configDir", row)
+
 
 if __name__ == "__main__":
     unittest.main()

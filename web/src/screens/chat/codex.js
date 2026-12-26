@@ -155,7 +155,7 @@ export function CodexSections({ name, live, exec, snapshot, closing = "", restar
     const restartWhy = asleep || codexRestartWhy(live) || restarting || closing
         || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
-    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", "close"]) };
+    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", !live.home && "close"]) };
     return html`
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
@@ -191,10 +191,12 @@ export function CodexSections({ name, live, exec, snapshot, closing = "", restar
                     <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
                                     closing=${closing} restarting=${restarting} onDone=${onDone} />
                 <//>
-                <${OrCancel} at="close" ...${slot}>
-                    <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
-                                onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
-                <//>
+                ${!live.home && html`
+                    <${OrCancel} at="close" ...${slot}>
+                        <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${CODEX_CLOSE}
+                                    onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                    <//>
+                `}
             </ul>
         </section>
     `;

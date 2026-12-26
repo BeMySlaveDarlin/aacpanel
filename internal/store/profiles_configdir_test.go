@@ -69,11 +69,10 @@ func TestAContourWithoutConfigDirPG(t *testing.T) {
 	}
 }
 
-// A project moves to another contour with its Claude history, and a contour
-// with no directory of its own has none to move it from or into: its history
-// lies with its accounts. The move is refused before anything is asked of the
-// host, and two such contours are two contours, not one.
-func TestATransferNeedsTheDirectoriesOfBothContoursPG(t *testing.T) {
+// A project moves between any two contours, including contours without a
+// Claude config directory (the service decides whether Claude history moves).
+// Same contour and shared non-empty config directory are still refused.
+func TestATransferWorksAcrossContoursWithoutConfigDirPG(t *testing.T) {
 	s, root := profileStore(t)
 	ctx := t.Context()
 	with := mustProfile(t, s, "with", filepath.Join(root, ".claude-with"), 0)
@@ -83,25 +82,38 @@ func TestATransferNeedsTheDirectoriesOfBothContoursPG(t *testing.T) {
 	for _, p := range []Profile{with, work, job} {
 		groups[p.Name] = mustGroup(t, s, p.ID, p.Name, 0)
 	}
+	sameGroup := mustGroup(t, s, work.ID, "work-2", 1)
 	shop := mustProject(t, s, groups["work"].ID, "shop", filepath.Join(root, "aacpanel"), 0)
-	labs := mustProject(t, s, groups["with"].ID, "labs", filepath.Join(root, "Labs"), 0)
 
+	// Same contour stays refused.
+	if _, err := s.TransferProject(ctx, shop.ID, sameGroup.ID, func(ProfileProject, string, string) (func() error, error) {
+		t.Fatal("same-contour transfer must not call move callback")
+		return nil, nil
+	}); !errors.As(err, new(ErrBadRequest)) {
+		t.Errorf("same-contour transfer gave %v, want bad request", err)
+	}
+
+	// empty -> empty, empty -> with, with -> empty all succeed and invoke callback.
 	for _, c := range []struct {
-		project  ProfileProject
-		from, to string
-		without  string
-	}{{shop, "work", "job", "work"}, {shop, "work", "with", "work"}, {labs, "with", "work", "work"}} {
+		from, to, wantFrom, wantTo string
+	}{
+		{"work", "job", "", ""},
+		{"job", "with", "", filepath.Join(root, ".claude-with")},
+		{"with", "work", filepath.Join(root, ".claude-with"), ""},
+	} {
 		asked := false
-		_, err := s.TransferProject(ctx, c.project.ID, groups[c.to].ID, func(ProfileProject, string, string) (func() error, error) {
+		_, err := s.TransferProject(ctx, shop.ID, groups[c.to].ID, func(_ ProfileProject, from, to string) (func() error, error) {
 			asked = true
+			if from != c.wantFrom || to != c.wantTo {
+				t.Errorf("move %s->%s got (%q, %q), want (%q, %q)", c.from, c.to, from, to, c.wantFrom, c.wantTo)
+			}
 			return func() error { return nil }, nil
 		})
-		if asked || !errors.As(err, new(ErrBadRequest)) ||
-			!strings.Contains(err.Error(), `contour "`+c.without+`" has no configuration directory`) {
-			t.Errorf("a move from %s to %s asked the host %v and gave %v", c.from, c.to, asked, err)
+		if err != nil || !asked {
+			t.Errorf("move %s->%s asked=%v err=%v", c.from, c.to, asked, err)
 		}
-		if tree := mustTree(t, s); groupOf(tree, c.project.ID) != groups[c.from].ID {
-			t.Errorf("a refused move from %s left the project in group %d", c.from, groupOf(tree, c.project.ID))
+		if tree := mustTree(t, s); groupOf(tree, shop.ID) != groups[c.to].ID {
+			t.Errorf("move %s->%s left project in group %d, want %d", c.from, c.to, groupOf(tree, shop.ID), groups[c.to].ID)
 		}
 	}
 }

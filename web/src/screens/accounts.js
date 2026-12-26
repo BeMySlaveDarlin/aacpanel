@@ -26,7 +26,7 @@ export function Accounts({ snapshot, at = 0, onBack, onTerm }) {
         setChosen(id);
     }, [at]);
     const rows = map.rows || [];
-    const own = map.rows ? ownRows(snapshot) : [];
+    const own = map.rows ? ownRows(snapshot, map.profiles) : [];
     const count = rows.length + own.length;
     const row = rows.find((r) => r.account.id === chosen) || null;
     const sessions = (snapshot && snapshot.sessions) || [];

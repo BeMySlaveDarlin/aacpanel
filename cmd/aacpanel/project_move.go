@@ -13,6 +13,7 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/host"
+	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
 )
 
@@ -42,6 +43,14 @@ func (s *Server) runProjectMove(w http.ResponseWriter, r *http.Request, target s
 		http.Error(w, "the project is no longer on the map", http.StatusNotFound)
 		return
 	}
+	var toName string
+	for _, pr := range profiles {
+		for _, g := range pr.Groups {
+			if g.ID == int(group) {
+				toName = pr.Name
+			}
+		}
+	}
 	journal, err := s.logActionAttempt(r, string(action.ProjectMove), found.project.Name,
 		map[string]any{"project": id, "group": int(group), "from": found.profile.Name, "path": found.project.Path})
 	if err != nil {
@@ -54,6 +63,7 @@ func (s *Server) runProjectMove(w http.ResponseWriter, r *http.Request, target s
 	ctx = store.WithActor(ctx, s.deviceName(r))
 	var req action.Request
 	var detail string
+	movedFiles := false
 	call := func(finish string) error {
 		req.Move.Finish = finish
 		req.ID = req.Move.ID + "-" + finish
@@ -76,11 +86,26 @@ func (s *Server) runProjectMove(w http.ResponseWriter, r *http.Request, target s
 		if err := s.projectMoveQuiet(p); err != nil {
 			return nil, err
 		}
+		if from == "" || to == "" || s.serves(schema.AgentClaude) != nil {
+			// Without Claude on both sides only the map entry moves; name what stays put.
+			switch {
+			case s.serves(schema.AgentClaude) != nil:
+				detail = fmt.Sprintf("Project %s moved to %s on the map; this host does not serve Claude, so no Claude history moved; Codex and Gemini sessions stay in their homes", p.Name, toName)
+			case from == "" && to == "":
+				detail = fmt.Sprintf("Project %s moved to %s on the map; neither contour has a Claude directory, so existing conversations stay with their accounts and homes", p.Name, toName)
+			case from == "":
+				detail = fmt.Sprintf("Project %s moved to %s on the map; contour %s has no Claude directory, so existing conversations stay with their accounts and homes", p.Name, toName, found.profile.Name)
+			default:
+				detail = fmt.Sprintf("Project %s moved to %s on the map; contour %s has no Claude directory, so Claude history stays in %s and Codex and Gemini sessions stay in their homes", p.Name, toName, toName, found.profile.Name)
+			}
+			return func() error { return nil }, nil
+		}
 		req = action.Request{ID: requestID(journal), Kind: action.ProjectMove, Target: p.Path, Device: s.deviceName(r),
 			Move: &action.ProjectMoveSpec{ID: requestID(journal), From: from, To: to}}
 		if err := req.Validate(); err != nil {
 			return nil, err
 		}
+		movedFiles = true
 		undo := func() error { return call("rollback") }
 		if err := call(""); err != nil {
 			return nil, errors.Join(err, undo())
@@ -90,8 +115,10 @@ func (s *Server) runProjectMove(w http.ResponseWriter, r *http.Request, target s
 	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: detail, Duration: time.Since(started)}
 	if err != nil {
 		outcome.Result, outcome.Error = store.ActionFailed, err.Error()
-	} else if err := call("commit"); err != nil {
-		outcome.Detail += "; the map committed, but the recovery backup could not be removed: " + err.Error()
+	} else if movedFiles {
+		if err := call("commit"); err != nil {
+			outcome.Detail += "; the map committed, but the recovery backup could not be removed: " + err.Error()
+		}
 	}
 	if err := s.db.LogResult(context.WithoutCancel(ctx), journal, outcome); err != nil {
 		log.Printf("project move journal: %v", err)

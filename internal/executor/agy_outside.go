@@ -52,6 +52,9 @@ func (e *Executor) agyOutsideClose(ctx context.Context, target, conversation str
 			len(pids), conversation, strings.Join(names, ", "))
 	}
 	pid := pids[0]
+	if err := e.checkCloseHome(procCwd(pid), target, "", isHelperID(conversation), false); err != nil {
+		return "", err
+	}
 	if err := e.signal(pid, syscall.SIGTERM); err != nil {
 		return "", fmt.Errorf("could not send TERM to Gemini process %d of session %s: %w", pid, target, err)
 	}

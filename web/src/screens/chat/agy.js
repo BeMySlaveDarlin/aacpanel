@@ -141,12 +141,14 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
                 <div class="cmdsechead"><span>Session</span></div>
                 <ul class="mcplist toollist">${lines(["id", "resume"])}</ul>
             </section>
-            <section class="toolsec toolend">
-                <ul class="mcplist toollist">
-                    <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_OUTSIDE_CLOSE}
-                                onPress=${() => { onDone(); run("session.close", name, {}); }} />
-                </ul>
-            </section>
+            ${!live.home && html`
+                <section class="toolsec toolend">
+                    <ul class="mcplist toollist">
+                        <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_OUTSIDE_CLOSE}
+                                    onPress=${() => { onDone(); run("session.close", name, {}); }} />
+                    </ul>
+                </section>
+            `}
         `;
     }
     const asleep = live.sleeping ? "sleeping" : "";
@@ -162,7 +164,7 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
     const restartWhy = asleep || agyRestartWhy(live) || restarting || closing
         || (live.restarting ? "The session is already restarting" : "")
         || (knows(exec, "session.restart") ? "" : whyNot(exec, "session.restart"));
-    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", "close"]) };
+    const slot = { name, live, onDone, cancel: cancelOf(live, exec, ["reset", "restart", "convert", !live.home && "close"]) };
     const moveTo = !asleep && way && way.pending && card
         ? (live.transport === "stream" ? "console" : "stream")
         : sides.moves;
@@ -208,10 +210,12 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
                     <${ConvertLine} name=${name} live=${live} exec=${exec} snapshot=${snapshot}
                                     closing=${closing} restarting=${restarting} onDone=${onDone} />
                 <//>
-                <${OrCancel} at="close" ...${slot}>
-                    <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}
-                                onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
-                <//>
+                ${!live.home && html`
+                    <${OrCancel} at="close" ...${slot}>
+                        <${ToolRow} icon=${Icon.stop} stop label="Close the session" off=${closeWhy} note=${AGY_CLOSE}
+                                    onPress=${() => { onDone(); run("session.close", name, closeParams(live, snapshot)); }} />
+                    <//>
+                `}
             </ul>
         </section>
     `;

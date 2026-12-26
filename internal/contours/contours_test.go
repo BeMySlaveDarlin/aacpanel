@@ -369,3 +369,25 @@ func TestAgyHomesDefaultAndRefuseUnlistedWorkingContours(t *testing.T) {
 		t.Error("unserved agy still resolved personal home")
 	}
 }
+
+func TestDefaultAgentFollowsAgentsEnvOrder(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want string
+	}{
+		{"", "claude"},
+		{"   ", "claude"},
+		{"codex", "codex"},
+		{"agy", "agy"},
+		{" agy , codex ", "agy"},
+		{"codex,claude,agy", "codex"},
+		{"claude,codex,agy", "claude"},
+		{"unknown,agy", "agy"},
+		{"unknown", "claude"},
+	} {
+		t.Setenv(AgentsEnv, tc.env)
+		if got := DefaultAgent(); got != tc.want {
+			t.Errorf("DefaultAgent(%q) = %q, want %q", tc.env, got, tc.want)
+		}
+	}
+}

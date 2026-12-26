@@ -1069,17 +1069,26 @@ class ChosenAgents(unittest.TestCase):
                                  "the codex limits the executor's links left behind")
                 self.assertEqual(contours.account_homes("agy"), [("team", self.agy_one)] if "agy" in serves else [])
 
-                rows = [(r["name"], r.get("configDir"), r.get("codexHome")) for r in contours.described()]
+                rows = [(r["name"], r.get("configDir"), r.get("codexHome"), r.get("agyHome")) for r in contours.described()]
                 want = []
                 if claude:
-                    want = [("personal", self.home, self.codex if codex else None),
-                            ("claude-work", self.work, self.codex_work if codex else None)]
+                    want = [("personal", self.home, self.codex if codex else None, None),
+                            ("claude-work", self.work, self.codex_work if codex else None, None)]
                 elif codex:
-                    want = [("personal", None, self.codex), ("work", None, self.codex_work)]
+                    want = [("personal", None, self.codex, None), ("work", None, self.codex_work, None)]
                 if codex:
-                    want.append(("team", None, self.codex_one))
-                self.assertEqual(rows, want, "the profiles of the snapshot: a contour of codex alone carries "
-                                             "its home, and nothing of claude's")
+                    want.append(("team", None, self.codex_one, self.agy_one if "agy" in serves else None))
+                elif "agy" in serves:
+                    want.append(("team", None, None, self.agy_one))
+                self.assertEqual(rows, want, "the profiles of the snapshot: unpaired codex and agy homes carry "
+                                             "their home, and nothing of claude's")
+
+    def test_unpaired_agy_homes_are_described_without_claude(self):
+        gem_home = os.path.join(self.root, ".gemini-side")
+        os.makedirs(gem_home)
+        with patch.dict(os.environ, {contours.AGENTS_ENV: "agy", contours.AGY_ENV: gem_home}):
+            rows = [(r["name"], r.get("configDir"), r.get("codexHome"), r.get("agyHome")) for r in contours.described()]
+        self.assertEqual(rows, [("gemini-side", None, None, gem_home), ("team", None, None, self.agy_one)])
 
 
 if __name__ == "__main__":

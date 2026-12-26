@@ -13,7 +13,6 @@ import (
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/chat"
-	"aacpanel/internal/contourhome"
 	"aacpanel/internal/notify"
 	"aacpanel/internal/schema"
 	"aacpanel/internal/store"
@@ -379,13 +378,14 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 			ID: s.ID, Name: s.Name, Profile: s.Profile, ConfigDir: s.ConfigDir, CWD: s.CWD,
 			Status: s.Status, StatusAt: s.StatusAt, WaitingFor: s.Waiting, Transport: s.Transport, Agent: s.Agent,
 		}
-		// A session on the home of an account, claude's or a codex thread's,
-		// is quieted by its contour.
-		if _, _, _, ok := contourhome.Parse(s.ConfigDir); ok {
+		// Quiet a session by its contour's key: an account home maps back to
+		// its contour, and a Codex or Gemini session in a contour without a
+		// Claude config directory resolves by contour name to contour:<id>.
+		if w.srv.db != nil {
 			if places == nil {
 				places = w.mapPlaces(ctx)
 			}
-			item.ConfigDir = places.contourKey(s.ConfigDir)
+			item.ConfigDir = places.contourKeyFor(s.Profile, s.ConfigDir)
 		}
 		if s.Agent == schema.AgentCodex {
 			item.Shown = s.Title

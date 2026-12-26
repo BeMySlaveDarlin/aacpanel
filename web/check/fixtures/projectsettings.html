@@ -89,7 +89,7 @@ let project = {
 project.effective = effectiveOf(project.launch);
 project.line = lineOf(project.launch, "helios");
 const contour = () => ({
-    id: 3, name: "personal", auth: "builtin", contextGuard: false, account,
+    id: 3, name: "personal", configDir: "/home/u/.claude", auth: "builtin", contextGuard: false, account,
     launch: { contextCap: 80, restartIntent: "Carry on", ...(codexMode ? { agent: "codex" } : {}) },
     effective: contourEff,
     groups: [
@@ -103,7 +103,7 @@ const patches = [];
 const actions = [];
 const transfers = [];
 let refuseTransfer = true;
-const destination = { id: 8, name: "work", groups: [{ id: 9, name: "services", projects: [] }] };
+const destination = { id: 8, name: "work", configDir: "/home/u/.claude-work", groups: [{ id: 9, name: "services", projects: [] }] };
 let codexAsks = 0;
 let agyAsks = 0;
 let schemaParams = [];

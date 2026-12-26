@@ -1070,6 +1070,21 @@ func TestAgyProtocolValidation(t *testing.T) {
 	if got := LaunchAgent([]byte(`{"agent":"agy"}`)); got != ResumeAgy {
 		t.Fatalf("LaunchAgent(agy) = %q, want %q", got, ResumeAgy)
 	}
+	for _, tc := range []struct {
+		launch, fallback, want string
+	}{
+		{`{}`, "codex", "codex"},
+		{``, "agy", "agy"},
+		{`{}`, "", "claude"},
+		{`{"agent":"claude"}`, "codex", "claude"},
+		{`{"agent":"codex"}`, "agy", "codex"},
+		{`{"agent":"agy"}`, "codex", "agy"},
+		{`{"agent":"other"}`, "codex", "codex"},
+	} {
+		if got := LaunchAgentOr([]byte(tc.launch), tc.fallback); got != tc.want {
+			t.Errorf("LaunchAgentOr(%s, %q) = %q, want %q", tc.launch, tc.fallback, got, tc.want)
+		}
+	}
 
 	good := map[string]Request{
 		"ask agy models": {Ask: AskAgyModels},

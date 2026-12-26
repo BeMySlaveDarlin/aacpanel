@@ -345,6 +345,9 @@ type ContourState struct {
 	// collector found its directory: New starts codex only in a contour that
 	// has one.
 	CodexHome string
+	// AgyHome is the agy home named after the contour, where the collector
+	// found its directory.
+	AgyHome string
 	// Moved says the host lists the contour's directory as the old place of
 	// a home moved into the panel's root: a link to the home of an account
 	// of a working contour, which a wrapper's registry may name still.
@@ -386,6 +389,7 @@ func (h *Reader) Contours() []ContourState {
 			Routed    bool              `json:"routed"`
 			Prefix    string            `json:"prefix"`
 			CodexHome string            `json:"codexHome"`
+			AgyHome   string            `json:"agyHome"`
 			Moved     bool              `json:"moved"`
 		} `json:"profiles"`
 	}
@@ -398,7 +402,7 @@ func (h *Reader) Contours() []ContourState {
 			continue
 		}
 		row := ContourState{Name: c.Name, ConfigDir: c.ConfigDir, Account: c.Account,
-			Routed: c.Routed, Prefix: c.Prefix, CodexHome: c.CodexHome, Moved: c.Moved}
+			Routed: c.Routed, Prefix: c.Prefix, CodexHome: c.CodexHome, AgyHome: c.AgyHome, Moved: c.Moved}
 		switch c.Auth {
 		case AuthBuiltin, AuthToken, AuthMissing:
 			row.Auth = c.Auth

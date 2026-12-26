@@ -273,7 +273,7 @@ func TestTheProjectSettingsPageKeepsADraft(t *testing.T) {
 	if !got.TransferHeldByDraft || got.TransfersBeforeConfirm != 0 {
 		t.Errorf("transfer guard: held=%v sends=%d", got.TransferHeldByDraft, got.TransfersBeforeConfirm)
 	}
-	for _, phrase := range []string{"work", "services", "Claude conversation history", "file history", "Close all live sessions", "differing file", "map changes with the files", "Codex threads are not moved"} {
+	for _, phrase := range []string{"work", "services", "Claude conversation history", "file history", "Close all live sessions", "differing file", "map changes with the files", "Codex and Gemini sessions stay in their homes"} {
 		if !strings.Contains(got.TransferSheet, phrase) {
 			t.Errorf("transfer sheet misses %q: %s", phrase, got.TransferSheet)
 		}

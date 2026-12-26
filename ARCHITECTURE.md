@@ -2777,20 +2777,22 @@ root of the contour the registry lists for it. The account and the agent of a
 start agree with the launch, and a resume of codex names an account of its own
 contour. A request naming an account and
 a configuration directory at once, or a directory inside a working contour, is
-refused: the path of a home is the executor's to build. A Claude history moves
-only between the directories of the contours the host lists, so a move to or
-from a contour with no directory of its own is refused before the host is asked.
+refused: the path of a home is the executor's to build.
 
-**A project moves to another contour with its Claude history** (`project.move`).
-The service locks the project, its groups and their accounts, prepares the map
-change and its journal in one transaction, then asks the executor to move the
-files. The executor checks every collision first: identical files merge, a
+**A project moves to another contour** (`project.move`) between any two
+contours. When both contours have a Claude configuration directory and the host
+serves Claude, the service locks the project, its groups and their accounts,
+prepares the map change and its journal in one transaction, then asks the
+executor to move the Claude history files. Otherwise only the map entry moves
+(still refusing while a live session of the project runs), and the response
+states that existing conversations stay with their accounts and homes. The
+executor checks every collision first: identical files merge, a
 different file or a symbolic link refuses the move. It carries the exact
 `projects/<slug>` tree, including subagents and memory, and entries keyed by
 those conversation IDs in `file-history`, `session-env`, `tasks`, `todos`,
 `plans`, `teams` and `session-models`. Shared prompt history, paste caches and
-word-named plans have no session ownership and stay; Codex threads stay with
-their original home. The project's working directory does not move. Where a host router chooses
+word-named plans have no session ownership and stay; Codex and Gemini sessions
+stay with their original homes. The project's working directory does not move. Where a host router chooses
 accounts by directory, its route must already point to the destination; an
 inconsistent route refuses before copying because that wrapper can discard
 the config directory passed by the map. The panel does not rewrite a router's
@@ -3080,11 +3082,16 @@ screen.
 **The host's main session is not closed from the panel, but it is restarted.**
 The session living in the home directory is the one the panel itself lives
 next to, and it has no close button, just as the panel's own container has no
-stop. Where several sessions live there, the main one is the one under the
-name the host gives its main session (`AACP_HOME_SESSION`), and the others
-close as any session does; a lone one is the main session whatever its name. The executor tells a session's directory by the link under `/proc`, which
+stop. This applies across Claude, Codex and Gemini (`agy`), excluding helpers
+opened through `session_open` even when they run in the home directory. Where
+several non-helper sessions live there, the main one is the one under the
+name the host gives its main session (`AACP_HOME_SESSION`, matched across
+agents and against Codex titles too), and the others
+close as any session does; a lone one is the main session whatever its name. The executor tells a Claude session's directory by the link under `/proc`, which
 the collector reads for it, as "Three processes" says, and, where that goes
-unread, by the directory claude writes into the file of the live session. `session.restart` ends a session the gentle way — the same wait for the
+unread, by the directory claude writes into the file of the live session; Codex
+threads use their daemon directory, and Gemini sessions use their working
+directory. `session.restart` ends a session the gentle way — the same wait for the
 transcript — and starts a new one with an empty context, or, asked to go on,
 resuming the conversation it closed; the old transcript stays in the archive.
 A restart asked to go on may carry the message the session wrote itself to go
@@ -3963,13 +3970,19 @@ first (`contours.Serves`, `agent/contours.py` `served`, one table of cases for
 both): an agent left out has no contour or home — no claude contour,
 `~/.claude` included, no codex home, `~/.codex` included, so no daemon the
 executor links — and the executor starts and resumes none of its sessions and
-makes none of its accounts. The snapshot names the agents: the service
+makes none of its accounts. When neither the map nor a launch request names an
+agent, the service and executor default to the first served agent in
+`AACP_AGENTS` order (Claude when unset); existing records and resumes with an
+empty agent remain Claude. When no contour has `~/.claude`, `personal` without
+a `configDir` is marked `default`, and session rows and push quieting resolve
+contours without a Claude `configDir` by contour name to `contour:<id>`. The snapshot names the agents: the service
 refuses a start of another before the executor is asked, and New and the form
 of a new account offer those alone. The releases of the codex daemons and the
 runs of `codex exec` the collector reads go with codex: a host that does not
-serve it has none, whatever an executor kept before. A claude contour carries the codex home paired with it in the
-snapshot, and a codex home no claude contour carries stands with its home
-alone: with claude left out, every one.
+serve it has none, whatever an executor kept before. A claude contour carries
+the codex and agy homes paired with it in the snapshot, and any codex or agy
+home no claude contour carries stands with its home alone so New contour offers
+it: with claude left out, every one.
 The keys of the agent's homes stay in host.env for a run that chooses it
 again. No key, or a blank one, serves every agent, as before the installer
 wrote it.

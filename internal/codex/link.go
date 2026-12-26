@@ -538,6 +538,34 @@ func (ls *Links) Find(name string) []Thread {
 	return out
 }
 
+// All returns every live thread across all linked daemons.
+func (ls *Links) All() []Thread {
+	if ls == nil {
+		return nil
+	}
+	var out []Thread
+	for _, l := range ls.links() {
+		l.mu.Lock()
+		for id := range l.threads {
+			out = append(out, Thread{Link: l, ID: id, Name: SessionName(id)})
+		}
+		l.mu.Unlock()
+	}
+	return out
+}
+
+// Title returns the name the panel gave threadID while codex still calls it by
+// that name, or empty otherwise.
+func (l *Link) Title(threadID string) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t, ok := l.threads[threadID]
+	if !ok || t.info.Name == nil || t.given == "" || !sameName(*t.info.Name, t.given) {
+		return ""
+	}
+	return t.given
+}
+
 // Sweep removes the state files of codex threads whose executor is gone. A
 // file outlives an executor stopped hard, and the threads it names may have
 // ended since; the executor that runs now writes its own.

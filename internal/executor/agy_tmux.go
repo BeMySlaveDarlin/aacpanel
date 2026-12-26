@@ -915,8 +915,14 @@ func (e *Executor) agyTmuxAction(ctx context.Context, ts agyTmux, req action.Req
 	case action.WindowClose:
 		return e.agyTmuxWindowClose(ctx, ts)
 	case action.SessionClose:
+		if err := e.checkCloseHome(ts.CWD, ts.Name, "", isHelperAgyTmux(ts), isSupersededProcess(ts.SessionID, ts.PID)); err != nil {
+			return "", err
+		}
 		return e.agyTmuxClose(ctx, ts, req.Conversation, req.Sleeping)
 	case action.SessionKill:
+		if err := e.checkCloseHome(ts.CWD, ts.Name, "", isHelperAgyTmux(ts), isSupersededProcess(ts.SessionID, ts.PID)); err != nil {
+			return "", err
+		}
 		return e.killAgyTmux(ctx, ts)
 	case action.SessionRestart:
 		detail, _, err := e.agyTmuxRestart(ctx, ts, req)

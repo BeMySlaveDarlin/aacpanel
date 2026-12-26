@@ -446,6 +446,8 @@ func (s *Server) fillMap(list []store.Profile) {
 type hostAccount struct {
 	Name      string              `json:"name"`
 	ConfigDir string              `json:"configDir"`
+	CodexHome string              `json:"codexHome,omitempty"`
+	AgyHome   string              `json:"agyHome,omitempty"`
 	Auth      string              `json:"auth,omitempty"`
 	Route     *store.ProfileRoute `json:"route,omitempty"`
 }
@@ -472,13 +474,22 @@ func (s *Server) unmappedAccounts(list []store.Profile) []hostAccount {
 	}
 	for _, c := range s.host.Contours() {
 		dir := cleanDir(c.ConfigDir)
-		if dir == "" || mapped[dir] || named[c.Name] {
-			continue
+		if dir == "" {
+			if c.CodexHome == "" && c.AgyHome == "" {
+				continue
+			}
+			if _, exists := byName[c.Name]; exists {
+				continue
+			}
+		} else {
+			if mapped[dir] || named[c.Name] {
+				continue
+			}
+			if p, ok := byName[c.Name]; ok && movedHere(p, c) {
+				continue
+			}
 		}
-		if p, ok := byName[c.Name]; ok && movedHere(p, c) {
-			continue
-		}
-		a := hostAccount{Name: c.Name, ConfigDir: c.ConfigDir, Auth: c.Auth}
+		a := hostAccount{Name: c.Name, ConfigDir: c.ConfigDir, CodexHome: c.CodexHome, AgyHome: c.AgyHome, Auth: c.Auth}
 		if c.Routed {
 			a.Route = &store.ProfileRoute{Prefix: c.Prefix}
 		}
@@ -1124,15 +1135,21 @@ func sessionsByContour(payload []byte, list []store.Profile) []byte {
 // claude's or codex's. byAccount names the account of the map a home is of.
 type contourIDs struct {
 	byDir, byName map[string]int
-	byAccount     map[accountName]int
+	// homeless are the contours with no directory of their own, which a row
+	// can name by nothing but their name. A contour that has a directory is
+	// told by it alone: its name on the map need not be the host's.
+	homeless  map[string]int
+	byAccount map[accountName]int
 }
 
 func contourIDsOf(list []store.Profile) contourIDs {
 	ids := contourIDs{byDir: make(map[string]int, len(list)), byName: make(map[string]int, len(list)),
-		byAccount: map[accountName]int{}}
+		homeless: map[string]int{}, byAccount: map[accountName]int{}}
 	for _, p := range list {
 		if dir := cleanDir(p.ConfigDir); dir != "" {
 			ids.byDir[dir] = p.ID
+		} else {
+			ids.homeless[p.Name] = p.ID
 		}
 		ids.byName[p.Name] = p.ID
 		for _, a := range p.Accounts {
@@ -1194,14 +1211,23 @@ func (ids contourIDs) accountOfFor(dir, agent string) int {
 func putContour(row map[string]json.RawMessage, ids contourIDs) {
 	raw, ok := row["configDir"]
 	delete(row, "configDir")
-	if !ok {
-		return
-	}
 	var dir string
-	if err := json.Unmarshal(raw, &dir); err != nil {
+	if ok {
+		if err := json.Unmarshal(raw, &dir); err != nil {
+			return
+		}
+	}
+	if dir != "" {
+		if id := ids.of(dir); id != 0 {
+			row["contour"] = json.RawMessage(strconv.Itoa(id))
+		}
 		return
 	}
-	if id := ids.of(dir); id != 0 {
+	var profile string
+	if err := json.Unmarshal(row["profile"], &profile); err != nil || profile == "" {
+		return
+	}
+	if id := ids.homeless[profile]; id != 0 {
 		row["contour"] = json.RawMessage(strconv.Itoa(id))
 	}
 }

@@ -30,7 +30,7 @@ export function NewContour({ profiles, accounts, onClose, onDone, onManual, onAc
     const take = async (a) => {
         setProblem("");
         const prefix = a.route && a.route.prefix !== "*" ? a.route.prefix : "";
-        const result = await run("profile.add", a.name, { fields: { name: a.name, configDir: a.configDir, prefix } });
+        const result = await run("profile.add", a.name, { fields: { name: a.name, configDir: a.configDir || "", prefix } });
         if (result && result.ok) {
             onDone(result.data);
             onClose();
@@ -49,14 +49,26 @@ export function NewContour({ profiles, accounts, onClose, onDone, onManual, onAc
             ? html`<p class="empty">Every account of this host is on the map. An account is set up on the host — its config
                 directory, its token${byHand ? "" : ", its line in the router's registry"} — and then it shows here.</p>`
             : list.map((a) => {
-                const auth = authState(a);
+                if (a.configDir) {
+                    const auth = authState(a);
+                    return html`
+                        <button class="pzaccount" type="button" key=${a.configDir} onClick=${() => take(a)}>
+                            <span class="pzaccountname">${a.name}</span>
+                            <span class="pzhelp pfpath">${a.configDir}</span>
+                            <span class="pzhelp">${auth.text}${a.route
+                                ? ` · routed by ${a.route.prefix === "*" ? "every directory no other contour takes" : a.route.prefix}`
+                                : " · not in the router's registry"}</span>
+                        </button>
+                    `;
+                }
+                const path = [a.codexHome, a.agyHome].filter(Boolean).join(" · ");
+                const desc = a.codexHome && a.agyHome ? "Codex and Gemini homes on this host"
+                    : a.codexHome ? "Codex home on this host" : "Gemini home on this host";
                 return html`
-                    <button class="pzaccount" type="button" key=${a.configDir} onClick=${() => take(a)}>
+                    <button class="pzaccount" type="button" key=${a.codexHome || a.agyHome || a.name} onClick=${() => take(a)}>
                         <span class="pzaccountname">${a.name}</span>
-                        <span class="pzhelp pfpath">${a.configDir}</span>
-                        <span class="pzhelp">${auth.text}${a.route
-                            ? ` · routed by ${a.route.prefix === "*" ? "every directory no other contour takes" : a.route.prefix}`
-                            : " · not in the router's registry"}</span>
+                        <span class="pzhelp pfpath">${path}</span>
+                        <span class="pzhelp">${desc}</span>
                     </button>
                 `;
             })}
