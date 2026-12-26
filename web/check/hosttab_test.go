@@ -77,10 +77,11 @@ func TestTheHostTabPagesTheContainersTheMachineAndTheJournal(t *testing.T) {
 		Heavy      heavySeen `json:"heavy"`
 		HeavyEmpty heavySeen `json:"heavyEmpty"`
 		Programs   struct {
-			Before      string `json:"before"`
-			After       string `json:"after"`
-			Unavailable bool   `json:"unavailable"`
-			Sent        []struct {
+			Before       string `json:"before"`
+			After        string `json:"after"`
+			AgyHasButton bool   `json:"agyHasButton"`
+			Unavailable  bool   `json:"unavailable"`
+			Sent         []struct {
 				Kind   string `json:"kind"`
 				Target string `json:"target"`
 			} `json:"sent"`
@@ -150,10 +151,13 @@ func TestTheHostTabPagesTheContainersTheMachineAndTheJournal(t *testing.T) {
 	// The menu is read before anything is pressed: a walk that lost its way
 	// for want of the Host button still says what the menu read.
 	t.Run("agent versions and their updates belong to the host", func(t *testing.T) {
-		for _, want := range []string{"Codex", "0.163.0", "Claude", "2.1.283", "passed", "Updated by the panel", "2.1.284 is out", "latest channel", "work: restart pending: 2 turns running"} {
+		for _, want := range []string{"Codex", "0.163.0", "Claude", "2.1.283", "Gemini", "1.6.2", "Updated outside the panel", "passed", "Updated by the panel", "2.1.284 is out", "latest channel", "work: restart pending: 2 turns running"} {
 			if !strings.Contains(got.Programs.Before, want) {
 				t.Errorf("host programs omit %q: %s", want, got.Programs.Before)
 			}
+		}
+		if got.Programs.AgyHasButton {
+			t.Error("Gemini row must not render an update button")
 		}
 		if len(got.Programs.Sent) != 2 || got.Programs.Sent[0].Kind != "codex.update" || got.Programs.Sent[1].Kind != "claude.update" || got.Programs.Sent[0].Target != "host" || got.Programs.Sent[1].Target != "host" {
 			t.Errorf("update requests: %+v", got.Programs.Sent)

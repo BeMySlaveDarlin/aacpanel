@@ -73,9 +73,9 @@ function PeriodSwitch({ period, onPick }) {
     `;
 }
 
-// AccountSwitch narrows the four tiles to an account of claude, beside the
-// switch of the period: the hours each conversation ran on the account's
-// home. Absent where the map has no such accounts.
+// AccountSwitch narrows the four tiles to an account of claude, codex or agy,
+// beside the switch of the period: the hours each conversation ran on the
+// account's home. Absent where the map has no such accounts.
 function AccountSwitch({ accounts, account, onPick }) {
     if (accounts.length === 0) return null;
     return html`

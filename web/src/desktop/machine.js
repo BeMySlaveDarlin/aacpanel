@@ -295,7 +295,7 @@ export function MachineCenter({ snapshot, probes: fromDB, history, topCpu, topMe
                 </div>
             </div>
             ${cat !== "probes" && body()}
-            <${Programs} programs=${snapshot && snapshot.programs} exec=${exec} onDone=${onDone} />
+            <${Programs} programs=${snapshot && snapshot.programs} agents=${snapshot && snapshot.host && snapshot.host.agents} exec=${exec} onDone=${onDone} />
             <${HostShutdown} shutdown=${snapshot && snapshot.shutdown} sessions=${snapshot && snapshot.sessions} exec=${exec} onDone=${onDone} />
             <${HeavyRuns} queue=${snapshot?.heavy} error=${snapshot?.heavyError} />
             <${PanelRelease} panel=${snapshot && snapshot.panel} />

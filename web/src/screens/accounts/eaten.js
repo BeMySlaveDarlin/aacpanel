@@ -10,13 +10,13 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { ago, plural } from "../../format.js";
-import { isCodex, shownName } from "../../agent.js";
+import { isAgy, isCodex, shownName } from "../../agent.js";
 import { Chips } from "../../ui/chips.js";
 import { BY_PROJECT, BY_SESSION, inboundOf, useUsageBreakdown, useUsageScan } from "../../data/usage.js";
 import { Blank, Row, SEG_COLORS, SEG_REST, ShareBar, pctText, troubleOf } from "../../desktop/usage/parts.js";
 import { agentLabel, windowsOf } from "../../accounts.js";
 
-const EATEN_AGENTS = new Set(["claude", "codex"]);
+const EATEN_AGENTS = new Set(["claude", "codex", "agy"]);
 
 const SPANS = [
     { id: "5h", label: "5h window", sec: 5 * 3600 },
@@ -58,7 +58,7 @@ export function eaters(projectRows, sessionRows, live, accountId) {
             continue;
         }
         const match = live.find((l) => l.sessionId === r.key);
-        const name = match && isCodex(match) ? shownName(match) : r.name;
+        const name = match && (isCodex(match) || isAgy(match)) ? shownName(match) : r.name;
         const key = `${r.project || ""}\n${name}`;
         const at = sessions.get(key) || {
             key, name, project: r.project || "", label: r.project ? r.label : OUTSIDE,
@@ -115,14 +115,14 @@ export function eaters(projectRows, sessionRows, live, accountId) {
 }
 
 // WhoAte is the part of the card of an account that says who ate its
-// windows, a tab a window. Usage is collected for claude and codex accounts;
-// any other agent says so in its place.
+// windows, a tab a window. Usage is collected for claude, codex and agy
+// accounts; any other agent says so in its place.
 export function WhoAte({ account, sessions }) {
     if (!EATEN_AGENTS.has(account.agent)) {
         return html`
             <div class="aceaten">
                 <div class="aceatenhead"><span>who ate it</span></div>
-                <p class="acnone">The panel collects usage for claude and codex sessions alone, so it cannot say who ate the windows of a ${agentLabel(account.agent)} account.</p>
+                <p class="acnone">The panel does not collect usage for ${agentLabel(account.agent)} sessions, so it cannot say who ate the windows of a ${agentLabel(account.agent)} account.</p>
             </div>
         `;
     }

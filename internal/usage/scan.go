@@ -34,14 +34,15 @@ type Store interface {
 
 // State is what to show a person while a scan runs or does not.
 type State struct {
-	Running    bool              `json:"running"`
-	StartedAt  *time.Time        `json:"startedAt,omitempty"`
-	FinishedAt *time.Time        `json:"finishedAt,omitempty"`
-	Error      string            `json:"error,omitempty"`
-	Contours   []ContourProgress `json:"contours"`
-	Failed     int               `json:"failed"`
-	Missing    int               `json:"missing"`
-	Skipped    int               `json:"skipped"`
+	Running      bool              `json:"running"`
+	StartedAt    *time.Time        `json:"startedAt,omitempty"`
+	FinishedAt   *time.Time        `json:"finishedAt,omitempty"`
+	Error        string            `json:"error,omitempty"`
+	Contours     []ContourProgress `json:"contours"`
+	Failed       int               `json:"failed"`
+	FailedReason string            `json:"failedReason,omitempty"`
+	Missing      int               `json:"missing"`
+	Skipped      int               `json:"skipped"`
 }
 
 // ContourProgress is how much is ahead and how much is done in one contour.
@@ -220,12 +221,12 @@ func (s *Scanner) write(ctx context.Context, p plan, res Result, offset int64) e
 		return fmt.Errorf("the agent answered about a file that was not requested: %q", res.Path)
 	}
 	if res.Error != "" {
-		s.failed()
+		s.failed(res.Error)
 		return nil
 	}
 	file, err := toStore(res, f, offset)
 	if err != nil {
-		s.failed()
+		s.failed(err.Error())
 		return nil
 	}
 	if err := s.db.WriteUsageFile(ctx, file); err != nil {
@@ -243,10 +244,13 @@ func (s *Scanner) write(ctx context.Context, p plan, res Result, offset int64) e
 	return nil
 }
 
-func (s *Scanner) failed() {
+func (s *Scanner) failed(reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.state.Failed++
+	if s.state.FailedReason == "" {
+		s.state.FailedReason = strings.TrimSpace(reason)
+	}
 }
 
 type plan struct {

@@ -629,7 +629,9 @@ def mark_withdrawn(items, sid):
 def programs():
     """Returns installed agent versions and the last update verdict kept by the executor."""
     out = {}
-    for name in ("codex", "claude"):
+    for name in ("codex", "claude", "agy"):
+        if not contours.served(name):
+            continue
         try:
             with open(os.path.join(kept_dir(), "programs", name + ".json"), encoding="utf-8") as f:
                 row = json.load(f)

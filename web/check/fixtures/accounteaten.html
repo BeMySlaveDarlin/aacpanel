@@ -6,6 +6,7 @@
 <div id="frame"></div>
 <div id="codex"></div>
 <div id="agy"></div>
+<div id="other"></div>
 <div id="weekly"></div>
 <script type="module">
 // Who ate the windows of an account, on its card: the page of the accounts
@@ -41,7 +42,10 @@ const accounts = {
     cx: { id: 23, profileId: 7, agent: "codex", name: "evirma", pool: "", sort: 0, signedIn: true,
         limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "codex", account: "evirma",
             fiveHour: { pct: 40, resetsAt: reset5h }, sevenDay: { pct: 55, resetsAt: reset7d } } },
-    agy: { id: 25, profileId: 7, agent: "agy", name: "evirma-agy", pool: "", sort: 0, signedIn: true },
+    agy: { id: 25, profileId: 7, agent: "agy", name: "evirma-agy", pool: "", sort: 0, signedIn: true,
+        limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "agy", account: "evirma-agy",
+            fiveHour: { pct: 30, resetsAt: reset5h }, sevenDay: { pct: 50, resetsAt: reset7d } } },
+    other: { id: 26, profileId: 7, agent: "other", name: "evirma-other", pool: "", sort: 0, signedIn: true },
     weekly: { id: 24, profileId: 7, agent: "claude", name: "evirma-3", pool: "", sort: 2, signedIn: true,
         limits: { at: now - 30, ageSec: 30, profile: "Evirma", agent: "claude", account: "evirma-3",
             sevenDay: { pct: 40, resetsAt: reset7d } } },
@@ -60,6 +64,10 @@ const snapshot = {
         { session: "codex-1111aaaa", title: "refactor-auth", sessionId: "cx1", agent: "codex", accountId: 23, contour: 7,
           status: "busy", cwd: "/srv/wb-parser", project: { name: "wb-parser", session: "wb-parser" } },
         { session: "codex-2222bbbb", sessionId: "cx2", agent: "codex", accountId: 23, contour: 7,
+          status: "idle", cwd: "/srv/infra", project: { name: "infra", session: "infra" } },
+        { session: "agy-3333cccc", title: "gemini-plan", sessionId: "ag1", agent: "agy", accountId: 25, contour: 7,
+          status: "busy", cwd: "/srv/wb-parser", project: { name: "wb-parser", session: "wb-parser" } },
+        { session: "agy-4444dddd", sessionId: "ag2", agent: "agy", accountId: 25, contour: 7,
           status: "idle", cwd: "/srv/infra", project: { name: "infra", session: "infra" } },
     ],
 };
@@ -104,6 +112,15 @@ const codexSpend = {
         ],
     },
 };
+const agySpend = {
+    [fiveFrom]: {
+        project: [row("/srv/wb-parser", "wb-parser", 700), row("/srv/infra", "infra", 300), row("", "", 0, { outside: true })],
+        session: [
+            row("ag1", "wb-parser", 700, { project: "/srv/wb-parser", name: "gemini-plan", agent: "agy", subInbound: 100 }),
+            row("ag2", "infra", 300, { project: "/srv/infra", name: "agy-4444dddd", agent: "agy" }),
+        ],
+    },
+};
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const asked = [];
@@ -133,7 +150,7 @@ window.fetch = counted(async (url, init) => {
         const acc = u.searchParams.get("account") || "";
         const from = u.searchParams.get("from") || "";
         asked.push({ by, account: acc, from, to: u.searchParams.get("to") || "" });
-        const got = (acc === "23" ? codexSpend : spend())[from];
+        const got = (acc === "23" ? codexSpend : acc === "25" ? agySpend : spend())[from];
         return json({ by, rows: got ? got[by] || [] : [] });
     }
     if (u.pathname.startsWith("/api/usage/")) return json({ error: "not here" }, 404);
@@ -240,12 +257,22 @@ window.done = (async () => {
     out.askedCodex = asked.slice(beforeCodex);
     render(null, document.getElementById("codex"));
 
-    // An unsupported agent (agy) asks nothing and says why.
+    // A Gemini (agy) account shows who ate its windows using shown names.
     const beforeAgy = asked.length;
     render(wrap(html`<${WhoAte} account=${accounts.agy} sessions=${snapshot.sessions} />`), document.getElementById("agy"));
+    const agyEl = () => document.querySelector("#agy .aceaten");
+    await until(() => agyEl() && all(".aceatenproj", agyEl()).length > 0);
     await quiet();
-    out.agy = { text: text(document.querySelector("#agy .aceaten")), asked: asked.length - beforeAgy };
+    out.agy = read(agyEl());
+    out.askedAgy = asked.slice(beforeAgy);
     render(null, document.getElementById("agy"));
+
+    // An unsupported agent asks nothing and says why.
+    const beforeOther = asked.length;
+    render(wrap(html`<${WhoAte} account=${accounts.other} sessions=${snapshot.sessions} />`), document.getElementById("other"));
+    await quiet();
+    out.other = { text: text(document.querySelector("#other .aceaten")), asked: asked.length - beforeOther };
+    render(null, document.getElementById("other"));
 
     // An account with no window of five hours opens on the window it has.
     render(wrap(html`<${WhoAte} account=${accounts.weekly} sessions=${snapshot.sessions} />`), document.getElementById("weekly"));

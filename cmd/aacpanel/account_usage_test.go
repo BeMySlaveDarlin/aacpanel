@@ -217,3 +217,90 @@ func TestCodexUsageSpansAndShownNamesPG(t *testing.T) {
 		t.Errorf("unfiltered closed legacy codex row = %+v, want project session aacpanel", byAll[cxLegacy])
 	}
 }
+
+func TestAgyUsageSpansAndShownNamesPG(t *testing.T) {
+	sc := newBoundScene(t)
+	ctx := t.Context()
+	gAgent, gName := "agy", "g1"
+	gAccount, _, err := sc.srv.db.CreateAccount(ctx, sc.contour, store.AccountEdit{Agent: &gAgent, Name: &gName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		agyTitled   = "77777777-7777-4777-8777-77777777aaaa"
+		agyUntitled = "88888888-8888-4888-8888-88888888bbbb"
+		agyNamed    = "99999999-9999-4999-8999-99999999cccc"
+	)
+	gHome := "/home/u/.aacpanel/contours/work/agy/accounts/g1"
+	now := time.Now()
+	sc.srv.host = hostWith(t, `{"bootId":"agy-census","sessionsAt":`+strconv.FormatInt(now.Unix(), 10)+
+		`,"sessions":[`+
+		`{"session":"agy-7777aaaa","title":"gemini-plan","sessionId":"`+agyTitled+`","cwd":"`+sc.dir+`","agent":"agy","agyHome":"`+gHome+`"},`+
+		`{"session":"agy-8888bbbb","sessionId":"`+agyUntitled+`","cwd":"`+sc.dir+`","agent":"agy","agyHome":"`+gHome+`"},`+
+		`{"session":"gemini-custom","sessionId":"`+agyNamed+`","cwd":"`+sc.dir+`","agent":"agy","agyHome":"`+gHome+`"}`+
+		`]}`)
+	pool, err := sc.srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, q := range []string{
+			`DELETE FROM usage_sessions WHERE session_id IN ('` + agyTitled + `','` + agyUntitled + `','` + agyNamed + `')`,
+			`DELETE FROM session_living WHERE boot_id = 'agy-census'`,
+			`DELETE FROM session_boots WHERE boot_id = 'agy-census'`,
+		} {
+			if _, err := pool.Exec(context.Background(), q); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if err := sc.srv.keepLiving(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range []struct {
+		id string
+		in int64
+	}{{agyTitled, 300}, {agyUntitled, 200}, {agyNamed, 100}} {
+		if _, err := pool.Exec(ctx, `INSERT INTO usage_sessions (session_id, contour, agent, cwd) VALUES ($1, 'work', 'agy', $2)`,
+			one.id, sc.dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO usage_1h (session_id, bucket, model, answers, input_tokens)
+			VALUES ($1, date_trunc('hour', now()), 'gemini-4-neon', 1, $2)`, one.id, one.in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask := func(query string) map[string]store.UsageSlice {
+		t.Helper()
+		w := httptest.NewRecorder()
+		sc.srv.apiUsageBreakdown(w, httptest.NewRequest(http.MethodGet, "/api/usage/breakdown?"+query, nil))
+		var got struct {
+			Rows []store.UsageSlice `json:"rows"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+			t.Fatalf("breakdown %s: %d %s", query, w.Code, w.Body.String())
+		}
+		out := map[string]store.UsageSlice{}
+		for _, r := range got.Rows {
+			out[r.Key] = r
+		}
+		return out
+	}
+	byAcc := ask("by=session&period=1d&account=" + strconv.Itoa(gAccount.ID))
+	if byAcc[agyTitled].Name != "gemini-plan" || byAcc[agyTitled].Agent != "agy" {
+		t.Errorf("titled agy row = %+v, want gemini-plan agent agy", byAcc[agyTitled])
+	}
+	if byAcc[agyUntitled].Name != "aacpanel" {
+		t.Errorf("untitled agy row = %+v, want project session aacpanel", byAcc[agyUntitled])
+	}
+	if byAcc[agyNamed].Name != "gemini-custom" {
+		t.Errorf("named agy row = %+v, want gemini-custom", byAcc[agyNamed])
+	}
+
+	sc.srv.host = hostWith(t, `{"bootId":"agy-census","sessionsAt":`+strconv.FormatInt(now.Unix(), 10)+`,"sessions":[]}`)
+	byAll := ask("by=session&period=1d")
+	if byAll[agyTitled].Name != "gemini-plan" || byAll[agyUntitled].Name != "aacpanel" || byAll[agyNamed].Name != "gemini-custom" {
+		t.Errorf("unfiltered closed agy rows = titled:%q untitled:%q named:%q",
+			byAll[agyTitled].Name, byAll[agyUntitled].Name, byAll[agyNamed].Name)
+	}
+}

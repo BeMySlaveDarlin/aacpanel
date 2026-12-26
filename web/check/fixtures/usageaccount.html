@@ -28,7 +28,7 @@ const iso = (min) => new Date((now - min * 60) * 1000).toISOString();
 const profileMap = [
     { id: 7, profile: "Evirma", groups: [{ name: "Parsers", projects: [{ id: 41, name: "wb-parser", path: "/srv/wb-parser", session: "wb-parser", agent: "claude" }] }],
       accounts: [{ id: 22, agent: "claude", name: "main", sort: 1 }, { id: 21, agent: "claude", name: "evirma-1", sort: 0 },
-          { id: 23, agent: "codex", name: "cx", sort: 0 }] },
+          { id: 23, agent: "codex", name: "cx", sort: 0 }, { id: 25, agent: "agy", name: "gx", sort: 0 }] },
     { id: 9, profile: "Algo", groups: [{ name: "Bots", projects: [{ id: 91, name: "algo-bot", path: "/srv/algo", session: "algo-bot", agent: "claude" }] }],
       accounts: [{ id: 31, agent: "claude", name: "main", sort: 0 }] },
 ];
@@ -132,6 +132,10 @@ window.done = (async () => {
         out.codexAsked = since(mark);
         out.codexLimits = all(".ulimit", app).map((l) => `${text(l.querySelector(".ulimitname"))} [${text(l.querySelector(".agentword"))}]: ${all(".limit", l).map(text).join(" | ")}`);
         out.codexSessions = all(".uslices", app)[1] ? all(".urow .nm", all(".uslices", app)[1]).map(text) : [];
+        mark = asked.length;
+        all(".ufilters .chip", app).find((c) => text(c) === "gx").click();
+        await quiet();
+        out.agyAsked = since(mark);
         all(".ufilters .chip", app).find((c) => text(c) === "evirma-1").click();
         await quiet();
         mark = asked.length;
@@ -180,6 +184,10 @@ window.done = (async () => {
     all(".dkhmaccount .uchip", app).find((c) => text(c) === "cx").click();
     await quiet();
     out.codexAsked = since(mark);
+    mark = asked.length;
+    all(".dkhmaccount .uchip", app).find((c) => text(c) === "gx").click();
+    await quiet();
+    out.agyAsked = since(mark);
     mark = asked.length;
     all(".dkhmaccount .uchip", app).find((c) => text(c) === "evirma-1").click();
     await quiet();

@@ -141,12 +141,12 @@ export function contourAccounts(entry, limits) {
         .map((account) => ({ account, limits: rows.find((r) => r.accountId === account.id) || null }));
 }
 
-// usageAccounts are the accounts Usage can be narrowed to: claude's and
-// codex's, whose transcripts and rollouts the usage is read from, ordered by
+// usageAccounts are the accounts Usage can be narrowed to: claude's, codex's
+// and agy's, whose transcripts and rollouts usage is read from, ordered by
 // agent then contour and sort order. Each is named by its name, qualified by
 // its contour and/or agent when another account shares that name. None on a
 // root not laid out for accounts.
-const USAGE_AGENTS = ["claude", "codex"];
+const USAGE_AGENTS = ["claude", "codex", "agy"];
 
 export function usageAccounts(snapshot) {
     if (!accountsOn(snapshot)) return [];

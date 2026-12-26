@@ -89,11 +89,16 @@ def codex_roots():
     return [(name, path) for name, _, path in contours.codex_walked("sessions")]
 
 
+def agy_roots():
+    """Returns the agy brain roots as a pair of contour and directory per contour."""
+    return [(name, path) for name, _, path in contours.agy_walked(os.path.join("antigravity-cli", "brain"))]
+
+
 def roots():
     """Returns every transcript and rollout root as a pair of contour and directory."""
     global _roots_memo
     if _roots_memo is None:
-        _roots_memo = claude_roots() + codex_roots()
+        _roots_memo = claude_roots() + codex_roots() + agy_roots()
     return _roots_memo
 
 
@@ -120,6 +125,10 @@ def listing():
         item["head"] = item.get("head", b"").hex()
         out.append(item)
     for item in _usage("scan_codex")(codex_roots(), heads=True):
+        item = dict(item)
+        item["head"] = item.get("head", b"").hex()
+        out.append(item)
+    for item in _usage("scan_agy")(agy_roots(), heads=True):
         item = dict(item)
         item["head"] = item.get("head", b"").hex()
         out.append(item)

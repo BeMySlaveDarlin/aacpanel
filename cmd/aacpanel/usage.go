@@ -16,6 +16,7 @@ import (
 )
 
 var codexInternalNameRe = regexp.MustCompile(`^codex-[0-9a-fA-F]{8}$`)
+var agyInternalNameRe = regexp.MustCompile(`^agy-[0-9a-fA-F]{8}$`)
 
 var usageAll = time.Unix(0, 0)
 
@@ -128,7 +129,7 @@ func (s *Server) apiUsageBreakdown(w http.ResponseWriter, r *http.Request) {
 		if f.Account != 0 {
 			err = s.nameAccountRows(r.Context(), f.Account, rows)
 		} else {
-			err = s.nameCodexRows(r.Context(), rows)
+			err = s.nameAgentRows(r.Context(), rows)
 		}
 	}
 	if err != nil {
@@ -157,19 +158,20 @@ func (s *Server) nameAccountRows(ctx context.Context, account int, rows []store.
 		if !got.MovedAt.IsZero() {
 			rows[i].MovedAt = got.MovedAt.Unix()
 		}
-		if rows[i].Agent == schema.AgentCodex {
-			s.upgradeCodexName(&rows[i])
+		if rows[i].Agent == schema.AgentCodex || rows[i].Agent == schema.AgentAgy {
+			s.upgradeAgentName(&rows[i])
 		}
 	}
 	return nil
 }
 
-// nameCodexRows resolves shown names for codex sessions on unfiltered session
-// breakdowns: live title, else latest span session name, else project session.
-func (s *Server) nameCodexRows(ctx context.Context, rows []store.UsageSlice) error {
+// nameAgentRows resolves shown names for codex and agy sessions on unfiltered
+// session breakdowns: live title (or non-internal live name for agy), else
+// latest span session name, else project session.
+func (s *Server) nameAgentRows(ctx context.Context, rows []store.UsageSlice) error {
 	var keys []string
 	for _, row := range rows {
-		if row.Agent == schema.AgentCodex {
+		if row.Agent == schema.AgentCodex || row.Agent == schema.AgentAgy {
 			keys = append(keys, row.Key)
 		}
 	}
@@ -181,16 +183,22 @@ func (s *Server) nameCodexRows(ctx context.Context, rows []store.UsageSlice) err
 		return err
 	}
 	for i := range rows {
-		if rows[i].Agent != schema.AgentCodex {
+		if rows[i].Agent != schema.AgentCodex && rows[i].Agent != schema.AgentAgy {
 			continue
 		}
 		if s.host != nil {
-			if live, ok := s.host.LiveSessionOf(rows[i].Key); ok && live.Title != "" {
-				rows[i].Name = live.Title
-				continue
+			if live, ok := s.host.LiveSessionOf(rows[i].Key); ok {
+				if live.Title != "" {
+					rows[i].Name = live.Title
+					continue
+				}
+				if rows[i].Agent == schema.AgentAgy && live.Name != "" && !agyInternalNameRe.MatchString(live.Name) {
+					rows[i].Name = live.Name
+					continue
+				}
 			}
 		}
-		if span := spans[rows[i].Key]; span != "" && !codexInternalNameRe.MatchString(span) {
+		if span := spans[rows[i].Key]; span != "" && !isInternalAgentName(rows[i].Agent, span) {
 			rows[i].Name = span
 			continue
 		}
@@ -201,19 +209,35 @@ func (s *Server) nameCodexRows(ctx context.Context, rows []store.UsageSlice) err
 	return nil
 }
 
-// upgradeCodexName keeps a codex account row showing its panel title or project
-// session instead of an internal codex-<tail> id, leaving empty run rows empty
-// so they stay grouped under runs.
-func (s *Server) upgradeCodexName(row *store.UsageSlice) {
+// upgradeAgentName keeps codex and agy account rows showing their panel title
+// (or non-internal name) or project session instead of generated codex-/agy-
+// ids, leaving empty run rows empty so they stay grouped under runs.
+func (s *Server) upgradeAgentName(row *store.UsageSlice) {
 	if s.host != nil {
-		if live, ok := s.host.LiveSessionOf(row.Key); ok && live.Title != "" {
-			row.Name = live.Title
-			return
+		if live, ok := s.host.LiveSessionOf(row.Key); ok {
+			if live.Title != "" {
+				row.Name = live.Title
+				return
+			}
+			if row.Agent == schema.AgentAgy && live.Name != "" && !agyInternalNameRe.MatchString(live.Name) {
+				row.Name = live.Name
+				return
+			}
 		}
 	}
-	if codexInternalNameRe.MatchString(row.Name) && row.ProjectSession != "" {
+	if isInternalAgentName(row.Agent, row.Name) && row.ProjectSession != "" {
 		row.Name = row.ProjectSession
 	}
+}
+
+func isInternalAgentName(agent, name string) bool {
+	if agent == schema.AgentCodex {
+		return codexInternalNameRe.MatchString(name)
+	}
+	if agent == schema.AgentAgy {
+		return agyInternalNameRe.MatchString(name)
+	}
+	return false
 }
 
 func (s *Server) apiUsageModels(w http.ResponseWriter, r *http.Request) {

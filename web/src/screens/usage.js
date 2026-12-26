@@ -101,8 +101,8 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
     const chips = [{ id: ANY, label: "all" }].concat(
         ((names.kind === "ready" && names.data.contours) || []).map((c) => ({ id: c, label: c })),
     );
-    // The accounts of claude and codex narrow every number of the page to the
-    // hours each conversation ran on the account's home, beside the contour.
+    // The accounts of claude, codex and agy narrow every number of the page to
+    // the hours each conversation ran on the account's home, beside the contour.
     const accountChips = accounts.length > 0 ? [{ id: 0, label: "any account" }, ...accounts] : [];
 
     return html`
@@ -120,7 +120,7 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
 
         <${Limits} limits=${snapshot && snapshot.limits} account=${picked} />
 
-        <${Totals} state=${totals} />
+        <${Totals} state=${totals} scan=${scan} />
 
         <section class="card">
             <${Graph} state=${points} step=${step} />
@@ -232,10 +232,13 @@ function valueOf(row) {
     return row.outside ? OUTSIDE : row.key;
 }
 
-function Totals({ state }) {
+function Totals({ state, scan }) {
     if (state.kind !== "ready") return html`<section class="card"><${Note} state=${state} /></section>`;
 
     const { summary: sum, inbound, subShareIn, subShareOut } = state.data;
+    const round = (scan && scan.scan && scan.scan.state) || {};
+    const failed = round.failed || 0;
+    const failedReason = round.failedReason || "";
     return html`
         <section class="card uthree">
             <div class="utotal">
@@ -254,6 +257,11 @@ function Totals({ state }) {
                 subagents ${share(subShareIn * 100)} in · ${share(subShareOut * 100)} out
                 · ${sum.sessions} ${plural(sum.sessions, "conversation", "conversations")}
             </p>
+            ${failed > 0 && html`
+                <p class="hint crit usub">
+                    ${`${failed} ${plural(failed, "file", "files")} could not be parsed${failedReason ? `: ${failedReason}` : ""}`}
+                </p>
+            `}
         </section>
     `;
 }
@@ -354,7 +362,10 @@ function Rescan({ state }) {
     const price = estimate
         ? `${estimate.pendingFiles} ${plural(estimate.pendingFiles, "file", "files")} · ${bytes(estimate.pendingBytes)}`
         : "";
-    const round = scanProgress(state.scan.state);
+    const last = state.scan.state || {};
+    const round = scanProgress(last);
+    const failed = last.failed || 0;
+    const failedReason = last.failedReason || "";
 
     return html`
         <section class="card uscan">
@@ -365,6 +376,10 @@ function Rescan({ state }) {
                 ${files ? ` · ${files} ${plural(files, "file", "files")} on record` : ""}
             </p>
             ${agentError && html`<p class="hint warn">${agentError}</p>`}
+            ${last.error && html`<p class="hint crit">${last.error}</p>`}
+            ${failed > 0 && html`
+                <p class="hint crit">${`${failed} ${plural(failed, "file", "files")} could not be parsed${failedReason ? `: ${failedReason}` : ""}`}</p>
+            `}
             ${error && html`<p class="hint crit">${error}</p>`}
             <button class="btn primary uscango" type="button"
                     disabled=${state.running || state.starting} onClick=${go}>

@@ -19,6 +19,9 @@ export function Today({ summary, series, scan, onOpen, onScan, onCache }) {
     const hit = data ? (data.hit || 0) * 100 : 0;
     const open = scan.collected ? onOpen : null;
     const cache = scan.collected ? onCache : null;
+    const last = (scan.scan && scan.scan.state) || {};
+    const failed = last.failed || 0;
+    const failedReason = last.failedReason || "";
 
     return html`
         <section class="dkwidget uwg uday">
@@ -35,6 +38,9 @@ export function Today({ summary, series, scan, onOpen, onScan, onCache }) {
                         <p class="uwgsub">
                             ${`${tokens(sum.output)} out · ${sum.answers} ${sum.answers === 1 ? "answer" : "answers"}`}
                         </p>
+                        ${failed > 0 && html`
+                            <p class="uwgsub crit">${`${failed} ${failed === 1 ? "file" : "files"} could not be parsed${failedReason ? `: ${failedReason}` : ""}`}</p>
+                        `}
                         ${scan.running
                             ? html`<${Progress} scan=${scan} />`
                             : html`<${HourBars} series=${series} />`}
@@ -85,6 +91,9 @@ export function HourBars({ series }) {
 
 function FirstScan({ scan, onScan }) {
     const est = scan.scan.estimate;
+    const last = scan.scan.state || {};
+    const failed = last.failed || 0;
+    const failedReason = last.failedReason || "";
     const err = scan.scan.agentError || scan.scan.estimateError || scan.error || "";
     if (!scan.scan.available) {
         return html`<${Blank} kind="warn">${scan.scan.reason || "usage collection is not configured"}<//>`;
@@ -103,6 +112,9 @@ function FirstScan({ scan, onScan }) {
             <p class="uwgsub">Usage has not been collected yet.</p>
             ${est && html`
                 <p class="uwgsub">${`${est.files} files · ${gb(est.bytes)}`}</p>
+            `}
+            ${failed > 0 && html`
+                <p class="uwgsub crit">${`${failed} ${failed === 1 ? "file" : "files"} could not be parsed${failedReason ? `: ${failedReason}` : ""}`}</p>
             `}
             ${err && html`<p class="uwgsub crit">${err}</p>`}
             <button class="btn" type="button" onClick=${onScan}>Collect usage</button>

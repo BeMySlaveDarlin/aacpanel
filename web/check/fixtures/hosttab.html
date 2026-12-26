@@ -101,6 +101,7 @@ const snapshot = {
     programs: {
         codex: { version: "0.163.0", checkedVersion: "0.163.0", verdict: "passed", detail: "The protocol contract passed.", restartPending: { work: "restart pending: 2 turns running" } },
         claude: { version: "2.1.283", latest: "2.1.284", channel: "latest" },
+        agy: { version: "1.6.2" },
     },
     at: 1, hostName: "helios", sessions: [], profileMap: [], limits: null,
     host: {
@@ -365,7 +366,8 @@ window.done = (async () => {
         out.order = [machine.querySelector(".metrics"), traffic, machine.querySelector(".programs"), machine.querySelector(".lancert"), probes].map((el) => (el ? Array.from(machine.querySelectorAll("*")).indexOf(el) : -1));
         await pause("machine");
         const programRows = () => Array.from(pageAt(1).querySelectorAll(".program-row"));
-        out.programs = { before: text(pageAt(1).querySelector(".programs")) };
+        const updateButtons = () => programRows().map((el) => el.querySelector("button")).filter(Boolean);
+        out.programs = { before: text(pageAt(1).querySelector(".programs")), agyHasButton: Boolean(programRows().find((el) => text(el.querySelector("strong")) === "Gemini")?.querySelector("button")) };
         for (const name of ["Codex", "Claude"]) {
             programRows().find((el) => text(el.querySelector("strong")) === name).querySelector("button").click();
             await until(() => document.querySelector(".sheet.on .btn.primary"));
@@ -379,12 +381,12 @@ window.done = (async () => {
         exec.kinds = [];
         props.snapshot = { ...snapshot };
         start();
-        await until(() => programRows().every((el) => el.querySelector("button").disabled));
-        out.programs.unavailable = programRows().every((el) => el.querySelector("button").disabled);
+        await until(() => updateButtons().every((b) => b.disabled));
+        out.programs.unavailable = updateButtons().every((b) => b.disabled);
         exec.kinds = knownKinds;
         props.snapshot = { ...snapshot };
         start();
-        await until(() => programRows().every((el) => !el.querySelector("button").disabled));
+        await until(() => updateButtons().every((b) => !b.disabled));
         out.further = await swipe(1, "Journal");
         await until(() => pageAt(2).querySelector(".entry"));
         out.journal = look("Journal");

@@ -146,6 +146,20 @@ func codexShownName(title string, found mapProject, inMap bool, fallback string)
 	return fallback
 }
 
+// agyShownName matches shownName in web/src/agent.js for Gemini sessions:
+// title first, else project session when the name is a generated agy- id.
+func agyShownName(title string, found mapProject, inMap bool, fallback string) string {
+	if title != "" {
+		return title
+	}
+	if inMap && agyInternalNameRe.MatchString(fallback) {
+		if name := sessionNameOf(found.project); name != "" {
+			return name
+		}
+	}
+	return fallback
+}
+
 func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 	snap, err := s.livingSnapshot(now)
 	if err != nil {
@@ -197,6 +211,8 @@ func (s *Server) keepLiving(ctx context.Context, now time.Time) error {
 			spanSession := row.Name
 			if agent == schema.AgentCodex {
 				spanSession = codexShownName(row.Title, found, inMap, row.Name)
+			} else if agent == schema.AgentAgy {
+				spanSession = agyShownName(row.Title, found, inMap, row.Name)
 			}
 			onAccounts = append(onAccounts, store.AccountSeen{Conversation: row.SessionID, Session: spanSession, AccountID: id})
 		}

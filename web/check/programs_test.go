@@ -121,3 +121,27 @@ func TestClaudeProgramsView(t *testing.T) {
 		}
 	}
 }
+
+func TestVisibleAgents(t *testing.T) {
+	cases := []struct {
+		in   any
+		want []any
+	}{
+		{nil, []any{"codex", "claude", "agy"}},
+		{[]any{}, []any{"codex", "claude", "agy"}},
+		{[]any{"agy"}, []any{"agy"}},
+		{[]any{"claude", "agy"}, []any{"claude", "agy"}},
+		{[]any{"codex"}, []any{"codex"}},
+		{[]any{"other"}, []any{}},
+	}
+	calls := make([][]any, len(cases))
+	for i, c := range cases {
+		calls[i] = []any{c.in}
+	}
+	got := runModuleJS(t, "src/screens/programs.js", "visibleAgents", calls)
+	for i, c := range cases {
+		if !reflect.DeepEqual(got[i], c.want) {
+			t.Errorf("visibleAgents(%#v) = %#v, want %#v", c.in, got[i], c.want)
+		}
+	}
+}

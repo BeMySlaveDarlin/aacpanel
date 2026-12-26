@@ -78,11 +78,11 @@ func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 	}{{"phone", runFixture}, {"desk", runWideFixture}} {
 		t.Run(screen.name, func(t *testing.T) {
 			var got struct {
-				Five, Fresh, Seven, Weekly, Codex eatenRead
-				Asked5, AskedFresh, Asked7        []eatenAsk
-				AskedCodex                        []eatenAsk
-				StartedAtOpen, Collected          int
-				Agy                               struct {
+				Five, Fresh, Seven, Weekly, Codex, Agy eatenRead
+				Asked5, AskedFresh, Asked7             []eatenAsk
+				AskedCodex, AskedAgy                   []eatenAsk
+				StartedAtOpen, Collected               int
+				Other                                  struct {
 					Text  string
 					Asked int
 				}
@@ -156,8 +156,23 @@ func TestTheCardOfAnAccountSaysWhoAteItsWindows(t *testing.T) {
 				part("infra", "25%", 25, "infra · on this account · 25%"),
 				part("other", "20%", 20, "1 closed session · 10%", "subagents and runs · 10%"),
 			})
-			if got.Agy.Asked != 0 || !strings.Contains(got.Agy.Text, "claude and codex sessions alone") {
-				t.Errorf("the card of an agy account asked %d times and says %q", got.Agy.Asked, got.Agy.Text)
+			var agyBy []string
+			for _, a := range got.AskedAgy {
+				agyBy = append(agyBy, a.By)
+				if a.Account != "25" || a.From != strconv.FormatInt(got.Resets.Five, 10) || a.To != "" {
+					t.Errorf("agy five hours: the card asked %+v, meant account 25 from %d", a, got.Resets.Five)
+				}
+			}
+			if strings.Join(agyBy, ",") != "project,session" {
+				t.Errorf("agy five hours: the card asked by %v, meant by project and by session", agyBy)
+			}
+			checkEaten(t, "an agy account", got.Agy, five, []eatenPart{
+				part("wb-parser", "60%", 60, "gemini-plan · on this account · 60%"),
+				part("infra", "30%", 30, "infra · on this account · 30%"),
+				part("other", "10%", 10, "subagents · 10%"),
+			})
+			if got.Other.Asked != 0 || !strings.Contains(got.Other.Text, "does not collect usage for other sessions") {
+				t.Errorf("the card of an unsupported account asked %d times and says %q", got.Other.Asked, got.Other.Text)
 			}
 		})
 	}

@@ -21,6 +21,7 @@ import (
 	"aacpanel/internal/codex/contract"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/install"
+	"aacpanel/internal/launcher"
 	"aacpanel/internal/stream"
 )
 
@@ -87,19 +88,40 @@ func standaloneCodex() string {
 }
 
 func programVersion(ctx context.Context, program string) (string, error) {
+	return programVersionWithEnv(ctx, program, nil)
+}
+
+func programVersionWithEnv(ctx context.Context, program string, env []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, program, "--version").Output()
+	cmd := exec.CommandContext(ctx, program, "--version")
+	if env != nil {
+		cmd.Env = env
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("%s --version: %w", program, err)
 	}
 	words := strings.Fields(string(out))
 	for _, word := range words {
-		if releaseNumber.MatchString(word) {
-			return word, nil
+		clean := strings.TrimPrefix(word, "v")
+		if releaseNumber.MatchString(clean) {
+			return clean, nil
 		}
 	}
 	return "", fmt.Errorf("%s did not report a version", program)
+}
+
+func agyVersionEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		key, _, _ := strings.Cut(kv, "=")
+		if key == "BROWSER" || key == "AGY_CLI_DISABLE_AUTO_UPDATE" {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "BROWSER=true", "AGY_CLI_DISABLE_AUTO_UPDATE=true")
 }
 
 // KeepPrograms samples installed agent versions and checks Claude's public
@@ -124,12 +146,17 @@ func (e *Executor) refreshPrograms(ctx context.Context, now time.Time) {
 	if !e.updates.TryLock() {
 		return
 	}
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range []string{"codex", "claude", "agy"} {
+		if !registry.Serves(name) {
+			continue
+		}
 		if err := refreshProgram(ctx, name); err != nil {
 			log.Printf("agent version: %v", err)
 		}
 	}
-	channel, need = needClaudeRelease(now)
+	if registry.Serves("claude") {
+		channel, need = needClaudeRelease(now)
+	}
 	e.updates.Unlock()
 	if !need {
 		return
@@ -164,6 +191,19 @@ func refreshProgram(ctx context.Context, name string) error {
 			state.Latest, state.Channel, state.LatestAt, state.LatestError = "", "", 0, ""
 		}
 		return saveProgram("claude", state)
+	}
+	if name == "agy" {
+		program, found := launcher.AgyProgram()
+		if !found {
+			return nil
+		}
+		version, err := programVersionWithEnv(ctx, program, agyVersionEnv())
+		if err != nil {
+			return err
+		}
+		state := readProgram("agy")
+		state.Version, state.At = version, time.Now().Unix()
+		return saveProgram("agy", state)
 	}
 	program, err := codexBin()
 	if err != nil {

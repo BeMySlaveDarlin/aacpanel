@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"aacpanel/internal/action"
 	"aacpanel/internal/codex"
@@ -434,5 +435,46 @@ func TestClaudeFeedCheckUsesTheSharedRunner(t *testing.T) {
 	}
 	if len(report) != 1 || report[0].Check != "binary" || report.ExitCode() != 1 || !strings.Contains(report[0].Detail, "exit status 24") {
 		t.Fatalf("runner's verdict: %+v", report)
+	}
+}
+
+func TestRefreshProgramsRecordsAgyAndRespectsServedAgents(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	envLog := filepath.Join(t.TempDir(), "agy.env")
+	agyStub := filepath.Join(t.TempDir(), "agy")
+	putUpdateFile(t, agyStub, "#!/bin/sh\nprintf 'BROWSER=%s\\nDISABLE=%s\\n' \"$BROWSER\" \"$AGY_CLI_DISABLE_AUTO_UPDATE\" > "+envLog+"\necho 'agy v1.7.4'\n", 0o700)
+	t.Setenv("AACP_AGY", agyStub)
+	t.Setenv(registry.AgentsEnv, "agy")
+	var claudeHits atomic.Int32
+	useFakeClaudeSource(t, func(w http.ResponseWriter, r *http.Request) {
+		claudeHits.Add(1)
+		fmt.Fprint(w, "9.9.9\n")
+	})
+
+	e := New(nil, "")
+	e.refreshPrograms(context.Background(), time.Unix(1_800_000_000, 0))
+	got := readProgram("agy")
+	if got.Version != "1.7.4" || got.At == 0 {
+		t.Fatalf("agy program state = %+v, want version 1.7.4", got)
+	}
+	envRaw, err := os.ReadFile(envLog)
+	if err != nil || string(envRaw) != "BROWSER=true\nDISABLE=true\n" {
+		t.Fatalf("agy version env = %q (%v)", envRaw, err)
+	}
+	if claudeHits.Load() != 0 {
+		t.Fatalf("claude release channel was hit %d times when only agy is served", claudeHits.Load())
+	}
+	if readProgram("codex").Version != "" || readProgram("claude").Version != "" {
+		t.Fatalf("unserved agents were recorded: codex=%+v claude=%+v", readProgram("codex"), readProgram("claude"))
+	}
+
+	// Excluding agy must not invoke or overwrite programs/agy.json.
+	putUpdateFile(t, agyStub, "#!/bin/sh\necho 'agy 9.9.9'\n", 0o700)
+	t.Setenv(registry.AgentsEnv, "claude")
+	e.refreshPrograms(context.Background(), time.Unix(1_800_000_060, 0))
+	if readProgram("agy").Version != "1.7.4" {
+		t.Fatalf("agy was refreshed while excluded from AACP_AGENTS: %+v", readProgram("agy"))
 	}
 }

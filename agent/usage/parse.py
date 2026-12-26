@@ -45,6 +45,9 @@ def parse_file(path, offset=0, contour=""):
     if name.startswith("rollout-") and name.endswith(".jsonl"):
         from .codex import parse_codex_file
         return parse_codex_file(path, offset=offset, contour=contour)
+    if name == "transcript_full.jsonl":
+        from .agy import parse_agy_file
+        return parse_agy_file(path, offset=offset, contour=contour)
 
     rows, tools, answers = {}, {}, {}
     hours = {}

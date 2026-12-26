@@ -540,6 +540,25 @@ def codex_walked(name):
     return out
 
 
+def agy_walked(name):
+    """Returns the named directory of every agy home as triples of contour, home and path, each directory once.
+
+    Accounts of a working contour may reach the same brain directory through
+    links: deduplicating by real path keeps each real directory once.
+    """
+    out, seen = [], set()
+    for contour, d in agy_homes():
+        if not os.path.isdir(d):
+            continue
+        path = os.path.join(d, name)
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        out.append((working_of(d) or contour, d, path))
+    return out
+
+
 def _rows():
     return [(name, d, token) for name, d, token, _ in _routed_rows()]
 

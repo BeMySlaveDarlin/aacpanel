@@ -76,7 +76,7 @@ export function ScanLayer({ scan, onClose }) {
 
                         ${(state.failed > 0 || state.missing > 0 || state.skipped > 0) && html`
                             <p class="hint">
-                                ${state.failed > 0 && html`<span class="crit">${state.failed} files failed to parse. </span>`}
+                                ${state.failed > 0 && html`<span class="crit">${`${state.failed} ${state.failed === 1 ? "file" : "files"} could not be parsed${state.failedReason ? `: ${state.failedReason}` : ""}. `}</span>`}
                                 ${state.missing > 0 && html`<span>${state.missing} disappeared while the round was running. </span>`}
                                 ${state.skipped > 0 && html`<span>${state.skipped} were already up to date.</span>`}
                             </p>

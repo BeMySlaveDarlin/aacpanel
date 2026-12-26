@@ -96,6 +96,35 @@ class Boundary(unittest.TestCase):
 
         self.assertTrue(usage_link.parse_one({"path": self.talk, "offset": 0})["rewind"])
 
+    def test_agy_listing_parsing_and_unrecognized_error(self):
+        agy_home = os.path.join(self.dir.name, ".gemini")
+        sid = "44444444-4444-4444-8444-444444444444"
+        tpath = os.path.join(agy_home, "antigravity-cli", "brain", sid,
+                             ".system_generated", "logs", "transcript_full.jsonl")
+        os.makedirs(os.path.dirname(tpath))
+        with open(tpath, "w", encoding="utf-8") as f:
+            f.write('{"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-10-10T10:00:00Z","model":"gemini-4-neon-low","input_tokens":10,"output_tokens":5}\n')
+        old_agy = os.environ.get(contours.AGY_ENV)
+        old_agents = os.environ.get(contours.AGENTS_ENV)
+        os.environ[contours.AGY_ENV] = agy_home
+        os.environ[contours.AGENTS_ENV] = "agy"
+        self.addCleanup(lambda: os.environ.pop(contours.AGY_ENV, None) if old_agy is None else os.environ.__setitem__(contours.AGY_ENV, old_agy))
+        self.addCleanup(lambda: os.environ.pop(contours.AGENTS_ENV, None) if old_agents is None else os.environ.__setitem__(contours.AGENTS_ENV, old_agents))
+        usage_link.reset_roots()
+        listed = usage_link.listing()
+        self.assertEqual([r["path"] for r in listed], [tpath])
+        self.assertEqual(listed[0]["contour"], "personal")
+        self.assertTrue(listed[0]["head"])
+        parsed = usage_link.parse_one({"path": tpath, "offset": 0})
+        self.assertNotIn("error", parsed)
+        self.assertEqual(parsed["session"]["agent"], "agy")
+        self.assertEqual(parsed["rows"][0]["inputTokens"], 10)
+        with open(tpath, "w", encoding="utf-8") as f:
+            f.write('{"type":"UNKNOWN_FUTURE_STEP","created_at":"2026-10-10T10:00:00Z"}\n')
+        bad = usage_link.parse_one({"path": tpath, "offset": 0})
+        self.assertIn("error", bad)
+        self.assertIn("unrecognized Gemini transcript format", bad["error"])
+
     def test_a_path_inside_the_roots_is_read(self):
         usage_link.OVERRIDE["parse_file"] = lambda path, offset, contour="": (
             [], [], [], {"sessionId": "s", "contour": "invented"}, 7)

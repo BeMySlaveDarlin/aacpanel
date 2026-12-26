@@ -1920,9 +1920,11 @@ answering round alone through `stop_hook_active`.
   cannot be found or the directory created, the daemon keeps the inherited
   environment and still starts.
 - **The panel owns updates of the standalone Codex installation.** The host's
-  Machine page shows both installed agent versions and offers `codex.update`
-  and `claude.update`, fixed host actions through the confirmation gate and
-  executor audit. `aacpanel-codex-update.timer` asks the same executor every
+  Machine page shows only the enabled agents (`AACP_AGENTS`): Claude and Codex
+  with their installed versions and updates (`codex.update` and
+  `claude.update`), and Gemini (`agy`) with its read-only installed version
+  (without an update action). Fixed host actions go through the confirmation
+  gate and executor audit. `aacpanel-codex-update.timer` asks the same executor every
   six hours; its installed file at
   `~/.config/systemd/user/aacpanel-codex-update.timer` is the ownership marker
   other host updaters check before doing anything. Uninstall removes it.
@@ -2503,7 +2505,9 @@ to the child's newest root conversation while skipping any subagent records.
   `agy` sessions on ACP and in tmux support `session.kill` (sending `SIGKILL` to
   the holder/child or pane process). Closing an `outside` `agy` session sends
   `SIGTERM` only. The `!shell` bar, `/btw` side chat and `agy.update` action
-  remain absent; updating the `agy` binary stays outside the Machine screen.
+  remain absent; updating the `agy` binary stays outside the panel, while the
+  Machine screen shows the installed `agy` version read-only when `agy` is
+  enabled.
 
 ---
 
@@ -4810,25 +4814,37 @@ The usage of an account of a working contour cannot be read off the transcripts
 or rollouts alone: those of a contour's accounts lie in one shared `projects/`
 or `sessions/`. The census of the live sessions records in `account_spans` when
 each conversation ran on the home of an account of the map, by the home its
-`CLAUDE_CONFIG_DIR` or `CODEX_HOME` names (storing the shown name for codex
-threads and empty session names for parent-driven `codex exec` runs); a span
-grows while the conversation stays (extending `until` at most once a minute
-while the account, session name and UTC hour are unchanged), repeated and late
-censuses write nothing, and a conversation that goes on on another account
-starts a span there. Codex rollouts write cumulative `token_count` totals, so
-the collector tracks deltas between consecutive totals and looks back before the
-incremental offset to avoid double counting; subagent rollouts attach to their
-parent thread's `session_id` under their own `agent` id. Every question of Usage
-takes `account`, and keeps the hours each conversation ran on the account in: a
-conversation resumed on another account leaves the old one its hours of before,
-and the hour of the move counts for both, the hour being the finest the tokens
-are kept by. The breakdown by conversation carries what of its inbound the
-subagents took, and under an account the session each ran under on the account
-and the account the session went to (matching moved sessions only within the
-same agent). The phone's page of Usage offers the accounts of claude and codex
-beside the contours, its limits then the account's own, and the desktop's home a
-switch beside the period's over its four tiles and the layers they open; an
-account taken off the map leaves either on every account.
+`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `--gemini_dir` names (storing the shown
+name for codex threads and Gemini sessions, and empty session names for
+parent-driven `codex exec` runs); a span grows while the conversation stays
+(extending `until` at most once a minute while the account, session name and
+UTC hour are unchanged), repeated and late censuses write nothing, and a
+conversation that goes on on another account starts a span there. Codex
+rollouts write cumulative `token_count` totals, so the collector tracks deltas
+between consecutive totals and looks back before the incremental offset to
+avoid double counting; subagent rollouts attach to their parent thread's
+`session_id` under their own `agent` id. Gemini (`agy`) writes per-call counts
+in `<home>/antigravity-cli/brain/<uuid>/.system_generated/logs/transcript_full.jsonl`
+(`input_tokens` uncached, separate `cache_read_tokens`, and `output_tokens`
+including thinking tokens; `CHECKPOINT` steps with tokens count toward the
+conversation's latest model). `contours.agy_walked` deduplicates real brain
+directories across contour homes; metadata (`cwd`, `createdAt`) is read
+read-only from `conversations/<uuid>.db` and subagent lineage from
+`conversation_summaries.db`, attaching subagents to their root conversation's
+`session_id` under their own `agent` id. An unrecognized Gemini transcript
+format fails the file with a reason that the service keeps in
+`State.FailedReason` and the Usage screens display instead of showing zero.
+Every question of Usage takes `account`, and keeps the hours each conversation
+ran on the account in: a conversation resumed on another account leaves the old
+one its hours of before, and the hour of the move counts for both, the hour
+being the finest the tokens are kept by. The breakdown by conversation carries
+what of its inbound the subagents took, and under an account the session each
+ran under on the account and the account the session went to (matching moved
+sessions only within the same agent). The phone's page of Usage offers the
+accounts of claude, codex and agy beside the contours, its limits then the
+account's own, and the desktop's home a switch beside the period's over its
+four tiles and the layers they open; an account taken off the map leaves
+either on every account.
 
 ---
 

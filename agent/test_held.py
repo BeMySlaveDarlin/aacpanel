@@ -791,8 +791,13 @@ class Programs(unittest.TestCase):
         self.assertEqual(held.programs(), {})
         codex = {"version": "0.163.0", "checkedVersion": "0.163.0", "verdict": "passed", "detail": "protocol checked"}
         claude = {"version": "2.1.0"}
+        agy = {"version": "1.6.2"}
         self.keep("codex.json", codex)
         self.keep("claude.json", claude)
-        self.assertEqual(held.programs(), {"codex": codex, "claude": claude})
+        self.keep("agy.json", agy)
+        self.assertEqual(held.programs(), {"codex": codex, "claude": claude, "agy": agy})
+        os.environ[contours.AGENTS_ENV] = "agy"
+        self.assertEqual(held.programs(), {"agy": agy})
+        os.environ[contours.AGENTS_ENV] = "claude,codex"
         self.keep("claude.json", "invalid")
         self.assertEqual(held.programs(), {"codex": codex})

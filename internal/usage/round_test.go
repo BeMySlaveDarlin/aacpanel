@@ -80,6 +80,9 @@ func TestProgressCountsWhatReachedTheBase(t *testing.T) {
 	if st.Failed != 1 {
 		t.Errorf("%d files unparsed, expected one", st.Failed)
 	}
+	if st.FailedReason != "the file was not parsed" {
+		t.Errorf("failedReason = %q, expected the parser error", st.FailedReason)
+	}
 	done := map[string]int{}
 	for _, c := range st.Contours {
 		done[c.Contour] = c.FilesDone

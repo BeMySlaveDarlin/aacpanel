@@ -56,7 +56,7 @@ func TestTheMachineTableAtADeskKeepsBothKinds(t *testing.T) {
 	if len(got.Order) != 3 || got.Order[0] >= got.Order[1] || got.Order[1] >= got.Order[2] {
 		t.Errorf("metrics must precede agents and the certificate: %v", got.Order)
 	}
-	if !strings.Contains(got.Programs, "0.163.0") || !strings.Contains(got.Programs, "2.1.283") {
+	if !strings.Contains(got.Programs, "0.163.0") || !strings.Contains(got.Programs, "2.1.283") || !strings.Contains(got.Programs, "1.6.2") || !strings.Contains(got.Programs, "Gemini") {
 		t.Errorf("desktop agent versions are missing: %s", got.Programs)
 	}
 
