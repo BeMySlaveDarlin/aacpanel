@@ -376,7 +376,7 @@ class AgyQuota(unittest.TestCase):
         self.claude(NOW, 30, home=self.work)
         self.poll(NOW - 90)
         got = self.collect()
-        block = {"at": NOW - 90, "ageSec": 90, "fiveHour": {"pct": 60, "resetsAt": NOW + 3600},
+        block = {"at": NOW - 90, "ageSec": 90, "signIn": "host", "fiveHour": {"pct": 60, "resetsAt": NOW + 3600},
                  "sevenDay": {"pct": 25, "resetsAt": NOW + 3600 + 86400}}
         self.assertEqual(self.gemini(got), {"personal": block, "work": block, "lab": block})
         lab = next(row for row in got["contours"] if row["profile"] == "lab")
@@ -434,6 +434,46 @@ class AgyQuota(unittest.TestCase):
                                            ("lab", "g2"): (False, "")})
         self.poll(NOW)
         self.assertEqual(set(self.sign_ins().values()), {(True, "")})
+
+
+class CodexSignIn(unittest.TestCase):
+    layout = AccountLimits.layout
+
+    def setUp(self):
+        AccountLimits.setUp(self)
+        self.enterContext(patch.dict(os.environ, {contours.AGENTS_ENV: ""}))
+
+    def _write_auth(self, path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{}")
+
+    def test_codex_sign_in_identifies_shared_auth_json(self):
+        shared_dir = os.path.join(self.root, "codex-shared")
+        peer_dir = os.path.join(self.root, "codex-peer")
+        solo_dir = os.path.join(self.root, "codex-solo")
+        empty_dir = os.path.join(self.root, "codex-empty")
+        for d in (shared_dir, peer_dir, solo_dir, empty_dir):
+            os.makedirs(d)
+        shared_auth = os.path.join(shared_dir, "auth.json")
+        self._write_auth(shared_auth)
+        os.symlink(shared_auth, os.path.join(peer_dir, "auth.json"))
+        os.symlink(shared_auth, os.path.join(self.homes["codex", "one"], "auth.json"))
+        self._write_auth(os.path.join(solo_dir, "auth.json"))
+
+        shared = collected.codex_block({"at": NOW, "codexHome": shared_dir}, NOW)
+        peer = collected.codex_block({"at": NOW, "codexHome": peer_dir}, NOW)
+        acct = collected.codex_block({"at": NOW, "codexHome": "/ignored/path"}, NOW, home=self.homes["codex", "one"])
+        solo = collected.codex_block({"at": NOW, "codexHome": solo_dir}, NOW)
+        empty = collected.codex_block({"at": NOW, "codexHome": empty_dir}, NOW)
+
+        self.assertEqual(len(shared["signIn"]), 16)
+        self.assertNotIn(shared_dir, shared["signIn"])
+        self.assertNotIn("auth.json", shared["signIn"])
+        int(shared["signIn"], 16)
+        self.assertEqual(peer["signIn"], shared["signIn"])
+        self.assertEqual(acct["signIn"], shared["signIn"])
+        self.assertNotEqual(solo["signIn"], shared["signIn"])
+        self.assertNotIn("signIn", empty)
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ var Sources = map[string]Source{
 	"host.swap_bytes":     {Key: "host.swap_bytes", Title: "Host swap", Unit: "bytes"},
 	"host.cpu_temp":       {Key: "host.cpu_temp", Title: "Processor temperature", Unit: "°C"},
 	"disk.used_pct":       {Key: "disk.used_pct", Title: "Disk used", Unit: "%", Targeted: true},
-	"session.pct":         {Key: "session.pct", Title: "Claude limit spent", Unit: "%", Targeted: true},
+	"session.pct":         {Key: "session.pct", Title: "Session context used", Unit: "%", Targeted: true},
 }
 
 // Rule is a rule as data: what is measured, against what, for how long and how serious it is.

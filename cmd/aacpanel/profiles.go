@@ -1025,6 +1025,18 @@ func tokenSignedIn(a *store.Account, probe tokenSignIn) {
 	a.Probe = &store.TokenProbe{At: probe.At, Error: probe.Error}
 }
 
+func stripSignIn(row map[string]json.RawMessage) {
+	for _, key := range []string{"codex", "gemini"} {
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(row[key], &nested) == nil && nested != nil {
+			delete(nested, "signIn")
+			if raw, err := json.Marshal(nested); err == nil {
+				row[key] = raw
+			}
+		}
+	}
+}
+
 func limitsByContour(payload []byte, list []store.Profile) []byte {
 	var snapshot map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &snapshot); err != nil {
@@ -1039,6 +1051,7 @@ func limitsByContour(payload []byte, list []store.Profile) []byte {
 	if err := json.Unmarshal(head["contours"], &rows); err == nil {
 		for _, row := range rows {
 			putContour(row, ids)
+			stripSignIn(row)
 		}
 		if raw, err := json.Marshal(rows); err == nil {
 			head["contours"] = raw
@@ -1053,12 +1066,14 @@ func limitsByContour(payload []byte, list []store.Profile) []byte {
 			putAccount(row, ids)
 			putContour(row, ids)
 			delete(row, "codexHome")
+			delete(row, "signIn")
 		}
 		if raw, err := json.Marshal(accounts); err == nil {
 			head["accounts"] = raw
 		}
 	}
 	putContour(head, ids)
+	stripSignIn(head)
 	raw, err := json.Marshal(head)
 	if err != nil {
 		return payload

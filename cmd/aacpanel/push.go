@@ -184,7 +184,9 @@ func (s *Server) apiPushPrefs(w http.ResponseWriter, r *http.Request) {
 	src.Rules = rules
 	if probes, err := s.db.Probes(ctx); err == nil {
 		for _, p := range probes {
-			src.Probes = append(src.Probes, pushProbe{ID: p.ID, Name: p.Name})
+			if p.Enabled {
+				src.Probes = append(src.Probes, pushProbe{ID: p.ID, Name: p.Name})
+			}
 		}
 	}
 	device := s.requestDevice(r)

@@ -185,7 +185,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		{Title: "…and when it is back", Role: "switch", On: "false"},
 		{Title: "Rules", Sub: "4 of 4 · Container eats CPU, Host CPU is loaded, Disk is filling up, The claude limit is running out"},
 		{Title: "Probes stop answering", Sub: "3 · API Anthropic, API Google, API Telegram", Role: "switch", On: "true"},
-		{Title: "A claude limit past 80%", Role: "switch", On: "true"},
+		{Title: "A subscription limit past 80%", Role: "switch", On: "true"},
 		{Title: "Codex updated itself", Sub: "past the release its protocol was checked against", Role: "switch", On: "true"},
 		{Title: "Gemini (agy) updated", Sub: "past the release its protocol was checked against", Role: "switch", On: "true"},
 		{Title: "A new release of the panel", Sub: "once a release, from GitHub", Role: "switch", On: "true"},

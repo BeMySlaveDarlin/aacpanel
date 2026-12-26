@@ -1,0 +1,127 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Usage } from "/src/screens/usage.js";
+import { HostMenu } from "/src/ui/header.js";
+import { Sessions } from "/src/screens/sessions.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+window.fetch = counted(async (url) => {
+    const u = String(url);
+    if (u.startsWith("/api/usage/contours")) return json({ contours: ["mix", "gem"] });
+    if (u.startsWith("/api/usage/summary")) return json({ summary: { output: 0, answers: 0, sessions: 0 }, inbound: 0, subShareIn: 0, subShareOut: 0 });
+    if (u.startsWith("/api/usage/series")) return json({ points: [], step: "day" });
+    if (u.startsWith("/api/usage/breakdown")) return json({ rows: [] });
+    if (u.startsWith("/api/usage/scan")) return json({ available: true, scannedAt: 0, files: 0, state: { running: false, contours: [] } });
+    if (u === "/api/settings/sessions") return json({ showClosed: false, listCards: 30 });
+    if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    if (u.startsWith("/api/plugins/")) return json({ chips: [] });
+    if (u === "/api/briefs") return json({ briefs: [] });
+    if (u.startsWith("/api/actions?")) return json({ actions: [] });
+    if (u === "/api/devices") return json({ devices: [], revoked: [], current: 0 });
+    return new Response("", { status: 404 });
+});
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+
+const root = document.getElementById("root");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok) => {
+    for (let i = 0; i < 750 && !ok(); i += 1) await sleep(4);
+    return ok();
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const all = (sel, scope = root) => Array.from(scope.querySelectorAll(sel));
+
+const now = Math.floor(Date.now() / 1000);
+const part = (pct, hours) => ({ pct, resetsAt: now + hours * 3600 });
+const usageLimits = { contours: [
+    { profile: "mix", contour: 1, ageSec: 30, fiveHour: part(10, 3), sevenDay: part(20, 80),
+      codex: { at: now - 30, ageSec: 30, windows: [], sevenDay: part(30, 50) },
+      gemini: { at: now - 30, ageSec: 30, fiveHour: part(45, 2), sevenDay: part(25, 90) } },
+    { profile: "gem", contour: 2, gemini: { at: now - 30, ageSec: 30, fiveHour: part(60, 4), sevenDay: part(15, 72) } },
+] };
+
+const mount = (node) => {
+    render(null, root);
+    render(h(ToastHost, null, h(GateHost, null, node)), root);
+};
+window.done = (async () => {
+    const out = {};
+
+    mount(html`<${Usage} snapshot=${{ sessions: [], limits: usageLimits }} exec=${{ available: true, kinds: [] }} onBack=${() => {}} />`);
+    await until(() => all(".ulimits .ulimit").length === 2);
+    await quiet();
+    out.usage = all(".ulimits .ulimit").map((c) => ({
+        name: text(c.querySelector(".ulimitname")),
+        agents: all(".agentword", c).map(text),
+    }));
+
+    const menuBase = {
+        open: true, hostName: "HOST", conn: { kind: "live", at: new Date() }, ageSec: 1,
+        route: { here: "", via: "", why: "no-map", onRecheck() {}, onOpen() {} },
+        theme: "space", onClose() {}, onPage() {}, onInstall() {}, onApplyUpdate() {}, onTheme() {},
+    };
+    localStorage.removeItem("aacpanel.sessions.profile");
+    mount(html`<${HostMenu} ...${menuBase} snapshot=${{
+        host: {}, profileMap: [{ id: 1, profile: "personal" }],
+        limits: { contours: [{ profile: "personal", contour: 1, ageSec: 20, fiveHour: part(7.2, 2), sevenDay: part(21.4, 50) }] },
+    }} />`);
+    await until(() => root.querySelector(".hm-usage"));
+    await quiet();
+    const clTile = root.querySelector(".hm-usage");
+    out.menuClaude = { n: text(clTile.querySelector(".n")), s: text(clTile.querySelector(".s")), title: clTile.getAttribute("title") || "" };
+
+    mount(html`<${HostMenu} ...${menuBase} snapshot=${{
+        host: {}, profileMap: [{ id: 1, profile: "cx" }],
+        limits: { contours: [{ profile: "cx", contour: 1, codex: { ageSec: 20, sevenDay: part(42, 50) } }] },
+    }} />`);
+    await until(() => root.querySelector(".hm-usage"));
+    await quiet();
+    const cxTile = root.querySelector(".hm-usage");
+    out.menuCodex = { n: text(cxTile.querySelector(".n")), s: text(cxTile.querySelector(".s")), title: cxTile.getAttribute("title") || "" };
+
+    mount(html`<${HostMenu} ...${menuBase} snapshot=${{
+        host: {}, profileMap: [{ id: 2, profile: "gm" }],
+        limits: { contours: [{ profile: "gm", contour: 2, gemini: { ageSec: 20, fiveHour: part(60, 2), sevenDay: part(25, 50) } }] },
+    }} />`);
+    await until(() => root.querySelector(".hm-usage"));
+    await quiet();
+    const gmTile = root.querySelector(".hm-usage");
+    out.menuGemini = { n: text(gmTile.querySelector(".n")), s: text(gmTile.querySelector(".s")), title: gmTile.getAttribute("title") || "" };
+
+    const hitAt = new Date((now - 120) * 1000).toISOString();
+    const gemSession = {
+        session: "gem-main", sessionId: "gem-1", agent: "agy", profile: "gm", contour: 2,
+        status: "idle", transport: "stream", limitHit: { at: hitAt, window: "" },
+    };
+    const exec = { available: false, kinds: [] };
+    const wait = { of: () => null, opening: () => [] };
+    mount(html`<${Sessions} snapshot=${{
+        at: now, sessions: [gemSession], profileMap: [],
+        limits: { contours: [{ profile: "gm", contour: 2, at: now - 180, ageSec: 180, gemini: { at: now - 180, fiveHour: part(100, 1) } }] },
+    }} error=${null} ageSec=${1} exec=${exec} wait=${wait} faults=${[]} pick=${() => {}} />`);
+    await until(() => root.querySelector(".sc"));
+    await quiet();
+    let card = root.querySelector(".sc");
+    out.gemBefore = { tone: card.dataset.tone, word: text(card.querySelector(".scword")), time: text(card.querySelector(".sctime")) };
+
+    mount(html`<${Sessions} snapshot=${{
+        at: now, sessions: [gemSession], profileMap: [],
+        limits: { contours: [{ profile: "gm", contour: 2, at: now - 180, ageSec: 180, gemini: { at: now - 180, fiveHour: { pct: 100, resetsAt: now - 60 } } }] },
+    }} error=${null} ageSec=${1} exec=${exec} wait=${wait} faults=${[]} pick=${() => {}} />`);
+    await until(() => root.querySelector(".sc"));
+    await quiet();
+    card = root.querySelector(".sc");
+    out.gemAfter = { tone: card.dataset.tone, word: text(card.querySelector(".scword")) };
+    return out;
+})();
+</script>

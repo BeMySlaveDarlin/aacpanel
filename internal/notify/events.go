@@ -2,6 +2,7 @@ package notify
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -113,7 +114,9 @@ type Session struct {
 	WaitingFor string
 	// Transport is how the session is kept: "stream" is under a holder.
 	Transport string
-	Ask       *Ask
+	// Agent names the runtime ("claude", "codex", "agy"); empty means claude.
+	Agent string
+	Ask   *Ask
 }
 
 // Note is a session calling for the person: a word it chose to send itself,
@@ -224,10 +227,15 @@ type Probe struct {
 // Limit is the subscription window usage of one contour, or of one account
 // of a working contour.
 type Limit struct {
+	// Agent names the runtime ("claude", "codex", "agy"); empty means claude.
+	Agent   string
 	Contour string
 	// Account is the account of a working contour whose home the window is
 	// of, empty for the contour's own.
 	Account string
+	// SignIn identifies the shared login behind a limit window so multiple
+	// contours or accounts backed by one sign-in push once.
+	SignIn string
 	// ConfigDir is the contour's configuration directory, the key the
 	// person's choice names a contour by — an account's too: a contour quieted
 	// quiets its accounts.
@@ -235,6 +243,24 @@ type Limit struct {
 	Window    string
 	Pct       int
 	ResetsAt  int64
+}
+
+func (l Limit) agent() string {
+	if l.Agent == "" {
+		return "claude"
+	}
+	return l.Agent
+}
+
+func limitAgentLabel(agent string) string {
+	switch agent {
+	case "codex":
+		return "Codex"
+	case "agy":
+		return "Gemini"
+	default:
+		return ""
+	}
 }
 
 // name is how a push names the window's owner: the contour, and the account
@@ -604,11 +630,18 @@ func freed(s Session, took time.Duration) Event {
 
 func closed(s Session) Event {
 	body := "Closed outside the panel: it crashed or was closed at the machine"
-	// A session on the stream lives exactly as long as its holder: nobody
-	// closes it at a terminal, so an end the panel did not ask for is a
-	// holder or a claude that died. The conversation is whole on the disk.
+	// A session on the stream lives exactly as long as its holder or daemon:
+	// nobody closes it at a terminal, so an end the panel did not ask for is a
+	// crash. The conversation is whole on the disk.
 	if s.Transport == "stream" {
-		body = "Ended outside the panel: its holder or its claude died. The conversation is whole — " +
+		cause := "its holder or its claude died"
+		switch s.Agent {
+		case "codex":
+			cause = "its daemon or codex died"
+		case "agy":
+			cause = "its holder or Gemini died"
+		}
+		body = "Ended outside the panel: " + cause + ". The conversation is whole — " +
 			"resume it from the archive"
 		if s.ID != "" {
 			body += " · conversation " + shortID(s.ID)
@@ -873,40 +906,139 @@ func blindDB(reason string) Event {
 	}
 }
 
-func limits(r *Report, cur World) {
-	for _, l := range cur.Limits {
+type mergedLimit struct {
+	agent    string
+	signIn   string
+	window   string
+	pct      int
+	resetsAt int64
+	label    string
+	source   Source
+	entries  int
+	contours []string
+	keys     []string
+}
+
+func roundHour(sec int64) int64 {
+	if sec <= 0 {
+		return 0
+	}
+	const hour = 3600
+	return ((sec + hour/2) / hour) * hour
+}
+
+func mergeLimits(list []Limit) []mergedLimit {
+	var out []mergedLimit
+	bySignIn := map[string]int{}
+	for _, l := range list {
 		if l.Window == "" || l.Contour == "" {
 			continue
 		}
-		watch := domainLimit + ":" + l.Window + ":" + l.name()
+		agent := l.agent()
+		if l.SignIn == "" {
+			out = append(out, mergedLimit{
+				agent: agent, window: l.Window, pct: l.Pct, resetsAt: l.ResetsAt,
+				label: l.name(), source: Source{Contour: l.ConfigDir, Name: l.Contour}, entries: 1,
+			})
+			continue
+		}
+		groupKey := agent + "\x00" + l.SignIn + "\x00" + l.Window
+		if idx, ok := bySignIn[groupKey]; ok {
+			m := &out[idx]
+			m.entries++
+			newWin, curWin := l.ResetsAt, m.resetsAt
+			if agent != "claude" {
+				newWin, curWin = roundHour(l.ResetsAt), roundHour(m.resetsAt)
+			}
+			if newWin > curWin || (newWin == curWin && l.Pct > m.pct) {
+				m.resetsAt, m.pct = l.ResetsAt, l.Pct
+			}
+			if !slices.Contains(m.contours, l.Contour) {
+				m.contours = append(m.contours, l.Contour)
+			}
+			if !slices.Contains(m.keys, l.ConfigDir) {
+				m.keys = append(m.keys, l.ConfigDir)
+			}
+			continue
+		}
+		bySignIn[groupKey] = len(out)
+		out = append(out, mergedLimit{
+			agent: agent, signIn: l.SignIn, window: l.Window, pct: l.Pct, resetsAt: l.ResetsAt,
+			label: l.name(), entries: 1, contours: []string{l.Contour}, keys: []string{l.ConfigDir},
+		})
+	}
+	for i := range out {
+		m := &out[i]
+		if m.signIn == "" {
+			continue
+		}
+		if m.entries > 1 {
+			m.label = strings.Join(m.contours, ", ")
+		}
+		if len(m.contours) == 1 {
+			m.source = Source{Contour: m.keys[0], Name: m.contours[0]}
+			continue
+		}
+		if slices.ContainsFunc(m.keys, func(k string) bool { return k != "" }) {
+			slices.Sort(m.keys)
+			m.source = Source{Contours: m.keys}
+		}
+	}
+	return out
+}
+
+func limits(r *Report, cur World) {
+	for _, m := range mergeLimits(cur.Limits) {
+		watch := domainLimit + ":" + m.window + ":" + m.label
+		keyAt := m.resetsAt
+		if m.agent != "claude" {
+			id := m.signIn
+			if id == "" {
+				id = m.label
+			}
+			watch = domainLimit + ":" + m.agent + ":" + m.window + ":" + id
+			// Codex's reported reset time can drift by a second between polls;
+			// windows span at least five hours, so rounding the key to the
+			// nearest hour avoids false reset/re-raise pairs without merging windows.
+			keyAt = roundHour(m.resetsAt)
+		}
 		r.Seen = append(r.Seen, watch)
 
-		key := watch + ":" + strconv.FormatInt(l.ResetsAt, 10)
+		key := watch + ":" + strconv.FormatInt(keyAt, 10)
 		switch {
-		case l.ResetsAt > 0 && !cur.Now.Before(time.Unix(l.ResetsAt, 0)):
-		case l.Pct >= limitLoud:
-			r.raise(burning(cur.Now, l, watch, key))
+		case m.resetsAt > 0 && !cur.Now.Before(time.Unix(m.resetsAt, 0)):
+		case m.pct >= limitLoud:
+			r.raise(burning(cur.Now, m, watch, key))
 		default:
 			r.Hold = append(r.Hold, key)
 		}
 	}
 }
 
-func burning(now time.Time, l Limit, watch, key string) Event {
-	body := fmt.Sprintf("%d%% used", l.Pct)
-	if left := time.Unix(l.ResetsAt, 0).Sub(now); l.ResetsAt > 0 && left > 0 {
+func burning(now time.Time, m mergedLimit, watch, key string) Event {
+	body := fmt.Sprintf("%d%% used", m.pct)
+	if left := time.Unix(m.resetsAt, 0).Sub(now); m.resetsAt > 0 && left > 0 {
 		body += " · the window resets in " + dur(left)
+	}
+	win := windowText(m.window)
+	title := upperFirst(win) + " limit · " + m.label
+	goneTitle := "Limit reset · " + m.label
+	goneBody := "The " + win + " window has started over."
+	if who := limitAgentLabel(m.agent); who != "" {
+		title = who + " " + win + " limit · " + m.label
+		goneTitle = who + " limit reset · " + m.label
+		goneBody = "The " + who + " " + win + " window has started over."
 	}
 	return Event{
 		Key:          key,
 		Domain:       watch,
-		Title:        upperFirst(windowText(l.Window)) + " limit · " + l.name(),
+		Title:        title,
 		Body:         body + ".",
 		Severity:     Warning,
-		GoneTitle:    "Limit reset · " + l.name(),
-		GoneBody:     "The " + windowText(l.Window) + " window has started over.",
+		GoneTitle:    goneTitle,
+		GoneBody:     goneBody,
 		GoneSeverity: Info,
-		Source:       Source{Contour: l.ConfigDir, Name: l.Contour},
+		Source:       m.source,
 	}
 }
 

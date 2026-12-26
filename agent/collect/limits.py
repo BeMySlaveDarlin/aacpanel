@@ -1,4 +1,5 @@
 """Subscription limits: claude's from the snapshots written by statusLine, codex's and agy's from the executor."""
+import hashlib
 import json
 import os
 import sys
@@ -55,7 +56,21 @@ def current(window, now):
     return window
 
 
-def codex_block(data, now=None):
+def _codex_sign_in(home):
+    """Returns a stable short digest of a home's resolved auth.json path, or empty.
+
+    Homes sharing auth.json through symlinks carry the same sign-in identity
+    without reading credentials or exposing host paths.
+    """
+    if not home:
+        return ""
+    auth = os.path.realpath(os.path.join(home, "auth.json"))
+    if not os.path.isfile(auth):
+        return ""
+    return hashlib.sha256(auth.encode("utf-8")).hexdigest()[:16]
+
+
+def codex_block(data, now=None, home=None):
     """Returns the limits of a codex account as the snapshot carries them.
 
     Every window codex told goes in "windows"; the five-hour and weekly ones
@@ -72,13 +87,17 @@ def codex_block(data, now=None):
             "windowMins": w.get("windowDurationMins") if _number(w.get("windowDurationMins")) else None,
         })
     at = data.get("at") if _number(data.get("at")) else None
+    codex_home = data.get("codexHome") if isinstance(data.get("codexHome"), str) else ""
     block = {
         "at": at,
         "ageSec": max(0, int((now or time.time()) - at)) if at else None,
-        "codexHome": data.get("codexHome") if isinstance(data.get("codexHome"), str) else "",
+        "codexHome": codex_home,
         "plan": data.get("plan") if isinstance(data.get("plan"), str) else "",
         "windows": windows,
     }
+    sign_in = _codex_sign_in(home) or _codex_sign_in(codex_home)
+    if sign_in:
+        block["signIn"] = sign_in
     for key, minutes in (("fiveHour", CODEX_FIVE_HOUR_MINUTES), ("sevenDay", CODEX_WEEK_MINUTES)):
         window = next((w for w in windows if w["windowMins"] == minutes), None)
         if window:
@@ -100,7 +119,8 @@ def gemini_block(data, now):
     if not isinstance(data, dict) or data.get("signedIn") is not True:
         return None
     at = data.get("at") if _number(data.get("at")) else None
-    block = {"at": at, "ageSec": max(0, int(now - at)) if at else None}
+    sign_in = data.get("signIn") if isinstance(data.get("signIn"), str) and data["signIn"] else "host"
+    block = {"at": at, "ageSec": max(0, int(now - at)) if at else None, "signIn": sign_in}
     for key in ("fiveHour", "sevenDay"):
         window = data.get(key)
         if isinstance(window, dict) and _number(window.get("pct")):
@@ -149,7 +169,7 @@ def account_rows(now):
         data = held.codex_account_limits(contour, account)
         if data is not None:
             rows.append({"profile": contour, "agent": "codex", "account": account, "configDir": home,
-                         **codex_block(data, now)})
+                         **codex_block(data, now, home=home)})
     for contour, home in contours.account_homes("agy"):
         block = gemini_block(agy, now)
         if block is not None:

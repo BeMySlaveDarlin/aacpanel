@@ -231,6 +231,11 @@ func TestProbeConfigRefuses(t *testing.T) {
 			yaml: strings.Replace(oneProbe, "timeout: 5s", "timeout: 5s\n    expectStatus: 42", 1),
 			says: "not an http status",
 		},
+		{
+			name: "an unknown agent",
+			yaml: strings.Replace(oneProbe, "timeout: 5s", "timeout: 5s\n    agent: bogus", 1),
+			says: "unknown agent",
+		},
 	}
 
 	for _, c := range cases {
@@ -253,5 +258,68 @@ func TestAnOmittedEnabledMeansWatched(t *testing.T) {
 	}
 	if !on(cfg.Rules[0].Enabled) {
 		t.Fatal("a rule that says nothing about enabled came out disabled")
+	}
+}
+
+func TestSessionLimitRuleNameIsNeutral(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range cfg.Rules {
+		if r.Key == "session.limit" {
+			if r.Subject != "session.pct" {
+				t.Fatalf("session.limit subject = %q, want session.pct", r.Subject)
+			}
+			if strings.Contains(strings.ToLower(r.Name), "claude") {
+				t.Fatalf("session.limit name still names claude: %q", r.Name)
+			}
+			return
+		}
+	}
+	t.Fatal("session.limit rule missing")
+}
+
+func TestForAgentsDisablesUnservedProviderProbes(t *testing.T) {
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func(agents string) map[string]bool {
+		out := map[string]bool{}
+		for _, p := range cfg.ForAgents(agents).Probes {
+			out[p.Key] = on(p.Enabled)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		agents    string
+		anthropic bool
+		openai    bool
+	}{
+		{"", true, true},
+		{"codex", false, true},
+		{"agy", false, false},
+		{"claude", true, false},
+		{"claude, codex", true, true},
+	} {
+		t.Run(tc.agents, func(t *testing.T) {
+			got := state(tc.agents)
+			for _, k := range []string{"api.anthropic", "status.anthropic"} {
+				if got[k] != tc.anthropic {
+					t.Errorf("%s with %q = %v, want %v", k, tc.agents, got[k], tc.anthropic)
+				}
+			}
+			for _, k := range []string{"api.openai", "status.openai"} {
+				if got[k] != tc.openai {
+					t.Errorf("%s with %q = %v, want %v", k, tc.agents, got[k], tc.openai)
+				}
+			}
+			for _, k := range []string{"api.google", "api.telegram"} {
+				if !got[k] {
+					t.Errorf("%s must stay enabled with %q", k, tc.agents)
+				}
+			}
+		})
 	}
 }

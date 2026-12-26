@@ -10,7 +10,7 @@ func clearHostEnv(t *testing.T) {
 	t.Helper()
 	for _, key := range []string{
 		HostEnv, RepoEnv, UnixUserEnv, DisplayEnv, HomeSessionEnv, LangEnv,
-		StateDirEnv, PathEnv, HomeEnv, "AACP_ROOT",
+		StateDirEnv, AgentsEnv, PathEnv, HomeEnv, "AACP_ROOT",
 	} {
 		t.Setenv(key, "")
 	}
@@ -56,6 +56,21 @@ func TestEnvOverridesFile(t *testing.T) {
 	got := LoadFrom(path)
 	if got.Name != "FROM-ENV" {
 		t.Errorf("host name %q, expected FROM-ENV — the environment variable does not outrank the file", got.Name)
+	}
+}
+
+func TestLoadFromReadsAgents(t *testing.T) {
+	clearHostEnv(t)
+	path := filepath.Join(t.TempDir(), "host.env")
+	if err := os.WriteFile(path, []byte(AgentsEnv+"=codex,agy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := LoadFrom(path).Agents; got != "codex,agy" {
+		t.Fatalf("Agents from file = %q, want codex,agy", got)
+	}
+	t.Setenv(AgentsEnv, "claude")
+	if got := LoadFrom(path).Agents; got != "claude" {
+		t.Fatalf("Agents from env = %q, want claude", got)
 	}
 }
 

@@ -765,7 +765,7 @@ func TestAgyRestartCycleManualPrepareAndRecoveryPG(t *testing.T) {
 		t.Fatalf("auto-restart request for agy: %+v project=%+v", req, req.Project)
 	}
 
-	// agy string limitHit unmarshals cleanly and triggers immediate forced restart without grace wait.
+	// agy {at, window} limitHit triggers immediate forced restart without grace wait.
 	if _, err := pool.Exec(ctx, "DELETE FROM session_restarts"); err != nil {
 		t.Fatal(err)
 	}
@@ -773,7 +773,7 @@ func TestAgyRestartCycleManualPrepareAndRecoveryPG(t *testing.T) {
 	rawHit := `{"at":` + strconv.FormatInt(hitTime.Unix(), 10) + `,"sessionsAt":` + strconv.FormatInt(hitTime.Unix(), 10) +
 		`,"sessions":[{"session":"work-app","sessionId":"` + agyConvExtra + `","cwd":"` + sc.workDir +
 		`","agent":"agy","transport":"stream","status":"idle","statusUpdatedAt":` + strconv.FormatInt(hitTime.Add(-time.Second).UnixMilli(), 10) +
-		`,"pct":80,"limit":1000000,"limitKnown":true,"limitHit":"` + hitTime.Add(time.Second).UTC().Format(time.RFC3339) + `"}]}`
+		`,"pct":80,"limit":1000000,"limitKnown":true,"limitHit":{"at":"` + hitTime.Add(time.Second).UTC().Format(time.RFC3339) + `","window":""}}]}`
 	sc.srv.host = host.NewReader(snapshotWith(t, rawHit))
 	if err := sc.srv.db.KeepRestartCycle(ctx, store.RestartCycle{
 		Conversation: agyConvExtra, Session: "work-app", Commanded: true, CommandAt: hitTime,
@@ -781,7 +781,7 @@ func TestAgyRestartCycleManualPrepareAndRecoveryPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := sc.srv.restartOnce(ctx, hitTime.Add(2*time.Second)); err != nil {
-		t.Fatalf("restartOnce with agy string limitHit failed: %v", err)
+		t.Fatalf("restartOnce with agy limitHit failed: %v", err)
 	}
 	if req := asked(t, sc.fake, action.SessionRestart); req.Agent != action.ResumeAgy || !req.Anyway {
 		t.Fatalf("limitHit forced restart for agy: %+v", req)

@@ -156,7 +156,7 @@ func menuOpensOnWhatTheMachineIsDoing(t *testing.T, got hostMenu) {
 	if shown(machine.N) != "18%cpu" || shown(machine.S) != "mem 32%" || shown(machine.Fill) != "18.4%" {
 		t.Errorf("Machine reads %s / %s with a bar of %s", shown(machine.N), shown(machine.S), shown(machine.Fill))
 	}
-	if shown(usage.N) != "7%5 h" || shown(usage.S) != "week 21%" || shown(usage.Fill) != "7.2%" {
+	if shown(usage.N) != "7%5 h" || shown(usage.S) != "Claude · week 21%" || shown(usage.Fill) != "7.2%" {
 		t.Errorf("Usage reads %s / %s with a bar of %s — not the contour the sessions page stands on",
 			shown(usage.N), shown(usage.S), shown(usage.Fill))
 	}
@@ -216,7 +216,7 @@ func menuOpensAtOnceAndAsksWhenItOpens(t *testing.T, got hostMenu) {
 		t.Errorf("opened again Briefs shows %s, lit %v, before the shelf answers — the count of the last opening", shown(b.N), b.Lit)
 	}
 	u := got.Reopened.Usage
-	if shown(u.N) != "64%5 h" || shown(u.S) != "week 40%" || !strings.Contains(u.Label, "algo") {
+	if shown(u.N) != "64%5 h" || shown(u.S) != "Claude · week 40%" || !strings.Contains(u.Label, "algo") {
 		t.Errorf("with the sessions page on algo the usage reads %s / %s (%q)", shown(u.N), shown(u.S), u.Label)
 	}
 }
@@ -298,7 +298,7 @@ func menuLeavesOutWhatItDoesNotHave(t *testing.T, got hostMenu) {
 	if shown(machine.N) != "40%cpu" || machine.S != nil {
 		t.Errorf("with the cpu and no memory Machine reads %s / %s", shown(machine.N), shown(machine.S))
 	}
-	if shown(usage.N) != "50%5 h" || usage.S != nil {
+	if shown(usage.N) != "50%5 h" || shown(usage.S) != "Claude" {
 		t.Errorf("with five hours and no week Usage reads %s / %s", shown(usage.N), shown(usage.S))
 	}
 	for _, q := range p.Quiet {

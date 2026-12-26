@@ -218,7 +218,7 @@
 .hm-tile .t svg { flex: none; width: var(--i-sm); height: var(--i-sm); }
 .hm-tile .n { margin-top: .35rem; font-size: var(--t-xl); font-weight: 600; letter-spacing: -.01em; line-height: 1.1; white-space: nowrap; }
 .hm-tile .n small { margin-left: .2rem; font-size: var(--t-xs); font-weight: 500; color: var(--ink-faint); letter-spacing: 0; }
-.hm-tile .s { font-family: var(--mono); font-size: var(--t-xs); color: var(--ink-faint); white-space: nowrap; }
+.hm-tile .s { max-width: 100%; font-family: var(--mono); font-size: var(--t-xs); color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-tile .bar { display: block; width: 100%; margin-top: auto; }
 /* Limits nobody has renewed for a while are the last known ones: they stay,
    quieter, the way the sessions page shows them. */

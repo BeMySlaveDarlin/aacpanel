@@ -11,7 +11,7 @@
 // names the state within its tone, and picks the glyph.
 
 import { alarmTime, plural } from "../../format.js";
-import { contourOf, limitState } from "../../contour.js";
+import { limitState } from "../../contour.js";
 import { agentStepsOf, runningStepsOf, scheduledStepsOf, waitingOf } from "../../waiting.js";
 import { waitWords } from "../../ui/waits.js";
 import { seenAt as seenHere } from "../../viewing.js";
@@ -113,11 +113,7 @@ function limitOf(s, limits) {
     const hit = limitState(s, limits);
     if (!hit) return null;
     if (hit.tone === "wait") return { over: true, window: "", until: 0 };
-    const c = contourOf(limits, s.profile, s.contour);
-    const keys = s.limitHit.window === "5h" ? ["fiveHour"] : s.limitHit.window === "7d" ? ["sevenDay"] : ["fiveHour", "sevenDay"];
-    const now = Date.now() / 1000;
-    const ends = keys.map((key) => (c && c[key] && c[key].resetsAt) || 0).filter((at) => at > now);
-    return { over: false, window: s.limitHit.window || "", until: ends.length ? Math.max(...ends) * 1000 : 0 };
+    return { over: false, window: s.limitHit.window || "", until: hit.until || 0 };
 }
 
 // The word of a preparation the service has not asked the session for yet.

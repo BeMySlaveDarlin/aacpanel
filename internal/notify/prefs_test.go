@@ -221,7 +221,7 @@ func TestTheNewsOfASessionNamesWhereItComesFrom(t *testing.T) {
 		t.Fatalf("raised %+v", r.Raise)
 	}
 	want := Source{Contour: acme, Place: "/srv/proj/aacpanel", Name: "aacpanel"}
-	if r.Raise[0].Source != want {
+	if !reflect.DeepEqual(r.Raise[0].Source, want) {
 		t.Errorf("a finished turn comes from %+v, want %+v", r.Raise[0].Source, want)
 	}
 	if b, _ := json.Marshal(r.Raise[0]); !strings.Contains(string(b), `"source":{"contour"`) {
@@ -293,5 +293,32 @@ func TestPluginsPerInstanceAndEventChoice(t *testing.T) {
 	}
 	if (Prefs{Plugins: map[string]map[string]bool{" ": {"x": true}}}).Clean().Plugins != nil {
 		t.Fatal("Clean must leave empty Plugins nil so omitempty hides it")
+	}
+}
+
+func TestMergedLimitIsSilentOnlyWhenAllContoursAreMuted(t *testing.T) {
+	shared := msg("limit:agy:5h:host:100", Source{Contours: []string{personal, acme, "contour:9"}})
+	for _, tc := range []struct {
+		name   string
+		limits []string
+		want   bool
+	}{
+		{"none muted", nil, true},
+		{"one muted", []string{personal}, true},
+		{"two muted", []string{personal, acme}, true},
+		{"all three muted", []string{personal, acme, "contour:9"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := (Prefs{Limits: tc.limits}).Allows(shared); got != tc.want {
+				t.Errorf("Allows = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if q := quietOf(KindLimit, shared.Source); q != nil {
+		t.Errorf("multi-contour limit push must not carry a single-contour Quiet button, got %+v", q)
+	}
+	unkeyed := msg("limit:codex:7d:abc:100", Source{Contours: []string{"", acme}})
+	if !(Prefs{Limits: []string{acme}}).Allows(unkeyed) {
+		t.Error("muting keyed contours alone must not silence an unkeyed contour in the same sign-in")
 	}
 }

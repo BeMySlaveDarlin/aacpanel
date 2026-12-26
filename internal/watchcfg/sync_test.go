@@ -343,3 +343,65 @@ func TestSyncSeedsAnEmptyTable(t *testing.T) {
 		t.Fatalf("the table holds %d rules, the config describes %d", count, len(cfg.Rules))
 	}
 }
+
+func TestSyncDisablesProbesOfUnservedAgentsKeepingHistory(t *testing.T) {
+	ctx, pool := open(t)
+	cfg := built(t)
+
+	if _, err := Sync(ctx, pool, cfg); err != nil {
+		t.Fatal(err)
+	}
+	var anthID int
+	if err := pool.QueryRow(ctx, `SELECT id FROM probes WHERE key = 'api.anthropic'`).Scan(&anthID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO probe_results (ts, probe_id, ok, latency_ms, outcome)
+		VALUES (now(), $1, true, 12, 'ok') ON CONFLICT DO NOTHING`, anthID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Sync(ctx, pool, cfg.ForAgents("codex")); err != nil {
+		t.Fatal(err)
+	}
+	enabled := func() map[string]bool {
+		rows, err := pool.Query(ctx, `SELECT key, enabled FROM probes WHERE key IS NOT NULL`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]bool{}
+		for rows.Next() {
+			var k string
+			var on bool
+			if err := rows.Scan(&k, &on); err != nil {
+				t.Fatal(err)
+			}
+			out[k] = on
+		}
+		return out
+	}
+	got := enabled()
+	if got["api.anthropic"] || got["status.anthropic"] {
+		t.Fatalf("anthropic probes stayed enabled for codex-only host: %v", got)
+	}
+	for _, k := range []string{"api.openai", "status.openai", "api.google", "api.telegram"} {
+		if !got[k] {
+			t.Fatalf("probe %s disabled for codex-only host: %v", k, got)
+		}
+	}
+	var results int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM probe_results WHERE probe_id = $1`, anthID).Scan(&results); err != nil || results != 1 {
+		t.Fatalf("probe_results lost on disable: count=%d err=%v", results, err)
+	}
+
+	if _, err := Sync(ctx, pool, cfg.ForAgents("claude,codex")); err != nil {
+		t.Fatal(err)
+	}
+	var sameID int
+	if err := pool.QueryRow(ctx, `SELECT id FROM probes WHERE key = 'api.anthropic' AND enabled`).Scan(&sameID); err != nil {
+		t.Fatalf("api.anthropic not re-enabled: %v", err)
+	}
+	if sameID != anthID {
+		t.Fatalf("api.anthropic id changed from %d to %d", anthID, sameID)
+	}
+}

@@ -111,6 +111,254 @@ func TestLimitThresholdsMatchWindowUsage(t *testing.T) {
 	}
 }
 
+func TestGeminiLimitBadgeUsesOwnWindowsAndClearsAfterReset(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found")
+	}
+	root, err := webbuild.FindRoot(".")
+	if err != nil {
+		t.Fatalf("repository root: %v", err)
+	}
+	alias, err := webbuild.Aliases(root)
+	if err != nil {
+		t.Fatalf("aliases: %v", err)
+	}
+	entry, err := filepath.Abs(filepath.Join(webDir, "src", "screens", "sessions", "state.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := esbuild.Build(esbuild.BuildOptions{
+		EntryPoints: []string{entry}, Bundle: true, Format: esbuild.FormatESModule,
+		Platform: esbuild.PlatformNeutral, Alias: alias, Write: false,
+	})
+	if len(built.Errors) > 0 {
+		t.Fatalf("state.js did not build: %v", built.Errors[0].Text)
+	}
+	bundle := filepath.Join(t.TempDir(), "state.mjs")
+	if err := os.WriteFile(bundle, built.OutputFiles[0].Contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `
+import { stateOf } from ` + jsString("file://"+bundle) + `;
+const now = Math.floor(Date.now() / 1000);
+const hitAt = new Date((now - 120) * 1000).toISOString();
+const five = now + 3600;
+const past = now - 60;
+const claudeReset = { pct: 0, resetsAt: null };
+const claudeFull = { pct: 100, resetsAt: five };
+const base = { session: "g", sessionId: "g1", agent: "agy", profile: "lab", contour: 7, status: "idle", limitHit: { at: hitAt, window: "" } };
+const wrap = (gemini, claude = {}, accounts = []) => ({
+    contours: [{ profile: "lab", contour: 7, at: now - 180, ageSec: 180, ...claude, gemini }],
+    accounts,
+});
+const cases = [
+    ["gem_active_claude_reset", base, wrap({ at: now - 180, fiveHour: { pct: 100, resetsAt: five }, sevenDay: { pct: 25, resetsAt: now + 86400 } }, { fiveHour: claudeReset })],
+    ["gem_expired_claude_full", base, wrap({ at: now - 180, fiveHour: { pct: 100, resetsAt: past } }, { fiveHour: claudeFull })],
+    ["gem_zero_claude_full", base, wrap({ at: now - 180, fiveHour: { pct: 0, resetsAt: null } }, { fiveHour: claudeFull })],
+    ["gem_fresh_below_100", base, wrap({ at: now, fiveHour: { pct: 4, resetsAt: five } }, { fiveHour: claudeFull })],
+    ["gem_account_active", { ...base, accountId: 51 }, wrap({ at: now - 180, fiveHour: { pct: 0, resetsAt: null } }, {}, [{ accountId: 51, at: now - 180, fiveHour: { pct: 100, resetsAt: five } }])],
+    ["gem_account_reset", { ...base, accountId: 51 }, wrap({ at: now - 180, fiveHour: { pct: 100, resetsAt: five } }, {}, [{ accountId: 51, at: now - 180, fiveHour: { pct: 0, resetsAt: null } }])],
+    ["codex_active_claude_reset", { ...base, agent: "codex", limitHit: { at: hitAt, window: "7d" } }, { contours: [{ profile: "lab", contour: 7, fiveHour: claudeReset, sevenDay: claudeReset, codex: { at: now - 180, sevenDay: { pct: 100, resetsAt: five } } }] }],
+    ["gem_cleared", { ...base, limitHit: undefined }, wrap({ at: now - 180, fiveHour: { pct: 100, resetsAt: five } })],
+];
+const out = Object.fromEntries(cases.map(([name, row, limits]) => {
+    const st = stateOf(row, limits);
+    return [name, { tone: st.tone, word: st.word, until: st.until }];
+}));
+out.expectedUntil = five * 1000;
+process.stdout.write(JSON.stringify(out));
+`
+	cmd := exec.Command(node, "--input-type=module", "-e", script)
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("parse node output: %v (%s)", err, raw)
+	}
+	wantUntil := got["expectedUntil"].(float64)
+	check := func(name, tone, word string, until float64) {
+		t.Helper()
+		row, _ := got[name].(map[string]any)
+		if row == nil || row["tone"] != tone || row["word"] != word || row["until"] != until {
+			t.Errorf("%s = %v, want {tone:%q word:%q until:%v}", name, row, tone, word, until)
+		}
+	}
+	check("gem_active_claude_reset", "limit", "limit", wantUntil)
+	check("gem_expired_claude_full", "wait", "stopped by the limit", 0)
+	check("gem_zero_claude_full", "wait", "stopped by the limit", 0)
+	check("gem_fresh_below_100", "wait", "stopped by the limit", 0)
+	check("gem_account_active", "limit", "limit", wantUntil)
+	check("gem_account_reset", "wait", "stopped by the limit", 0)
+	check("codex_active_claude_reset", "limit", "7d limit", wantUntil)
+	check("gem_cleared", "idle", "idle", 0)
+}
+
+func TestOpenLimitsReadsCodexGeminiAndAccounts(t *testing.T) {
+	snap := func(profiles []any, limits map[string]any, layout int) map[string]any {
+		return map[string]any{
+			"host":       map[string]any{"layout": layout},
+			"profileMap": profiles,
+			"limits":     limits,
+		}
+	}
+	codexWeek := snap(
+		[]any{map[string]any{"id": 1, "profile": "cx", "groups": []any{}}},
+		map[string]any{"contours": []any{map[string]any{
+			"profile": "cx", "contour": 1,
+			"codex": map[string]any{"ageSec": 30, "sevenDay": map[string]any{"pct": 42}},
+		}}}, 0,
+	)
+	codexCrit := snap(
+		[]any{map[string]any{"id": 1, "profile": "cx", "groups": []any{}}},
+		map[string]any{"contours": []any{map[string]any{
+			"profile": "cx", "contour": 1,
+			"codex": map[string]any{"ageSec": 30, "sevenDay": map[string]any{"pct": 85}},
+		}}}, 0,
+	)
+	codexBoth := snap(
+		[]any{map[string]any{"id": 1, "profile": "cx", "groups": []any{}}},
+		map[string]any{"contours": []any{map[string]any{
+			"profile": "cx", "contour": 1,
+			"codex": map[string]any{"ageSec": 30, "fiveHour": map[string]any{"pct": 62}, "sevenDay": map[string]any{"pct": 40}},
+		}}}, 0,
+	)
+	gemOnly := snap(
+		[]any{map[string]any{"id": 2, "profile": "gm", "groups": []any{}}},
+		map[string]any{"contours": []any{map[string]any{
+			"profile": "gm", "contour": 2,
+			"gemini": map[string]any{"ageSec": 30, "fiveHour": map[string]any{"pct": 70}, "sevenDay": map[string]any{"pct": 25}},
+		}}}, 0,
+	)
+	acctOnly := snap(
+		[]any{map[string]any{"id": 3, "profile": "work", "groups": []any{}, "accounts": []any{
+			map[string]any{"id": 51, "agent": "agy", "name": "g1", "sort": 0},
+		}}},
+		map[string]any{"contours": []any{}, "accounts": []any{
+			map[string]any{"accountId": 51, "agent": "agy", "ageSec": 30, "fiveHour": map[string]any{"pct": 55}, "sevenDay": map[string]any{"pct": 20}},
+		}}, 1,
+	)
+	mixed := snap(
+		[]any{map[string]any{"id": 4, "profile": "mix", "groups": []any{}}},
+		map[string]any{"contours": []any{map[string]any{
+			"profile": "mix", "contour": 4, "ageSec": 30, "fiveHour": map[string]any{"pct": 5},
+			"gemini": map[string]any{"ageSec": 30, "fiveHour": map[string]any{"pct": 90}, "sevenDay": map[string]any{"pct": 20}},
+		}}}, 0,
+	)
+	got := runSessionsJS(t, "limits.js", "openLimits", [][]any{{codexWeek}, {codexCrit}, {codexBoth}, {gemOnly}, {acctOnly}, {mixed}})
+	want := []struct {
+		agent string
+		five  any
+		week  any
+		tone  string
+	}{
+		{"codex", nil, float64(42), "ok"},
+		{"codex", nil, float64(85), "crit"},
+		{"codex", float64(62), float64(40), "warn"},
+		{"agy", float64(70), float64(25), "warn"},
+		{"agy", float64(55), float64(20), "ok"},
+		{"agy", float64(90), float64(20), "crit"},
+	}
+	for i, w := range want {
+		row, _ := got[i].(map[string]any)
+		if row == nil || row["agent"] != w.agent || row["five"] != w.five || row["week"] != w.week || row["tone"] != w.tone {
+			t.Errorf("openLimits #%d = %v, want {agent:%s five:%v week:%v tone:%s}", i, row, w.agent, w.five, w.week, w.tone)
+		}
+	}
+}
+
+func TestUsageTileShowsVisibleAgentName(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found")
+	}
+	root, err := webbuild.FindRoot(".")
+	if err != nil {
+		t.Fatalf("repository root: %v", err)
+	}
+	alias, err := webbuild.Aliases(root)
+	if err != nil {
+		t.Fatalf("aliases: %v", err)
+	}
+	headerEntry, err := filepath.Abs(filepath.Join(webDir, "src", "ui", "header.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	limitsEntry, err := filepath.Abs(filepath.Join(webDir, "src", "screens", "sessions", "limits.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	build := func(entry, out string) string {
+		res := esbuild.Build(esbuild.BuildOptions{
+			EntryPoints: []string{entry}, Bundle: true, Format: esbuild.FormatESModule,
+			Platform: esbuild.PlatformNeutral, Alias: alias, Write: false,
+		})
+		if len(res.Errors) > 0 {
+			t.Fatalf("%s did not build: %v", entry, res.Errors[0].Text)
+		}
+		path := filepath.Join(dir, out)
+		if err := os.WriteFile(path, res.OutputFiles[0].Contents, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	headerPath := build(headerEntry, "header.mjs")
+	limitsPath := build(limitsEntry, "limits.mjs")
+	script := `
+import { usageTile } from ` + jsString("file://"+headerPath) + `;
+import { openLimits } from ` + jsString("file://"+limitsPath) + `;
+const snaps = [
+    ["claude_both", { profileMap: [{ id: 1, profile: "personal" }], limits: { contours: [{ profile: "personal", contour: 1, ageSec: 30, fiveHour: { pct: 7.2 }, sevenDay: { pct: 21.4 } }] } }],
+    ["claude_five", { profileMap: [{ id: 1, profile: "personal" }], limits: { contours: [{ profile: "personal", contour: 1, ageSec: 30, fiveHour: { pct: 50 } }] } }],
+    ["codex_week", { profileMap: [{ id: 2, profile: "cx" }], limits: { contours: [{ profile: "cx", contour: 2, codex: { ageSec: 30, sevenDay: { pct: 42 } } }] } }],
+    ["codex_both", { profileMap: [{ id: 2, profile: "cx" }], limits: { contours: [{ profile: "cx", contour: 2, codex: { ageSec: 30, fiveHour: { pct: 62 }, sevenDay: { pct: 40 } } }] } }],
+    ["gemini_both", { profileMap: [{ id: 3, profile: "gm" }], limits: { contours: [{ profile: "gm", contour: 3, gemini: { ageSec: 30, fiveHour: { pct: 60 }, sevenDay: { pct: 25 } } }] } }],
+    ["empty", { profileMap: [{ id: 4, profile: "empty" }], limits: { contours: [] } }],
+];
+const out = Object.fromEntries(snaps.map(([k, s]) => [k, usageTile(openLimits(s))]));
+process.stdout.write(JSON.stringify(out));
+`
+	cmd := exec.Command(node, "--input-type=module", "-e", script)
+	raw, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	var got map[string]struct {
+		Main *struct {
+			Pct   float64 `json:"pct"`
+			Label string  `json:"label"`
+		} `json:"main"`
+		Sub *string `json:"sub"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("parse node output: %v (%s)", err, raw)
+	}
+	cases := []struct {
+		name  string
+		pct   float64
+		label string
+		sub   string
+	}{
+		{"claude_both", 7.2, "5 h", "Claude · week 21%"},
+		{"claude_five", 50, "5 h", "Claude"},
+		{"codex_week", 42, "week", "Codex"},
+		{"codex_both", 62, "5 h", "Codex · week 40%"},
+		{"gemini_both", 60, "5 h", "Gemini · week 25%"},
+	}
+	for _, tc := range cases {
+		row := got[tc.name]
+		if row.Main == nil || row.Sub == nil || row.Main.Pct != tc.pct || row.Main.Label != tc.label || *row.Sub != tc.sub {
+			t.Errorf("%s = %+v, want {main:{%v %q} sub:%q}", tc.name, row, tc.pct, tc.label, tc.sub)
+		}
+	}
+	if got["empty"].Main != nil {
+		t.Errorf("empty = %+v, want null", got["empty"])
+	}
+}
+
 func TestNewSessionPickerUsesOneMappedListAndOmitsTheLiveHome(t *testing.T) {
 	entry := map[string]any{"groups": []any{
 		map[string]any{"name": "Services", "projects": []any{map[string]any{"id": 7, "name": "shop", "path": "/srv/shop"}}},

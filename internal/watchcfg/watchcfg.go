@@ -17,11 +17,14 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
 	"aacpanel/internal/rules"
+	"aacpanel/internal/schema"
 )
 
 //go:embed config.yaml
@@ -62,6 +65,7 @@ type Rule struct {
 type Probe struct {
 	Key          string   `yaml:"key"`
 	Name         string   `yaml:"name"`
+	Agent        string   `yaml:"agent"`
 	Kind         string   `yaml:"kind"`
 	Target       string   `yaml:"target"`
 	Interval     duration `yaml:"interval"`
@@ -96,6 +100,33 @@ func (d duration) std() time.Duration { return time.Duration(d) }
 // on reads an omitted enabled as true: the common case is a record that is
 // watched, and writing it out on every entry would be noise.
 func on(flag *bool) bool { return flag == nil || *flag }
+
+// ForAgents disables provider probes whose agent is left out of agents
+// (comma-separated, as AACP_AGENTS holds them). An empty value serves all.
+func (c Config) ForAgents(agents string) Config {
+	raw := strings.TrimSpace(agents)
+	if raw == "" {
+		return c
+	}
+	var served []string
+	for _, name := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(name); trimmed != "" {
+			served = append(served, trimmed)
+		}
+	}
+	if len(served) == 0 {
+		return c
+	}
+	off := false
+	probes := slices.Clone(c.Probes)
+	for i := range probes {
+		if probes[i].Agent != "" && !slices.Contains(served, probes[i].Agent) {
+			probes[i].Enabled = &off
+		}
+	}
+	c.Probes = probes
+	return c
+}
 
 // Load reads the built-in description.
 func Load() (Config, error) { return parse(source) }
@@ -182,6 +213,11 @@ func (p Probe) check() error {
 	}
 	if p.Target == "" {
 		return fmt.Errorf("probe %q: without a target", p.Key)
+	}
+	switch p.Agent {
+	case "", schema.AgentClaude, schema.AgentCodex, schema.AgentAgy:
+	default:
+		return fmt.Errorf("probe %q: unknown agent %q", p.Key, p.Agent)
 	}
 	switch p.Kind {
 	case "http":

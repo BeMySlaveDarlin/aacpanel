@@ -24,6 +24,8 @@ const (
 
 	// StateDirEnv is the state directory.
 	StateDirEnv = "AACP_STATE_DIR"
+	// AgentsEnv lists the agents the install chose for the panel to serve.
+	AgentsEnv = "AACP_AGENTS"
 	// PanelEnv names the panel's local listener for tools and hooks.
 	PanelEnv = "AACP_PANEL_URL"
 
@@ -56,6 +58,7 @@ type Config struct {
 	HomeSession string
 	Lang        string
 	StateDir    string
+	Agents      string
 }
 
 func defaults() Config { return defaultsFor(hostname(), currentUser()) }
@@ -126,6 +129,7 @@ func LoadFrom(filePath string) Config {
 		HomeSession: get(HomeSessionEnv, base.HomeSession),
 		Lang:        get(LangEnv, base.Lang),
 		StateDir:    get(StateDirEnv, base.StateDir),
+		Agents:      get(AgentsEnv, ""),
 	}
 }
 

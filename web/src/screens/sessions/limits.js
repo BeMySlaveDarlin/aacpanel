@@ -70,25 +70,47 @@ function resetText(resetsAt) {
 
 export { contourOf };
 
-// openLimits returns the limits of the contour the sessions page stands on,
-// the two windows as bare shares with the tone of the five hours, or null when
-// that contour has no snapshot of limits. A window the snapshot does not carry
-// is null rather than a zero: a place that shows it leaves it out.
+const TONE_RANK = { ok: 0, warn: 1, crit: 2 };
+
+// openLimits returns the most pressing subscription limits of the contour the
+// sessions page stands on across Claude, Codex, Gemini and (on layout 1) its
+// accounts, or null when that contour has no numeric limit windows.
 export function openLimits(snapshot) {
     const profiles = (snapshot && snapshot.profileMap) || [];
     const limits = (snapshot && snapshot.limits) || null;
     const name = pickedPage(pageNames(profiles, limits));
-    const c = contourOf(limits, name, (profiles.find((p) => p.profile === name) || {}).id || 0);
-    if (!c) return null;
+    const entry = profiles.find((p) => p.profile === name) || null;
+    const c = contourOf(limits, name, (entry && entry.id) || 0);
+    const candidates = [];
+    if (accountsOn(snapshot) && entry) {
+        for (const it of contourAccounts(entry, limits)) {
+            if (it.limits) candidates.push([it.account.agent, it.limits]);
+        }
+    }
+    if (candidates.length === 0 && c) {
+        candidates.push(["claude", c]);
+        if (c.codex) candidates.push(["codex", c.codex]);
+        if (c.gemini) candidates.push(["agy", c.gemini]);
+    }
     const part = (data) => (data && typeof data.pct === "number" ? data.pct : null);
-    const five = part(c.fiveHour);
-    return {
-        contour: name,
-        five,
-        week: part(c.sevenDay),
-        tone: five === null ? "" : windowTone(c.fiveHour),
-        stale: staleLimits(c),
-    };
+    let best = null;
+    for (const [agent, source] of candidates) {
+        const five = part(source.fiveHour);
+        const week = part(source.sevenDay);
+        if (five === null && week === null) continue;
+        const tone = windowTone(five !== null ? source.fiveHour : source.sevenDay);
+        const stale = staleLimits(source);
+        const peak = Math.max(five ?? -1, week ?? -1);
+        const cand = { contour: name, agent, five, week, tone, stale, peak };
+        if (!best
+            || (best.stale && !cand.stale)
+            || (best.stale === cand.stale && TONE_RANK[cand.tone] > TONE_RANK[best.tone])
+            || (best.stale === cand.stale && TONE_RANK[cand.tone] === TONE_RANK[best.tone] && cand.peak > best.peak)) {
+            best = cand;
+        }
+    }
+    if (!best) return null;
+    return { contour: best.contour, agent: best.agent, five: best.five, week: best.week, tone: best.tone, stale: best.stale };
 }
 
 // Claude's snapshot is the contour itself; other providers carry the same

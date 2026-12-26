@@ -512,12 +512,14 @@ nothing. Its `pauseAlarm` remains the collector's proof of a pause. Claude's
 the deadline in the message envelope so the feed does not parse prose. Codex's
 indefinite pause costs one short model turn per week.
 
-A Claude row carries `limitHit` with the timestamp and the window (`5h`, `7d`,
-or unknown) while its last assistant record is a usage-limit error. The
-collector reads it through the existing incremental session state; prompts
-and background notifications leave it in place, and the next assistant reply
-replaces it. The screen uses that session's contour limits for the reset time
-and marks a conversation still stopped after the reset as waiting for a person.
+A Claude or Gemini (`agy`) row carries `limitHit` as `{at, window}` (`5h`, `7d`,
+or empty for unknown) while its last answer is a usage-limit or quota error. The
+collector reads Claude's through incremental session state and normalizes the
+Gemini holder's timestamp string to `{at, window: ""}`; prompts and background
+notifications leave it in place, and the next reply replaces it. The screen
+checks that session's own account row or its agent's contour block (`gemini`,
+`codex`, or root Claude) for the reset time and marks a conversation still
+stopped after the reset as waiting for a person.
 
 **Questions use the client's question tool.** Claude's `turn` Stop hook checks
 candidate turn endings synchronously. A confirmed question to the person holds
@@ -3843,7 +3845,10 @@ probes the container runs live in `internal/watchcfg/config.yaml`, built into
 the binary beside the migrations. At startup the service brings the database to
 that file: a record is created or updated, and one that has lost its entry there
 is disabled. Changing a threshold or a wording costs a line and a rebuild, where
-a seed in a migration would cost a new migration every time.
+a seed in a migration would cost a new migration every time. Provider probes
+may name an `agent` (`claude`, `codex`, `agy`); `watchcfg.Apply` disables any
+probe whose agent is left out of `AACP_AGENTS` while keeping its history, and
+an empty value leaves all of them enabled.
 
 Records are matched by a key, not by a name. The name is a label on the screen
 and is free to change; the key is the identity and outlives every rename, which
@@ -4744,10 +4749,20 @@ no route of the registry knows the home. An account a live session of the
 executor runs on — by the session's own `CLAUDE_CONFIG_DIR` — keeps to the
 interval of the contours, a minute by default; one nobody runs on is renewed at
 fifteen minutes, since only the probe spends it; a home not on the disk is not
-probed. A window of a claude account past 80% pushes as a contour's does, a
-reason of its own named `limit:<window>:<contour>/<account>`, and the person's
-choice knows it by its contour's key: a contour quieted quiets its accounts.
-codex's windows push for no account, as they push for no contour. The prompt
+probed. A window of a Claude, Codex or Gemini account or contour past 80% pushes once
+and resets once. Claude uses `limit:<window>:<contour>` (or
+`limit:<window>:<contour>/<account>`), keeping existing event keys intact;
+Codex and Gemini use `limit:<agent>:<window>:<signIn>` where `signIn` groups
+homes that share one login — `"host"` for Gemini's desktop Secret Service login
+and a short SHA-256 digest of the resolved `auth.json` path for Codex (never
+reading credentials or leaking paths, and stripped before snapshots reach the
+browser). Codex and Gemini event keys round `resetsAt` to the nearest hour
+because Codex's reported reset time can jitter by a second between polls (with
+windows at least five hours long, adjacent windows never collide), while push
+wording and expiry checks keep the exact timestamp. A single-contour push
+carries its contour's quiet key (`configDir` or
+`contour:<id>`); a merged multi-contour push carries `Source.Contours` and is
+silenced only when every contour sharing that sign-in is muted. The prompt
 stamp gives a session the row whose directory is its own `CLAUDE_CONFIG_DIR`,
 a contour's or a home's, and the first row to a session that names none; a
 directory of no row gets no line, so a session on an account whose limits are

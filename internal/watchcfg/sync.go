@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/store"
 )
 
@@ -45,6 +46,7 @@ func Apply(ctx context.Context, s *store.Store) {
 		log.Printf("watchcfg: %v", err)
 		return
 	}
+	cfg = cfg.ForAgents(hostcfg.Load().Agents)
 
 	t := time.NewTicker(retryEvery)
 	defer t.Stop()

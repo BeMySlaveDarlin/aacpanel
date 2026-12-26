@@ -218,7 +218,7 @@ class HeldSessions(AgyLiveBase):
         self.assertEqual(row["version"], "1.5.25")
         self.assertEqual(row["queued"], 2)
         self.assertEqual(row["compacting"], "2026-10-10T12:01:05Z")
-        self.assertEqual(row["limitHit"], "2026-10-10T12:01:06Z")
+        self.assertEqual(row["limitHit"], {"at": "2026-10-10T12:01:06Z", "window": ""})
         self.assertEqual(row["openedKey"], f"process-{HELD_PID}-{TICKS}")
         self.assertEqual(row["role"], "verifier")
         self.assertEqual(row["pinnedAt"], "2026-10-10T12:00:30Z")

@@ -149,26 +149,9 @@ type restartSession struct {
 	LimitHit      *limitHit       `json:"limitHit"`
 }
 
-// limitHit accepts both Claude's {"at": "..."} object and Gemini's (agy) plain
-// RFC3339 timestamp string so neither format breaks restartCensus decoding.
+// limitHit uses the {at, window} object form for Claude and Gemini (agy).
 type limitHit struct {
 	At string `json:"at"`
-}
-
-func (l *limitHit) UnmarshalJSON(data []byte) error {
-	var stamp string
-	if err := json.Unmarshal(data, &stamp); err == nil {
-		l.At = stamp
-		return nil
-	}
-	var obj struct {
-		At string `json:"at"`
-	}
-	if err := json.Unmarshal(data, &obj); err != nil {
-		return err
-	}
-	l.At = obj.At
-	return nil
 }
 
 // refusedSince tells whether the subscription refused the session's last

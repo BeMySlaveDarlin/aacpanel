@@ -110,7 +110,7 @@ rules:
     severity: critical
 
   - key: session.limit
-    name: The claude limit is running out
+    name: Session context is running out
     subject: session.pct
     op: ">"
     threshold: 85
@@ -142,6 +142,7 @@ rules:
 probes:
   - key: api.anthropic
     name: API Anthropic
+    agent: claude
     kind: http
     target: https://api.anthropic.com/v1/models
     interval: 1m
@@ -166,6 +167,7 @@ probes:
 
   - key: api.openai
     name: API OpenAI
+    agent: codex
     kind: http
     target: https://api.openai.com/v1/models
     interval: 1m
@@ -174,6 +176,7 @@ probes:
 
   - key: status.anthropic
     name: Anthropic status
+    agent: claude
     kind: status
     target: https://status.claude.com/api/v2/summary.json
     interval: 5m
@@ -182,6 +185,7 @@ probes:
 
   - key: status.openai
     name: OpenAI status
+    agent: codex
     kind: status
     target: https://status.openai.com/api/v2/summary.json
     interval: 5m

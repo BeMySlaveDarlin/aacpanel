@@ -20,24 +20,44 @@ export function contourOf(limits, profile, contour) {
     return known.find((c) => c.profile === profile) || null;
 }
 
+// limitSource returns the limits row belonging to a session: the account's
+// own row when accountId matches limits.accounts, otherwise the contour's
+// block for the session's agent (gemini for agy, codex for codex, root for claude).
+export function limitSource(row, limits) {
+    if (!row || !limits) return null;
+    if (row.accountId && Array.isArray(limits.accounts)) {
+        const own = limits.accounts.find((r) => r.accountId === row.accountId);
+        if (own) return own;
+    }
+    const c = contourOf(limits, row.profile, row.contour);
+    if (!c) return null;
+    if (row.agent === "agy") return c.gemini || null;
+    if (row.agent === "codex") return c.codex || null;
+    return c;
+}
+
 // A reset frees the account, but does not resume a conversation that stopped
 // at the limit. Missing limits cannot prove a reset and keep the warning.
 export function limitState(row, limits) {
     if (!row.limitHit) return null;
     const hit = row.limitHit;
-    const c = contourOf(limits, row.profile, row.contour);
+    const src = limitSource(row, limits);
     const keys = hit.window === "5h" ? ["fiveHour"] : hit.window === "7d" ? ["sevenDay"] : ["fiveHour", "sevenDay"];
-    const windows = keys.map((key) => c && c[key]).filter(Boolean);
+    const windows = keys.map((key) => src && src[key]).filter(Boolean);
     const now = Date.now() / 1000;
-    const fresh = c && c.at * 1000 > Date.parse(hit.at);
+    const fresh = src && src.at * 1000 > Date.parse(hit.at);
     const reset = (w) => (w.resetsAt > 0 && w.resetsAt <= now)
         || (w.pct === 0 && !w.resetsAt) || (fresh && w.pct < 100);
     const pending = windows.filter((w) => !reset(w));
     const reached = pending.filter((w) => w.pct >= 100);
     const active = hit.window ? pending : reached;
     if ((windows.length > 0 && pending.length === 0) || (!hit.window && reached.length === 0 && windows.some(reset))) {
-        return { tone: "wait", text: "stopped by the limit" };
+        return { tone: "wait", text: "stopped by the limit", until: 0 };
     }
     const until = Math.max(0, ...active.map((w) => w.resetsAt || 0));
-    return { tone: "limit", text: until > now ? `limit · until ${alarmTime(until * 1000)}` : "limit" };
+    return {
+        tone: "limit",
+        text: until > now ? `limit · until ${alarmTime(until * 1000)}` : "limit",
+        until: until > now ? until * 1000 : 0,
+    };
 }

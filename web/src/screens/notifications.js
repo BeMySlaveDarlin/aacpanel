@@ -286,7 +286,7 @@ function Choice({ prefs, sources, change }) {
                             <span class="nfmore">choose ›</span>
                         </button>
                         <${Kind} title="Probes stop answering" sub=${probeLine(probes)} on=${heard("probe")} onFlip=${kind("probe")} />
-                        <${Kind} title="A claude limit past 80%" on=${heard("limit")} onFlip=${kind("limit")} />
+                        <${Kind} title="A subscription limit past 80%" on=${heard("limit")} onFlip=${kind("limit")} />
                         <${From}
                             word="from"
                             what="limits"

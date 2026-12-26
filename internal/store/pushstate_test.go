@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -34,7 +35,7 @@ func TestPushStateSurvivesPG(t *testing.T) {
 	}
 
 	got := findEvent(t, journal, want.Key)
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the reason was read back differently from how it was written:\n  got    %+v\n  wanted %+v", got, want)
 	}
 

@@ -479,6 +479,227 @@ func TestTheLimitOfAnAccountIsAReasonOfItsOwnQuietedWithItsContour(t *testing.T)
 	}
 }
 
+func TestCodexAndGeminiLimitsPushOnceAndResetOnce(t *testing.T) {
+	first := when.Add(2 * time.Hour).Unix()
+	second := when.Add(7 * time.Hour).Unix()
+	cases := []struct {
+		name      string
+		limit     Limit
+		reset     Limit
+		wantKey   string
+		wantTitle string
+		wantGone  string
+	}{
+		{
+			name:      "codex weekly",
+			limit:     Limit{Agent: "codex", Contour: "work", Account: "cx", ConfigDir: "/home/u/.claude-work", SignIn: "abcd1234", Window: "7d", Pct: 84, ResetsAt: first},
+			reset:     Limit{Agent: "codex", Contour: "work", Account: "cx", ConfigDir: "/home/u/.claude-work", SignIn: "abcd1234", Window: "7d", Pct: 5, ResetsAt: second},
+			wantKey:   "limit:codex:7d:abcd1234:" + itoa(first),
+			wantTitle: "Codex weekly limit · work/cx",
+			wantGone:  "Codex limit reset · work/cx",
+		},
+		{
+			name:      "codex 5h",
+			limit:     Limit{Agent: "codex", Contour: "personal", ConfigDir: "/home/u/.claude", Window: "5h", Pct: 90, ResetsAt: first},
+			reset:     Limit{Agent: "codex", Contour: "personal", ConfigDir: "/home/u/.claude", Window: "5h", Pct: 0, ResetsAt: second},
+			wantKey:   "limit:codex:5h:personal:" + itoa(first),
+			wantTitle: "Codex 5-hour limit · personal",
+			wantGone:  "Codex limit reset · personal",
+		},
+		{
+			name:      "codex 1d window",
+			limit:     Limit{Agent: "codex", Contour: "work", ConfigDir: "/home/u/.claude-work", Window: "1d", Pct: 80, ResetsAt: first},
+			reset:     Limit{Agent: "codex", Contour: "work", ConfigDir: "/home/u/.claude-work", Window: "1d", Pct: 10, ResetsAt: second},
+			wantKey:   "limit:codex:1d:work:" + itoa(first),
+			wantTitle: "Codex 1d limit · work",
+			wantGone:  "Codex limit reset · work",
+		},
+		{
+			name:      "gemini 5h",
+			limit:     Limit{Agent: "agy", Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "host", Window: "5h", Pct: 81, ResetsAt: first},
+			reset:     Limit{Agent: "agy", Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "host", Window: "5h", Pct: 2, ResetsAt: second},
+			wantKey:   "limit:agy:5h:host:" + itoa(first),
+			wantTitle: "Gemini 5-hour limit · personal",
+			wantGone:  "Gemini limit reset · personal",
+		},
+		{
+			name:      "gemini weekly",
+			limit:     Limit{Agent: "agy", Contour: "lab", ConfigDir: "contour:9", SignIn: "host", Window: "7d", Pct: 88, ResetsAt: first},
+			reset:     Limit{Agent: "agy", Contour: "lab", ConfigDir: "contour:9", SignIn: "host", Window: "7d", Pct: 0, ResetsAt: 0},
+			wantKey:   "limit:agy:7d:host:" + itoa(first),
+			wantTitle: "Gemini weekly limit · lab",
+			wantGone:  "Gemini limit reset · lab",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := NewTracker(nil)
+			// Seed boot state silently.
+			tr.Step(t.Context(), Report{Seen: []string{DomainVision}})
+			hot := World{Now: when, LimitsSeen: true, Limits: []Limit{tc.limit}}
+			msgs := tr.Step(t.Context(), Look(World{Now: when}, hot))
+			if len(msgs) != 1 || msgs[0].Tag != tc.wantKey || msgs[0].Title != tc.wantTitle {
+				t.Fatalf("raise = %+v, want key %q title %q", msgs, tc.wantKey, tc.wantTitle)
+			}
+			if again := tr.Step(t.Context(), Look(hot, hot)); len(again) != 0 {
+				t.Fatalf("repeat tick pushed again: %+v", again)
+			}
+			fresh := World{Now: when, LimitsSeen: true, Limits: []Limit{tc.reset}}
+			cleared := tr.Step(t.Context(), Look(hot, fresh))
+			if len(cleared) != 1 || !cleared[0].Back || cleared[0].Title != tc.wantGone {
+				t.Fatalf("reset = %+v, want back title %q", cleared, tc.wantGone)
+			}
+			if after := tr.Step(t.Context(), Look(fresh, fresh)); len(after) != 0 {
+				t.Fatalf("post-reset tick pushed again: %+v", after)
+			}
+		})
+	}
+}
+
+func TestSharedSignInMergesAcrossThreeContours(t *testing.T) {
+	first := when.Add(time.Hour).Unix()
+	second := when.Add(6 * time.Hour).Unix()
+
+	t.Run("gemini host sign-in with contours and accounts", func(t *testing.T) {
+		hot := World{Now: when, LimitsSeen: true, Limits: []Limit{
+			{Agent: "agy", Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "host", Window: "5h", Pct: 85, ResetsAt: first},
+			{Agent: "agy", Contour: "work", ConfigDir: "/home/u/.claude-work", SignIn: "host", Window: "5h", Pct: 85, ResetsAt: first},
+			{Agent: "agy", Contour: "lab", ConfigDir: "contour:9", SignIn: "host", Window: "5h", Pct: 85, ResetsAt: first},
+			{Agent: "agy", Contour: "lab", Account: "g1", ConfigDir: "contour:9", SignIn: "host", Window: "5h", Pct: 85, ResetsAt: first},
+		}}
+		r := Look(World{Now: when}, hot)
+		ev := only(t, r, "limit:agy:5h:host:"+itoa(first))
+		if ev.Title != "Gemini 5-hour limit · personal, work, lab" {
+			t.Errorf("title = %q", ev.Title)
+		}
+		want := []string{"/home/u/.claude", "/home/u/.claude-work", "contour:9"}
+		if strings.Join(ev.Source.Contours, ",") != strings.Join(want, ",") {
+			t.Errorf("source contours = %v, want %v", ev.Source.Contours, want)
+		}
+		if ev.Source.Contour != "" {
+			t.Errorf("merged multi-contour source must leave Contour empty, got %q", ev.Source.Contour)
+		}
+	})
+
+	t.Run("codex shared sign-in picks newest reset during daemon race", func(t *testing.T) {
+		tr := NewTracker(nil)
+		tr.Step(t.Context(), Report{Seen: []string{DomainVision}})
+		hot := World{Now: when, LimitsSeen: true, Limits: []Limit{
+			{Agent: "codex", Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "deadbeef12345678", Window: "7d", Pct: 82, ResetsAt: first},
+			{Agent: "codex", Contour: "work", ConfigDir: "/home/u/.claude-work", SignIn: "deadbeef12345678", Window: "7d", Pct: 82, ResetsAt: first},
+			{Agent: "codex", Contour: "lab", Account: "cx1", ConfigDir: "contour:9", SignIn: "deadbeef12345678", Window: "7d", Pct: 82, ResetsAt: first},
+		}}
+		raised := tr.Step(t.Context(), Look(World{Now: when}, hot))
+		if len(raised) != 1 || raised[0].Title != "Codex weekly limit · personal, work, lab" {
+			t.Fatalf("raised = %+v", raised)
+		}
+		// One daemon reports the fresh window while two still report the old one.
+		mixed := World{Now: when, LimitsSeen: true, Limits: []Limit{
+			{Agent: "codex", Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "deadbeef12345678", Window: "7d", Pct: 82, ResetsAt: first},
+			{Agent: "codex", Contour: "work", ConfigDir: "/home/u/.claude-work", SignIn: "deadbeef12345678", Window: "7d", Pct: 3, ResetsAt: second},
+			{Agent: "codex", Contour: "lab", Account: "cx1", ConfigDir: "contour:9", SignIn: "deadbeef12345678", Window: "7d", Pct: 82, ResetsAt: first},
+		}}
+		cleared := tr.Step(t.Context(), Look(hot, mixed))
+		if len(cleared) != 1 || !cleared[0].Back || cleared[0].Title != "Codex limit reset · personal, work, lab" {
+			t.Fatalf("cleared = %+v", cleared)
+		}
+	})
+}
+
+func TestCodexAndGeminiResetsAtJitterDoesNotRepush(t *testing.T) {
+	now := time.Unix(1798860000, 0)
+	const (
+		reset1  int64 = 1798860939
+		reset2  int64 = 1798860938
+		rounded int64 = 1798862400
+	)
+	for _, agent := range []string{"codex", "agy"} {
+		t.Run(agent, func(t *testing.T) {
+			tr := NewTracker(nil)
+			tr.Step(t.Context(), Report{Seen: []string{DomainVision}})
+			first := World{Now: now, LimitsSeen: true, Limits: []Limit{
+				{Agent: agent, Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "sig", Window: "5h", Pct: 85, ResetsAt: reset1},
+			}}
+			msgs := tr.Step(t.Context(), Look(World{Now: now}, first))
+			if len(msgs) != 1 {
+				t.Fatalf("first look sent %d pushes, want 1: %+v", len(msgs), msgs)
+			}
+			wantTag := "limit:" + agent + ":5h:sig:" + itoa(rounded)
+			if msgs[0].Tag != wantTag {
+				t.Errorf("tag = %q, want %q", msgs[0].Tag, wantTag)
+			}
+			wantLeft := dur(time.Unix(reset1, 0).Sub(now))
+			if !strings.Contains(msgs[0].Body, wantLeft) {
+				t.Errorf("body = %q, want exact remaining time %q", msgs[0].Body, wantLeft)
+			}
+
+			jitter := World{Now: now.Add(time.Minute), LimitsSeen: true, Limits: []Limit{
+				{Agent: agent, Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "sig", Window: "5h", Pct: 85, ResetsAt: reset2},
+			}}
+			if dup := tr.Step(t.Context(), Look(first, jitter)); len(dup) != 0 {
+				t.Fatalf("1-second resetsAt jitter pushed: %+v", dup)
+			}
+
+			nextWin := World{Now: now.Add(2 * time.Minute), LimitsSeen: true, Limits: []Limit{
+				{Agent: agent, Contour: "personal", ConfigDir: "/home/u/.claude", SignIn: "sig", Window: "5h", Pct: 4, ResetsAt: reset1 + 5*3600},
+			}}
+			cleared := tr.Step(t.Context(), Look(jitter, nextWin))
+			if len(cleared) != 1 || !cleared[0].Back {
+				t.Fatalf("next window = %+v, want single reset push", cleared)
+			}
+		})
+	}
+
+	t.Run("expiry uses exact resetsAt", func(t *testing.T) {
+		tr := NewTracker(nil)
+		tr.Step(t.Context(), Report{Seen: []string{DomainVision}})
+		hot := World{Now: now, LimitsSeen: true, Limits: []Limit{
+			{Agent: "codex", Contour: "personal", SignIn: "sig", Window: "5h", Pct: 85, ResetsAt: reset1},
+		}}
+		if msgs := tr.Step(t.Context(), Look(World{Now: now}, hot)); len(msgs) != 1 {
+			t.Fatalf("raise = %+v", msgs)
+		}
+		expired := World{Now: time.Unix(reset1, 0), LimitsSeen: true, Limits: []Limit{
+			{Agent: "codex", Contour: "personal", SignIn: "sig", Window: "5h", Pct: 85, ResetsAt: reset1},
+		}}
+		cleared := tr.Step(t.Context(), Look(hot, expired))
+		if len(cleared) != 1 || !cleared[0].Back {
+			t.Fatalf("exact expiry at reset1 (before rounded hour %d) = %+v, want 1 reset push", rounded, cleared)
+		}
+	})
+
+	t.Run("claude key stays unrounded", func(t *testing.T) {
+		hot := World{Now: now, LimitsSeen: true, Limits: []Limit{
+			{Contour: "personal", Window: "5h", Pct: 85, ResetsAt: reset1},
+		}}
+		only(t, Look(World{Now: now}, hot), "limit:5h:personal:"+itoa(reset1))
+	})
+}
+
+func TestStreamClosedPushNamesItsAgent(t *testing.T) {
+	for _, tc := range []struct {
+		agent string
+		want  string
+		not   string
+	}{
+		{agent: "claude", want: "its holder or its claude died"},
+		{agent: "codex", want: "its daemon or codex died", not: "claude"},
+		{agent: "agy", want: "its holder or Gemini died", not: "claude"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			s := sess()
+			s.Agent, s.Transport = tc.agent, "stream"
+			ev := only(t, Look(world(snapshotWorld(), func(w *World) { w.Sessions = []Session{s} }), snapshotWorld()), "gone:"+s.ID)
+			if !strings.Contains(ev.Body, tc.want) {
+				t.Errorf("body = %q, want %q", ev.Body, tc.want)
+			}
+			if tc.not != "" && strings.Contains(ev.Body, tc.not) {
+				t.Errorf("body = %q must not mention %q", ev.Body, tc.not)
+			}
+		})
+	}
+}
+
 func TestLostContourIsNotAReset(t *testing.T) {
 	r := Look(World{Now: when}, World{Now: when, LimitsSeen: true})
 	if has(r.Seen, "limit:5h:personal") {

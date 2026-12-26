@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -70,10 +71,10 @@ func TestWatcherReadsWhatTheAgentWrote(t *testing.T) {
 	}
 }
 
-// The windows of claude's accounts are read beside the contours', each with
-// its account, and keyed for the person's choice by the contour's key, so a
-// contour quieted quiets its accounts; codex's are not pushed, as a contour's
-// are not, and an account of a contour off the map keeps its home for a key.
+// The windows of accounts are read beside the contours', each with its
+// account, and keyed for the person's choice by the contour's key, so a
+// contour quieted quiets its accounts; an account of a contour off the map
+// keeps its home for a key.
 func TestWatcherReadsTheLimitsOfAccountsUnderTheirContourPG(t *testing.T) {
 	srv, root := profilesServer(t)
 	work := filepath.Join(root, "work")
@@ -94,10 +95,110 @@ func TestWatcherReadsTheLimitsOfAccountsUnderTheirContourPG(t *testing.T) {
 	want := []notify.Limit{
 		{Contour: "work", Account: "one", ConfigDir: work, Window: "5h", Pct: 85, ResetsAt: 1788815400},
 		{Contour: "work", Account: "one", ConfigDir: work, Window: "7d", Pct: 40, ResetsAt: 1789059600},
+		{Agent: "codex", Contour: "work", Account: "cx", ConfigDir: work, Window: "5h", Pct: 95, ResetsAt: 1788815400},
 		{Contour: "acme", Account: "two", ConfigDir: acme, Window: "7d", Pct: 12, ResetsAt: 1789059600},
 	}
 	if !cur.LimitsSeen || !slices.Equal(cur.Limits, want) {
 		t.Errorf("the limits read are\n%+v\nwant\n%+v", cur.Limits, want)
+	}
+}
+
+func TestWatcherLimitsCodexGeminiMergeAndQuietPG(t *testing.T) {
+	srv, root := profilesServer(t)
+	personal := filepath.Join(root, "personal")
+	work := filepath.Join(root, "work")
+	mux := profilesMux(srv)
+	profilePost(t, mux, "/api/profiles", `{"name":"personal","configDir":"`+personal+`"}`)
+	profilePost(t, mux, "/api/profiles", `{"name":"work","configDir":"`+work+`"}`)
+	profilePost(t, mux, "/api/profiles", `{"name":"lab","configDir":""}`)
+	profiles, err := srv.db.Profiles(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labKey string
+	for _, p := range profiles {
+		if p.Name == "lab" {
+			labKey = quietKey(p)
+		}
+	}
+	if labKey == "" {
+		t.Fatal("lab contour key missing")
+	}
+
+	itoa := func(v int64) string { return strconv.FormatInt(v, 10) }
+	now := time.Now().Truncate(time.Second)
+	reset := now.Add(time.Hour).Unix()
+	srv.host = host.NewReader(snapshotWith(t, `{
+		"at": `+itoa(now.Unix())+`,
+		"sessionsAt": `+itoa(now.Unix())+`,
+		"sessions": [
+			{"session": "cx-1", "sessionId": "cx-id", "agent": "codex", "transport": "stream", "status": "idle"},
+			{"session": "ag-1", "sessionId": "ag-id", "agent": "agy", "transport": "stream", "status": "idle"}
+		],
+		"limits": {
+			"contours": [
+				{"profile": "personal", "configDir": "`+personal+`",
+				 "fiveHour": {"pct": 81, "resetsAt": `+itoa(reset)+`},
+				 "codex": {"signIn": "sharedcx", "windows": [{"pct": 83, "resetsAt": `+itoa(reset)+`, "windowMins": 300}, {"pct": 20, "resetsAt": `+itoa(reset+86400)+`, "windowMins": 10080}],
+				           "sevenDay": {"pct": 20, "resetsAt": `+itoa(reset+86400)+`}},
+				 "gemini": {"fiveHour": {"pct": 88, "resetsAt": `+itoa(reset)+`}}},
+				{"profile": "work", "configDir": "`+work+`",
+				 "codex": {"signIn": "sharedcx", "windows": [{"pct": 83, "resetsAt": `+itoa(reset)+`, "windowMins": 300}]},
+				 "gemini": {"fiveHour": {"pct": 88, "resetsAt": `+itoa(reset)+`}}},
+				{"profile": "lab",
+				 "gemini": {"fiveHour": {"pct": 88, "resetsAt": `+itoa(reset)+`}}}
+			],
+			"accounts": [
+				{"profile": "lab", "agent": "agy", "account": "g1", "configDir": "/home/u/.aacpanel/contours/lab/agy/accounts/g1",
+				 "fiveHour": {"pct": 88, "resetsAt": `+itoa(reset)+`}},
+				{"profile": "lab", "agent": "codex", "account": "c1", "configDir": "/home/u/.aacpanel/contours/lab/codex/accounts/c1",
+				 "signIn": "sharedcx", "windows": [{"pct": 83, "resetsAt": `+itoa(reset)+`, "windowMins": 300}]}
+			]
+		}
+	}`))
+
+	var cur notify.World
+	newWatcher(srv, nil).readSnapshot(t.Context(), &cur)
+	cur.Now = now
+	if len(cur.Sessions) != 2 || cur.Sessions[0].Agent != "codex" || cur.Sessions[1].Agent != "agy" {
+		t.Fatalf("session agents lost: %+v", cur.Sessions)
+	}
+
+	tr := notify.NewTracker(nil)
+	tr.Step(t.Context(), notify.Report{Seen: []string{notify.DomainVision}})
+	msgs := tr.Step(t.Context(), notify.Look(notify.World{Now: now}, cur))
+	if len(msgs) != 3 {
+		t.Fatalf("got %d pushes, want 3 (claude, merged codex, merged gemini): %+v", len(msgs), msgs)
+	}
+	rounded := ((reset + 1800) / 3600) * 3600
+	byPrefix := map[string]notify.Message{}
+	for _, m := range msgs {
+		switch {
+		case m.Tag == "limit:5h:personal:"+itoa(reset):
+			byPrefix["claude"] = m
+		case m.Tag == "limit:codex:5h:sharedcx:"+itoa(rounded):
+			byPrefix["codex"] = m
+		case m.Tag == "limit:agy:5h:host:"+itoa(rounded):
+			byPrefix["gemini"] = m
+		}
+	}
+	if len(byPrefix) != 3 {
+		t.Fatalf("unexpected tags: %+v", msgs)
+	}
+	if byPrefix["codex"].Title != "Codex 5-hour limit · personal, work, lab" {
+		t.Errorf("codex title = %q, want merged personal, work, lab", byPrefix["codex"].Title)
+	}
+	if byPrefix["gemini"].Title != "Gemini 5-hour limit · personal, work, lab" {
+		t.Errorf("gemini title = %q, want merged personal, work, lab", byPrefix["gemini"].Title)
+	}
+	if (notify.Prefs{Limits: []string{personal, work}}).Allows(byPrefix["gemini"]) == false {
+		t.Error("gemini push silenced before lab contour was muted")
+	}
+	if (notify.Prefs{Limits: []string{personal, work, labKey}}).Allows(byPrefix["gemini"]) {
+		t.Error("gemini push not silenced when all three contours are muted")
+	}
+	if (notify.Prefs{Limits: []string{personal, work, labKey}}).Allows(byPrefix["codex"]) {
+		t.Error("codex push not silenced when all three contours are muted")
 	}
 }
 

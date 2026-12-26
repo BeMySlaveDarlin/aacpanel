@@ -111,6 +111,9 @@ func TestDefaultRulesPG(t *testing.T) {
 			t.Errorf("there is no default rule for %s", need)
 		}
 	}
+	if got := Sources["session.pct"].Title; got != "Session context used" {
+		t.Errorf("session.pct title = %q, want %q", got, "Session context used")
+	}
 
 	t.Run("the schema does not accept a rule with no hold", func(t *testing.T) {
 		_, err := pool.Exec(ctx, `INSERT INTO rules (key, name, subject, op, threshold, for_sec, severity)

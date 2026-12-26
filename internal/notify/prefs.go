@@ -83,6 +83,9 @@ type Source struct {
 	// Contour is the configuration directory of the account a session or a
 	// limit belongs to: the one key the snapshot, the limits and the map share.
 	Contour string `json:"contour,omitempty"`
+	// Contours lists every contour key sharing a merged sign-in limit push;
+	// the push is silenced only when all of them are muted.
+	Contours []string `json:"contours,omitempty"`
 	// Place is the directory of a session.
 	Place string `json:"place,omitempty"`
 	Stack string `json:"stack,omitempty"`
@@ -191,6 +194,14 @@ func (p Prefs) Allows(m Message) bool {
 	case KindRule:
 		return m.Source.Rule == 0 || !slices.Contains(p.Rules, m.Source.Rule)
 	case KindLimit:
+		if len(m.Source.Contours) > 0 {
+			for _, c := range m.Source.Contours {
+				if !slices.Contains(p.Limits, c) {
+					return true
+				}
+			}
+			return false
+		}
 		return m.Source.Contour == "" || !slices.Contains(p.Limits, m.Source.Contour)
 	case KindPlugin:
 		if m.Plugin != nil && m.Plugin.Instance != "" && m.Plugin.Event != "" {

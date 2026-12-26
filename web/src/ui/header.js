@@ -2,7 +2,7 @@
 import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
-import { accountsOn } from "../accounts.js";
+import { accountsOn, agentLabel } from "../accounts.js";
 import { logout } from "../auth.js";
 import { shelf, waiting } from "../data/briefs.js";
 import { openLimits } from "../screens/sessions/limits.js";
@@ -59,6 +59,23 @@ export function Header({ hostName = "host", snapshot, ageSec, conn, route, alert
     `;
 }
 
+// usageTile turns openLimits' result into the visible lines of the Usage tile.
+export function usageTile(limits) {
+    if (!limits) return null;
+    const { five, week, agent } = limits;
+    const main = five !== null ? { pct: five, label: "5 h" }
+        : week !== null ? { pct: week, label: "week" } : null;
+    if (!main) return null;
+    const who = agent ? agentLabel(agent) : "";
+    const sub = [who, five !== null && week !== null ? `week ${pct(week)}` : ""].filter(Boolean).join(" · ") || null;
+    const title = limits.contour
+        ? (agent && agent !== "claude"
+            ? `${who} limits of contour ${limits.contour}`
+            : `the limits of contour ${limits.contour}`)
+        : undefined;
+    return { main, sub, title };
+}
+
 // HostMenu is the sheet behind the settings button. It opens on what the machine is
 // doing — the load, the limits of the contour, the briefs waiting — each a
 // door to its page, then the install or the update while one waits, the pages
@@ -83,8 +100,7 @@ export function HostMenu({
     const cpu = figure(host.cpuPct);
     const mem = figure(host.mem && host.mem.pct);
     const limits = open ? openLimits(snapshot) : null;
-    const five = limits ? limits.five : null;
-    const week = limits ? limits.week : null;
+    const tile = usageTile(limits);
     const briefs = counts.briefs;
     return html`
         <${Sheet} open=${open} onClose=${onClose} label="menu">
@@ -103,12 +119,12 @@ export function HostMenu({
                     ${cpu !== null && html`<span class="bar"><i class=${level(cpu)} style=${`width:${Math.min(100, cpu)}%`}></i></span>`}
                 </button>
                 <button class="hm-tile hm-usage" type="button" data-stale=${limits && limits.stale ? "" : undefined}
-                    title=${limits && limits.contour ? `the limits of contour ${limits.contour}` : undefined}
+                    title=${tile ? tile.title : undefined}
                     onClick=${() => onPage("usage")}>
                     <span class="t">${Icon.pie()}Usage</span>
-                    ${five !== null && html`<span class="n">${pct(five)}<small>5 h</small></span>`}
-                    ${week !== null && html`<span class="s">week ${pct(week)}</span>`}
-                    ${five !== null && html`<span class="bar"><i class=${limits.tone} style=${`width:${Math.min(100, five)}%`}></i></span>`}
+                    ${tile && html`<span class="n">${pct(tile.main.pct)}<small>${tile.main.label}</small></span>`}
+                    ${tile && tile.sub && html`<span class="s">${tile.sub}</span>`}
+                    ${tile && html`<span class="bar"><i class=${limits.tone} style=${`width:${Math.min(100, tile.main.pct)}%`}></i></span>`}
                 </button>
                 <button class=${`hm-tile${briefs > 0 ? " wait" : ""}`} type="button" onClick=${() => onPage("briefs")}>
                     <span class="t">${Icon.plan()}Briefs</span>

@@ -1320,7 +1320,7 @@ def agy_row(data, waits=None):
     if isinstance(data.get("compacting"), str) and data["compacting"]:
         row["compacting"] = data["compacting"]
     if isinstance(data.get("limitHit"), str) and data["limitHit"]:
-        row["limitHit"] = data["limitHit"]
+        row["limitHit"] = {"at": data["limitHit"], "window": ""}
     queued = data.get("queue")
     if isinstance(queued, int) and not isinstance(queued, bool) and queued > 0:
         row["queued"] = queued

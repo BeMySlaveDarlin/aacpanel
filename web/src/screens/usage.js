@@ -147,21 +147,23 @@ export function Usage({ snapshot, exec, onBack, onChat }) {
 }
 
 // Limits are what each contour may still spend: claude's five hours and
-// seven days, and beside them codex's week where its account told one. A
-// contour codex alone has spent in has a line of codex's alone. With an
-// account picked they are the account's own windows, read from its home,
-// under its name, and none where its home told none yet.
+// seven days, codex's windows where its account told them, and gemini's five
+// hours and seven days. A contour only one agent spent in shows that agent
+// alone. With an account picked they are the account's own windows, read from
+// its home, under its name, and none where its home told none yet.
 function Limits({ limits, account }) {
     const own = account && limits && (limits.accounts || []).find((r) => r.accountId === account.id);
     const pickedRow = own
         ? (own.agent === "codex" || account.agent === "codex"
             ? { profile: account.label, codex: own }
-            : { ...own, profile: account.label, codex: null })
+            : own.agent === "agy" || account.agent === "agy"
+                ? { profile: account.label, gemini: own }
+                : { ...own, profile: account.label, codex: null, gemini: null })
         : null;
     const known = account ? (pickedRow ? [pickedRow] : [])
         : !limits ? []
         : limits.contours && limits.contours.length ? limits.contours
-        : limits.fiveHour || limits.sevenDay || limits.codex ? [limits] : [];
+        : limits.fiveHour || limits.sevenDay || limits.codex || limits.gemini ? [limits] : [];
     if (!known.length) return null;
     return html`
         <section class="card ulimits">
@@ -181,6 +183,14 @@ function Limits({ limits, account }) {
                         ${c.codex && html`
                             <span class="agentword" data-agent="codex">Codex</span>
                             <${CodexLine} codex=${c.codex} />
+                        `}
+                        ${c.gemini && (c.gemini.fiveHour || c.gemini.sevenDay) && html`
+                            <span class="agentword" data-agent="agy">Gemini</span>
+                            <div class=${`limits${staleLimits(c.gemini) ? " ulold" : ""}`}
+                                 title=${staleLimits(c.gemini) ? `the numbers are from ${agoText(c.gemini.ageSec)}` : undefined}>
+                                <${Limit} name="5 hours" data=${c.gemini.fiveHour} agent="agy" />
+                                <${Limit} name="7 days" data=${c.gemini.sevenDay} agent="agy" />
+                            </div>
                         `}
                     </div>
                 </div>

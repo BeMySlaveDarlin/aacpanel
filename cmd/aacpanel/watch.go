@@ -325,17 +325,33 @@ type limitsBlock struct {
 	// Accounts are the rows of the homes of accounts: ConfigDir is the home,
 	// Profile its contour.
 	Accounts []struct {
-		limitRow
-		Agent   string `json:"agent"`
-		Account string `json:"account"`
+		Profile   string `json:"profile"`
+		ConfigDir string `json:"configDir"`
+		Agent     string `json:"agent"`
+		Account   string `json:"account"`
+		providerLimits
 	} `json:"accounts"`
 }
 
+type providerLimits struct {
+	SignIn   string        `json:"signIn"`
+	Windows  []codexWindow `json:"windows"`
+	FiveHour *limitWindow  `json:"fiveHour"`
+	SevenDay *limitWindow  `json:"sevenDay"`
+}
+
+type codexWindow struct {
+	Pct        float64 `json:"pct"`
+	ResetsAt   int64   `json:"resetsAt"`
+	WindowMins int     `json:"windowMins"`
+}
+
 type limitRow struct {
-	Profile   string       `json:"profile"`
-	ConfigDir string       `json:"configDir"`
-	FiveHour  *limitWindow `json:"fiveHour"`
-	SevenDay  *limitWindow `json:"sevenDay"`
+	Profile   string `json:"profile"`
+	ConfigDir string `json:"configDir"`
+	providerLimits
+	Codex  *providerLimits `json:"codex"`
+	Gemini *providerLimits `json:"gemini"`
 }
 
 type limitWindow struct {
@@ -361,7 +377,7 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 	for _, s := range snap.Sessions {
 		item := notify.Session{
 			ID: s.ID, Name: s.Name, Profile: s.Profile, ConfigDir: s.ConfigDir, CWD: s.CWD,
-			Status: s.Status, StatusAt: s.StatusAt, WaitingFor: s.Waiting, Transport: s.Transport,
+			Status: s.Status, StatusAt: s.StatusAt, WaitingFor: s.Waiting, Transport: s.Transport, Agent: s.Agent,
 		}
 		// A session on the home of an account, claude's or a codex thread's,
 		// is quieted by its contour.
@@ -425,31 +441,95 @@ func (w *watcher) readSnapshot(ctx context.Context, cur *notify.World) {
 		rows = append(rows, snap.Limits.limitRow)
 	}
 	for _, row := range rows {
-		cur.Limits = append(cur.Limits, row.windows(notify.Limit{Contour: row.Profile, ConfigDir: row.ConfigDir})...)
+		key := row.ConfigDir
+		if w.srv.db != nil {
+			if places == nil {
+				places = w.mapPlaces(ctx)
+			}
+			key = places.contourKeyFor(row.Profile, row.ConfigDir)
+		}
+		cur.Limits = append(cur.Limits, row.providerLimits.windows(notify.Limit{Contour: row.Profile, ConfigDir: key})...)
+		if row.Codex != nil {
+			cur.Limits = append(cur.Limits, row.Codex.windows(notify.Limit{
+				Agent: schema.AgentCodex, Contour: row.Profile, ConfigDir: key, SignIn: row.Codex.SignIn,
+			})...)
+		}
+		if row.Gemini != nil {
+			signIn := row.Gemini.SignIn
+			if signIn == "" {
+				signIn = "host"
+			}
+			cur.Limits = append(cur.Limits, row.Gemini.windows(notify.Limit{
+				Agent: schema.AgentAgy, Contour: row.Profile, ConfigDir: key, SignIn: signIn,
+			})...)
+		}
 	}
-	// The windows of claude's accounts push as the contour's do; the choice of
+	// The windows of accounts push as their contours' do; the choice of
 	// pushes knows an account by its contour's key, and the contour quieted
 	// quiets them.
 	for _, row := range snap.Limits.Accounts {
-		if row.Agent != schema.AgentClaude || row.Account == "" {
+		if row.Account == "" {
 			continue
 		}
 		if places == nil {
 			places = w.mapPlaces(ctx)
 		}
-		of := notify.Limit{Contour: row.Profile, Account: row.Account, ConfigDir: places.contourKey(row.ConfigDir)}
+		key := places.contourKeyFor(row.Profile, row.ConfigDir)
+		var of notify.Limit
+		switch row.Agent {
+		case schema.AgentClaude:
+			of = notify.Limit{Contour: row.Profile, Account: row.Account, ConfigDir: key}
+		case schema.AgentCodex:
+			of = notify.Limit{Agent: schema.AgentCodex, Contour: row.Profile, Account: row.Account, ConfigDir: key, SignIn: row.SignIn}
+		case schema.AgentAgy:
+			signIn := row.SignIn
+			if signIn == "" {
+				signIn = "host"
+			}
+			of = notify.Limit{Agent: schema.AgentAgy, Contour: row.Profile, Account: row.Account, ConfigDir: key, SignIn: signIn}
+		default:
+			continue
+		}
 		cur.Limits = append(cur.Limits, row.windows(of)...)
 	}
 }
 
-// windows are the limits a row tells, each of them of the owner given.
-func (row limitRow) windows(of notify.Limit) []notify.Limit {
+func codexWindowName(mins int) string {
+	switch {
+	case mins <= 0:
+		return ""
+	case mins == 300:
+		return "5h"
+	case mins == 10080:
+		return "7d"
+	case mins%1440 == 0:
+		return strconv.Itoa(mins/1440) + "d"
+	case mins%60 == 0:
+		return strconv.Itoa(mins/60) + "h"
+	default:
+		return strconv.Itoa(mins) + "m"
+	}
+}
+
+// windows are the limits a provider block tells, each of them of the owner given.
+func (p providerLimits) windows(of notify.Limit) []notify.Limit {
 	var out []notify.Limit
+	var seen []string
+	for _, w := range p.Windows {
+		name := codexWindowName(w.WindowMins)
+		if name == "" {
+			continue
+		}
+		l := of
+		l.Window, l.Pct, l.ResetsAt = name, pctInt(w.Pct), w.ResetsAt
+		out = append(out, l)
+		seen = append(seen, name)
+	}
 	for _, w := range []struct {
 		name string
 		at   *limitWindow
-	}{{"5h", row.FiveHour}, {"7d", row.SevenDay}} {
-		if w.at != nil {
+	}{{"5h", p.FiveHour}, {"7d", p.SevenDay}} {
+		if w.at != nil && !slices.Contains(seen, w.name) {
 			l := of
 			l.Window, l.Pct, l.ResetsAt = w.name, pctInt(w.at.Pct), w.at.ResetsAt
 			out = append(out, l)
@@ -490,6 +570,20 @@ func (p *mapPlaces) contourKey(ranOn string) string {
 		}
 	}
 	return ranOn
+}
+
+// contourKeyFor resolves the quiet key from a configDir when present, else by
+// contour name so contours without a Claude configDir still resolve to contour:<id>.
+func (p *mapPlaces) contourKeyFor(name, ranOn string) string {
+	if ranOn != "" {
+		return p.contourKey(ranOn)
+	}
+	for _, profile := range p.list {
+		if profile.Name == name {
+			return quietKey(profile)
+		}
+	}
+	return ""
 }
 
 // quietKey is the key the person's choice of pushes names a contour by: its

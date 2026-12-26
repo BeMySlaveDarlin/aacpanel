@@ -19,10 +19,11 @@ func TestTheQuotaOfAgyPassesTheService(t *testing.T) {
 		{ID: 9, Name: "lab", Accounts: []store.Account{{ID: 51, Agent: "agy", Name: "gem"}, {ID: 52, Agent: "claude", Name: "gem"}}}}
 	const home = "/home/u/.aacpanel/contours/lab/agy/accounts/gem"
 	const quota = `"at":100,"ageSec":30,"fiveHour":{"pct":60,"resetsAt":200},"sevenDay":{"pct":25,"resetsAt":300}`
+	const withSignIn = `"signIn":"host",` + quota
 	payload := `{"at":1,"limits":{"contours":[` +
-		`{"profile":"personal","configDir":"/home/u/.claude","fiveHour":{"pct":5},"gemini":{` + quota + `}},` +
-		`{"profile":"lab","gemini":{` + quota + `}}],` +
-		`"accounts":[{"profile":"lab","agent":"agy","account":"gem","configDir":"` + home + `",` + quota + `}]},` +
+		`{"profile":"personal","configDir":"/home/u/.claude","fiveHour":{"pct":5},"gemini":{` + withSignIn + `}},` +
+		`{"profile":"lab","gemini":{` + withSignIn + `}}],` +
+		`"accounts":[{"profile":"lab","agent":"agy","account":"gem","configDir":"` + home + `",` + withSignIn + `}]},` +
 		`"signIns":[{"profile":"lab","agent":"agy","account":"gem","signedIn":false,"who":""}]}`
 
 	var snap struct {
