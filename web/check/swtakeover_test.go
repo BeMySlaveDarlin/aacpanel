@@ -79,6 +79,18 @@ self.addEventListener("message", (event) => {
 });
 `
 
+// forgotTheRelease stands before the panel's own worker for one the browser
+// stopped and started anew right after it was told to let go: the word is lost,
+// and the requests of another window go on through it.
+const forgotTheRelease = `
+let forgot = false;
+self.addEventListener("message", (event) => {
+    if (forgot || !event.data || event.data.type !== "RELEASE") return;
+    forgot = true;
+    event.stopImmediatePropagation();
+});
+`
+
 // pageBuild stands in the bundled fixture for the version of the page, and the
 // server of the test puts the version it hands out in its place, as a deploy
 // does. The scenes of a page that does not know its version get an empty one.
@@ -202,9 +214,10 @@ type takeoverRun struct {
 
 // runTakeover serves the page, two panels and two versions of the worker, and
 // follows the page across its reloads. old is the first version: "takeover",
-// "asking" and "pictures" for the panel's own worker, "pressed" for the same
-// one behind openedFromPush, "opened", "left" and "another" for one behind
-// heldByAnEvent under a page that knows its version, "silent" and "answers" for heldWorker.
+// "asking", "pictures" and "plugins" for the panel's own worker, "plugins-peer"
+// for the same one behind forgotTheRelease, "pressed" behind openedFromPush,
+// "opened", "left" and "another" behind heldByAnEvent under a page that knows
+// its version, "silent" and "answers" for heldWorker.
 func runTakeover(t *testing.T, old string) takeoverRun {
 	t.Helper()
 	chrome := chromeBinary()
@@ -215,8 +228,10 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 	script := takeoverScript(t, old == "silent" || old == "answers" || knows)
 	workers := map[int64]string{2: builtWorkerAs(t, "v2")}
 	switch old {
-	case "takeover", "asking", "pictures", "plugins", "plugins-peer":
+	case "takeover", "asking", "pictures", "plugins":
 		workers[1] = builtWorkerAs(t, "v1")
+	case "plugins-peer":
+		workers[1] = forgotTheRelease + builtWorkerAs(t, "v1")
 	case "pressed":
 		workers[1] = openedFromPush + builtWorkerAs(t, "v1")
 	case "opened", "left", "another":
@@ -566,6 +581,10 @@ func TestAnUpdateTakesOverAFeedLoadingPictures(t *testing.T) {
 	}
 }
 
+// Another window asks through the same worker without a pause, and a worker
+// started anew between two of its requests has forgotten that it was told to
+// let go. The page tells it again while the new one waits, and one tap still
+// brings the new version up.
 func TestAnUpdateTakesOverPluginsAndAnotherClient(t *testing.T) {
 	for _, scene := range []string{"plugins", "plugins-peer"} {
 		t.Run(scene, func(t *testing.T) {

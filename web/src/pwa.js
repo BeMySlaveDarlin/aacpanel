@@ -26,6 +26,11 @@ let stuckNotice = null;
 const takeoverGrace = 15000;
 // controllerchange follows the activation; when it does not, the page reloads itself.
 const changeGrace = 1000;
+// How often the old worker is told again to let go while the new one waits. An
+// idle worker stops, a request of another window starts it anew, and the one
+// started anew has forgotten that it was told: it answers that window as
+// before and holds the new worker back for the whole grace.
+const releaseAgain = 1000;
 // The page leaves itself a note about the reload it just sent for. A reload
 // that changed nothing brings the page back to the same banner over the same
 // worker, and the round after it ends where this one did — so the note is what
@@ -156,10 +161,14 @@ async function takeOver() {
         }
         if (worker.state === "installing" || worker.state === "installed") {
             const left = deadline - Date.now();
-            const state = left > 0 ? await nextState(worker, left) : null;
-            if (state === null) {
+            if (left <= 0) {
                 await reload("grace");
                 return;
+            }
+            const state = await nextState(worker, Math.min(left, releaseAgain));
+            if (state === null) {
+                if (worker.state === "installed" && Date.now() < deadline) letGo();
+                continue;
             }
             // "installed": the worker finished installing and is told next round.
             // "redundant": a newer worker replaced it and is picked next round.

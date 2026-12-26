@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,11 +243,11 @@ func TestUpdateAsksTheOldWorkerToLetGo(t *testing.T) {
 		},
 		{
 			world:    pwaWorld{Name: "the old worker is from before the request", Waiting: "new", Controller: true, OnSkip: "hold"},
-			sent:     []string{"SKIP_WAITING to new", "RELEASE to old", "INFLIGHT to old"},
+			sent:     slices.Concat([]string{"SKIP_WAITING to new"}, slices.Repeat([]string{"RELEASE to old"}, 15), []string{"INFLIGHT to old"}),
 			reloadAt: 16000,
 			reloadBy: "page",
-			why: "a worker that does not know the request ignores it, and the page goes the way it went " +
-				"before: it waits the grace out and reloads",
+			why: "a worker that does not know the request ignores it, and one started anew has forgotten it: the page " +
+				"asks every second for as long as the new one waits, then reloads",
 		},
 		{
 			world:    pwaWorld{Name: "the tap came while the worker was still installing", Installing: "next", Controller: true, OnSkip: "activate", Knows: true},

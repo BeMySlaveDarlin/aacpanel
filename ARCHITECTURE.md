@@ -5102,7 +5102,9 @@ its outstanding responses before handing over. While a replacement waits, the
 old worker leaves new requests from every window to the browser and prevents
 fetch events that were waiting on a cache from starting more network work.
 It keeps its release event alive briefly so a queued fetch cannot restart the
-worker and lose the handover state before activation.
+worker and lose the handover state before activation. A worker the browser did
+restart for a request of another window has lost that state, so the page asks
+again every second while the replacement waits.
 If the takeover fails, this bypass expires and ordinary caching resumes.
 A press of a notification counts as work of the old worker too. Chrome on
 Android starts the installed panel and never tells the worker that the window
