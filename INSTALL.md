@@ -1039,7 +1039,8 @@ is a display; the locale always.
   question marks. `AACP_LANG`.
 
 **Claude**
-- `AACP_TASK_SUMMARY_MODEL` selects the model for task report summaries; the executor defaults to `sonnet`.
+- `AACP_TASK_SUMMARY_MODEL` selects the model of task report summaries written by
+  Claude; the executor defaults to `sonnet`. Codex and Gemini do not read it.
 - *What starts claude?* — what `command -v claude` gives, the link kept as it
   is so that an update of claude reaches the panel; off `PATH`,
   `~/.local/bin/claude`, where the native installer puts it; a wrapper of your

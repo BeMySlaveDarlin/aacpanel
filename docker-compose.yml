@@ -1,4 +1,4 @@
-# aacpanel — containers of the host and claude sessions from a phone.
+# aacpanel — containers of the host and Claude, Codex and Gemini sessions from a phone.
 #
 # A reverse proxy with TLS exposes the panel: it reaches the published port over a
 # tunnel or over the network. The publishing address is set in `.env`.
@@ -171,8 +171,8 @@ services:
     # of the machine; for everyone else the installer writes the values.
     user: "${AACP_UID:-1000}:${AACP_GID:-1000}"
     volumes:
-      # State from the host agent (machine load and claude sessions), read-only.
-      # Claude transcripts never enter the container: the agent gives numbers.
+      # State from the host agent (machine load and agent sessions), read-only.
+      # Transcripts never enter the container: the agent gives numbers.
       # The path is a variable because the state directory is chosen at install
       # time, and compose does not read the host description.
       - ${AACP_STATE_DIR:-/var/lib/aacpanel}:/host-state:ro

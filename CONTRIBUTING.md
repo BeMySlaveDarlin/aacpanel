@@ -253,7 +253,7 @@ records it; `Record` refuses a kind without one, and `TestEveryKindHasAnUndo`
 holds it. A thing put on the machine with no line in the manifest is a thing
 uninstall leaves behind.
 
-**An agent is one value.** claude and codex each implement `agent` of
+**An agent is one value.** claude, codex and agy each implement `agent` of
 `internal/install/agents.go`, each in its own file: how the check finds it,
 its questions, its steps, its lines of the plan and the check, and its part of
 uninstall. Another agent is one more file and one more value in `agents`;

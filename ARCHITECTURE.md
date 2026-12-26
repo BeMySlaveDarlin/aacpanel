@@ -17,11 +17,11 @@ in one process:
 
 Everything else follows from that. Between the service and `docker.sock` stands
 a socket-proxy with `POST` switched off — starting or removing a container this
-way is physically impossible. The claude transcripts do not reach the container
-at all: another process reads them and hands out only numbers. The service passes
-the executor **a structure, not a string for a shell**, and even full capture of
-the container yields exactly the lists of actions and questions written down in
-`internal/action`.
+way is physically impossible. The transcripts of the agents do not reach the
+container at all: another process reads them and hands out only numbers. The
+service passes the executor **a structure, not a string for a shell**, and even
+full capture of the container yields exactly the lists of actions and questions
+written down in `internal/action`.
 
 ---
 
@@ -30,16 +30,16 @@ the container yields exactly the lists of actions and questions written down in
 | Process | Where | Rights | Job |
 |---|---|---|---|
 | `aacpanel` | container, distroless, under the owner's uid | nothing on the host; docker read-only | HTTP, API, streams, rules, pushes, database |
-| `aacpanel-agent` | host, system unit | reading only, no graphics and no docker | metrics and claude sessions → snapshot |
+| `aacpanel-agent` | host, system unit | reading only, no graphics and no docker | metrics and agent sessions → snapshot |
 | `aacpanel-exec` | host, user unit | `docker.sock`, the graphical session; transcripts closed off | carrying out actions |
 
 The sets of rights of the collector and the executor are **opposite**, and that
 is the reason there are two of them and not one.
 
-The collector needs claude transcripts — the whole conversation with the model
-is in there, keys, code, everything at once. That is why its unit is cut down:
-`ProtectSystem=strict`, `ProtectHome=read-only`, it may write only into its own
-state directory, and it has no graphics and no docker at all.
+The collector needs the agents' transcripts — the whole conversation with the
+model is in there, keys, code, everything at once. That is why its unit is cut
+down: `ProtectSystem=strict`, `ProtectHome=read-only`, it may write only into
+its own state directory, and it has no graphics and no docker at all.
 
 The executor needs exactly the opposite: `docker.sock`, the session bus, the
 display — otherwise it will not open a terminal window. Transcripts it does not
@@ -311,24 +311,27 @@ the executor passes a `<panel-message from="session restart">` continuation nami
 the interruption time, active checklist step and lost tasks or panel shell commands
 to the replacement without double-wrapping or saving it in `Launched`, while idle,
 waiting and fresh restarts keep their own opening messages. A requested preparation is kept
-with `manual` in `session_restarts`; it needs a live Claude session in a mapped
-project, but no context threshold or enabled automatic restart. It waits for
-the same idle and readiness conditions, tells the session the person requested
-it, and marks its live row as restarting until the cycle finishes. A repeated
-request preserves readiness and the cycle's deadlines.
+with `manual` in `session_restarts`; it needs a live Claude session, Codex
+daemon thread or Gemini ACP session in a mapped project, but no context
+threshold or enabled automatic restart. It waits for the same idle and readiness
+conditions, tells the session the person requested it, and marks its live row as
+restarting until the cycle finishes. A repeated request preserves readiness and
+the cycle's deadlines.
 
-**Close and Wrap up use the same preparation cycle.** For a live Claude session
-in a mapped project with panel tools, the close confirmation offers saving
-before closing by default and an immediate close as its second choice. The
-panel asks for the task registry, handoff, completed commits and background work
-to be settled, then waits for `session_ready` and a fresh idle snapshot before
-issuing a conversation-bound `session.close` through the ordinary executor and
-journal. A missing readiness or unfinished work gets a reminder and the same
-five-minute grace before a forced close. Codex threads, sessions outside the
-panel's reach and sessions without panel tools close directly. Wrap up uses the
-service action `session.finalize`: it sends the same saving instruction and
-accepts readiness, leaving the session open. It has no forced close and sends
-no plugin slash command. Readiness outside an active panel cycle is refused.
+**Close and Wrap up use the same preparation cycle.** For a live Claude or
+Gemini ACP session in a mapped project with panel tools, the close confirmation
+offers saving before closing by default and an immediate close as its second
+choice. The panel asks for the task registry, handoff, completed commits and
+background work to be settled, then waits for `session_ready` and a fresh idle
+snapshot before issuing a conversation-bound `session.close` through the
+ordinary executor and journal. A missing readiness or unfinished work gets a
+reminder and the same five-minute grace before a forced close. Codex threads,
+sessions outside the panel's reach and sessions without panel tools close
+directly. Wrap up uses the service action `session.finalize`: it sends the same
+saving instruction and accepts readiness, leaving the session open. The service
+takes it for Claude and Gemini ACP, and the screen offers it in the command
+picker of Claude alone. It has no forced close and sends no plugin slash
+command. Readiness outside an active panel cycle is refused.
 
 Readiness for Close or Wrap up persists its acceptance time by conversation in
 `session_finalizations`. An idle session shows `finalized`, and a close of that
@@ -3080,13 +3083,13 @@ in another setup, possibly under another account. It comes back in the
 directory it ran in, not in the project's own: a session of a worktree goes on
 working in the worktree. A session no project holds
 is restarted only if it is the host's main one. The phone's live cards offer
-Restart and Close directly, with Restart alone on the main session, Close
-alone for codex and neither for a session outside the panel. Close defaults to
-the readiness cycle for mapped Claude sessions with panel tools; the same
-confirmation offers an immediate close. A finalized, quiet conversation skips
-preparation. A project session
-can also ask for its own restart through the local listener, naming its
-conversation. The service coordinates automatic context restarts separately.
+Restart and Close directly, with Restart alone on the main session, Close alone
+for codex in tmux and neither for a session outside the panel. Close defaults to
+the readiness cycle for mapped Claude and Gemini ACP sessions with panel tools;
+the same confirmation offers an immediate close. A finalized, quiet conversation
+skips preparation. A project session can also ask for its own restart through
+the local listener, naming its conversation. The service coordinates automatic
+context restarts separately.
 
 **A conversation is resumed where it ran, with the parameters of the project
 it belongs to.** Its transcript is kept by the directory it ran in, so a
@@ -3783,8 +3786,8 @@ must never appear in the project's conversation archive. Tools, MCP, slash
 commands and hooks are disabled, and a replacement system prompt treats the
 events as records. The run is limited to two minutes, one turn, 4096 output
 tokens and 64 KiB of text. The unit has the same lifetime limit and kills its
-whole unit. `AACP_TASK_SUMMARY_MODEL` selects the model, with `sonnet`
-as the default; no live session is opened or reused.
+whole unit. `AACP_TASK_SUMMARY_MODEL` selects the model of a summary by Claude,
+with `sonnet` as the default; no live session is opened or reused.
 
 Postgres in a container of its own, not lodged inside somebody else's: the panel
 must not fall together with a neighbouring project's database, and the other way
@@ -3899,9 +3902,9 @@ the move wrote, and the home back at its place.
 
 ## Collection
 
-The collector reads `/proc` and claude transcripts and writes a snapshot: load,
-disks, network, processes, live sessions with how full their context is, port
-checks.
+The collector reads `/proc` and the agents' transcripts and writes a snapshot:
+load, disks, network, processes, live sessions with how full their context is,
+port checks.
 
 **A Codex card names the contour owning its auth file.** Homes can share an
 account through symlinks: the collector resolves the home's `auth.json` and
