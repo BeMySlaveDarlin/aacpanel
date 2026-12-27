@@ -179,6 +179,10 @@ var agyHolderCommand = func() (string, []string, error) {
 	return self, []string{agy.HoldFlag}, nil
 }
 
+// agyFileSignInEnv has agy keep its sign-in in a file of its data directory
+// and look for no Secret Service: the way of a host without a desktop.
+const agyFileSignInEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+
 // AgySessionEnv prepares the environment for an `agy acp` session:
 //   - strips Claude, systemd-unit, hook-held and all graphical variables
 //     (DISPLAY, WAYLAND_DISPLAY, KDE_FULL_SESSION, XDG_CURRENT_DESKTOP, ...);
@@ -224,7 +228,7 @@ func AgySessionEnv(own []string, display, lang, parent string, panelTools bool) 
 				warns = append(warns, warn)
 			}
 		}
-	} else {
+	} else if env[agyFileSignInEnv] == "" {
 		warns = append(warns, fmt.Sprintf(
 			"no graphical session found on DISPLAY=%s — agy may not reach its sign-in in the desktop Secret Service", display))
 	}

@@ -27,7 +27,7 @@ const AgyUsageTimeout = 60 * time.Second
 const agyProgramEnv = "AACP_AGY"
 
 // AgyUsageSpec is the poll the executor asks for: the data directory agy is
-// pointed at, the panel's own and never the home of an account or a person.
+// pointed at, the panel's own, or the person's where the sign-in is a file of it.
 type AgyUsageSpec struct {
 	Dir string `json:"dir"`
 }

@@ -4855,7 +4855,11 @@ Naming the bus among the variables the collector reads of other processes for
 the executor would have widened what the executor learns of every process for
 one poll; and agy, which starts helpers of its own, goes with its unit. agy
 runs in a data directory of the panel's own in its cache, with no input and a
-minute to answer. The poll runs beside the probes of claude's limits, at their
+minute to answer. A host without a desktop has no Secret Service, and agy keeps
+the sign-in in a file of the directory it was signed in with: when the panel's
+own directory is signed out, the poll asks once more in `~/.gemini`, and starts
+there while it answers. The homes of accounts have no sign-in on such a host.
+The cost is a second run a minute on a host signed out altogether. The poll runs beside the probes of claude's limits, at their
 interval, on a host that serves agy. Before a unit starts, the executor looks
 for agy as the installer does — `AACP_AGY`, then `PATH`, then
 `~/.local/bin/agy` — and a host with none starts no unit a minute: it logs

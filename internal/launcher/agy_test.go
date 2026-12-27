@@ -73,6 +73,23 @@ func TestTheAgyLaunchTakesEveryKeyOfAgy(t *testing.T) {
 	}
 }
 
+// A host with no desktop is warned about the Secret Service it lacks, unless
+// it was told to keep agy's sign-in in a file.
+func TestAgySessionEnvWarnsOfNoDesktopOnlyWhenTheSignInNeedsOne(t *testing.T) {
+	t.Setenv(procEnv, t.TempDir())
+	own := []string{"PATH=/usr/bin"}
+	if _, warns := AgySessionEnv(own, ":0", "", "", true); len(warns) != 1 || !strings.Contains(warns[0], "Secret Service") {
+		t.Errorf("a host without a desktop is warned with %q", warns)
+	}
+	env, warns := AgySessionEnv(append(own, agyFileSignInEnv+"=1"), ":0", "", "", true)
+	if len(warns) != 0 {
+		t.Errorf("a sign-in kept in a file is warned about: %q", warns)
+	}
+	if envValue(env, agyFileSignInEnv) != "1" {
+		t.Error("agy is not told to keep its sign-in in a file")
+	}
+}
+
 func TestAgySessionEnvUsesDesktopBusAndDropsDesktopGUI(t *testing.T) {
 	// Open a real Unix socket so checkBus accepts the desktop bus address.
 	sockDir, err := os.MkdirTemp("/tmp", "agybus")

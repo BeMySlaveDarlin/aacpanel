@@ -22,7 +22,8 @@ import (
 const AgyUsageFlag = "-agy-usage"
 
 // AgyHostSignIn names the sign-in of agy every home on the host shares: the
-// one in the Secret Service of the desktop. The quota is the sign-in's, so
+// one in the Secret Service of the desktop, or the one of ~/.gemini on a host
+// with no desktop. The quota is the sign-in's, so
 // the file of it is named by the sign-in rather than by a contour or a home,
 // and a home with a sign-in of its own would have a file of its own.
 const AgyHostSignIn = "host"
@@ -80,6 +81,8 @@ type AgyPoll struct {
 	e     *Executor
 	tried time.Time
 	said  string
+	// signedIn is the data directory agy last told the quota in.
+	signedIn string
 }
 
 // AgyPoll is the poll of agy's quota that runs agy as this executor runs a
@@ -116,18 +119,25 @@ func (p *AgyPoll) read(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, agyUsageWait)
-	defer cancel()
-	var rep launcher.AgyUsageReport
-	dir := filepath.Join(hostpaths.New(os.Getenv).Cache(), "agy-usage")
-	if err := p.e.runUnit(ctx, bin, AgyUsageFlag, "reading agy's quota", p.e.memory.Session,
-		launcher.AgyUsageSpec{Dir: dir}, &rep); err != nil {
-		return err
+	var found AgyLimits
+	for _, dir := range p.dirs() {
+		rep, err := p.ask(ctx, bin, dir)
+		if err != nil {
+			return err
+		}
+		if found, err = agyQuota(rep, now); err != nil {
+			return err
+		}
+		if *found.SignedIn {
+			p.signedIn = dir
+			break
+		}
 	}
-	snap, err := agyQuota(rep, now)
+	snap, err := json.Marshal(found)
 	if err != nil {
 		return err
 	}
+	snap = append(snap, '\n')
 	path := AgyLimitsPath(AgyHostSignIn)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -135,12 +145,41 @@ func (p *AgyPoll) read(ctx context.Context, now time.Time) error {
 	return stream.WriteSnapshot(path, snap)
 }
 
+// dirs are the data directories the quota is asked in until one is signed in,
+// the one that answered last first. A sign-in in the Secret Service serves the
+// panel's own directory as any other. On a host with no Secret Service agy
+// keeps the sign-in in a file of the directory it was signed in with, and
+// only that one, the person's, tells the quota.
+func (p *AgyPoll) dirs() []string {
+	dirs := []string{filepath.Join(hostpaths.New(os.Getenv).Cache(), "agy-usage")}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return dirs
+	}
+	person := filepath.Join(home, ".gemini")
+	if _, err := os.Stat(person); errors.Is(err, os.ErrNotExist) {
+		return dirs
+	}
+	if p.signedIn == person {
+		return []string{person, dirs[0]}
+	}
+	return append(dirs, person)
+}
+
+func (p *AgyPoll) ask(ctx context.Context, bin, dir string) (rep launcher.AgyUsageReport, err error) {
+	ctx, cancel := context.WithTimeout(ctx, agyUsageWait)
+	defer cancel()
+	err = p.e.runUnit(ctx, bin, AgyUsageFlag, "reading agy's quota", p.e.memory.Session,
+		launcher.AgyUsageSpec{Dir: dir}, &rep)
+	return rep, err
+}
+
 // agyQuota reads the quota out of what agy said. agy that is not signed in
 // says so in words and ends as if all went well: that is an answer — the
 // host is signed out — and not a failure to try again.
-func agyQuota(rep launcher.AgyUsageReport, now time.Time) ([]byte, error) {
+func agyQuota(rep launcher.AgyUsageReport, now time.Time) (AgyLimits, error) {
 	if rep.Error != "" {
-		return nil, errors.New(rep.Error)
+		return AgyLimits{}, errors.New(rep.Error)
 	}
 	var said struct {
 		Command struct {
@@ -179,13 +218,12 @@ func agyQuota(rep launcher.AgyUsageReport, now time.Time) ([]byte, error) {
 	}
 	if l.FiveHour == nil && l.SevenDay == nil {
 		if !agySignedOut(rep) {
-			return nil, fmt.Errorf("agy told no quota of the Gemini models (exit %d): %.200s",
+			return AgyLimits{}, fmt.Errorf("agy told no quota of the Gemini models (exit %d): %.200s",
 				rep.Exit, firstLine(rep.Stderr, rep.Stdout))
 		}
 		signedIn = false
 	}
-	snap, err := json.Marshal(l)
-	return append(snap, '\n'), err
+	return l, nil
 }
 
 // agySignedOut tells agy's word for a host with no sign-in, wherever it

@@ -836,6 +836,56 @@ memory and the sign-in are the same files before, during and after the move.
   network as the one way in besides this machine, the passkeys live at
   localhost, and a phone signs in with a token the installer offers to make.
 
+## A server without a desktop
+
+A rented server with nobody at its screen takes the panel as any other host:
+`./install.sh --yes --plain --agents codex,agy` with the agents you have, and
+nothing in the plan needs a display. Terminal windows are the one thing it goes
+without. What differs is signing in, done once over ssh as the panel's user.
+
+- **Codex.** `codex login --device-auth` prints an address and a code, entered
+  in a browser anywhere. A ChatGPT account may have to allow codes first, in its
+  security settings. A daemon of codex that already runs keeps the account it
+  started with: sign in before the first session, or restart the machine after.
+- **Gemini.** agy keeps its sign-in in the Secret Service of a desktop, and
+  with none in a file of its data directory. Say so in `host.env`, which every
+  session of agy and the poll of its quota inherit, and restart the executor:
+
+  ```bash
+  echo AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 >> ~/.aacpanel/config/host/host.env
+  systemctl --user restart aacpanel-exec
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser
+  ```
+
+  It prints an address of Google and waits for the code the page gives. The
+  file is `~/.gemini/antigravity-cli/antigravity-oauth-token-unified`, readable
+  by you alone (`0600`): whoever reads it is signed in as you. It belongs to
+  `~/.gemini`, so the home of an account of a working contour is not signed in
+  by it: on such a host keep Gemini in the personal contour.
+
+Both sign-ins outlive a restart of the machine: `codex login status` and `agy
+login --status` tell.
+
+**The sandbox of codex on Ubuntu.** Ubuntu 23.10 and later keeps programs from
+making user namespaces, and codex's sandbox does not start: it asks you before
+every command, a `cat` included, saying so. On Ubuntu 24.04 the package of
+bubblewrap brings no profile that allows it, and codex's documentation has it
+loaded from another one:
+
+```bash
+sudo apt install bubblewrap apparmor-profiles
+sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+bwrap --unshare-user --ro-bind / / true && echo ok
+```
+
+**Pictures.** Codex draws only on a paid plan of ChatGPT: on the free one it has
+no tool for it and says so. The feed shows a picture an agent puts there with
+the panel's `file_send`; the path in its words is only a link. A rule of the
+contour has every new session do it — on the map, the contour's rules: "Show a
+finished picture to the person with the `file_send` tool of the aacpanel server:
+its path and a short caption."
+
 ## When the installer stops
 
 | Where | What it says | What to do |
@@ -2133,7 +2183,8 @@ of `agy acp`). This step wires `~/.gemini`, the personal contour's; the home
 of an agy account of a working contour is a data directory of its own, which
 S12c wires the same way. agy keeps its sign-in in the Secret Service of the
 desktop and in no data directory: every directory runs on the one sign-in of
-the host, and `HOME` stays yours.
+the host, and `HOME` stays yours. A host without a desktop is the exception, in
+"A server without a desktop" above.
 
 agy reads the MCP servers of every project from
 `config/mcp_config.json` of the data directory — a file it makes empty, with

@@ -79,6 +79,10 @@ printf '%s\n' "$@" > "$d/agy.args"
 env > "$d/agy.env"
 pwd > "$d/agy.cwd"
 cat > "$d/agy.stdin"
+if [ -f "$d/agy.signedin" ] && ! grep -qxF -- "--gemini_dir=$(cat "$d/agy.signedin")" "$d/agy.args"; then
+	echo "Error: Please sign in to view account usage."
+	exit 0
+fi
 cat "$d/agy.out" 2>/dev/null
 cat "$d/agy.err" >&2 2>/dev/null
 exit "$(cat "$d/agy.exit" 2>/dev/null || echo 0)"
@@ -235,19 +239,26 @@ func TestAgyPollReadsAgysRealAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Unix(1_800_000_000, 0)
-	snap, err := agyQuota(launcher.AgyUsageReport{Stdout: string(raw)}, now)
-	if err != nil {
-		t.Fatal(err)
+	quota := func(stdout string) string {
+		t.Helper()
+		l, err := agyQuota(launcher.AgyUsageReport{Stdout: stdout}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap, err := json.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(snap)
 	}
-	want := fmt.Sprintf(`{"at":%d,"signedIn":true,"fiveHour":{"pct":0,"resetsAt":%d},"sevenDay":{"pct":0,"resetsAt":%d}}`+"\n",
+	want := fmt.Sprintf(`{"at":%d,"signedIn":true,"fiveHour":{"pct":0,"resetsAt":%d},"sevenDay":{"pct":0,"resetsAt":%d}}`,
 		now.Unix(), time.Date(2026, 12, 4, 0, 10, 39, 0, time.UTC).Unix(), time.Date(2026, 12, 8, 13, 16, 10, 0, time.UTC).Unix())
-	if string(snap) != want {
+	if snap := quota(string(raw)); snap != want {
 		t.Errorf("the quota reads %s, meant %s", snap, want)
 	}
 	only := strings.Replace(string(raw), `"gemini-5h"`, `"gemini-5h-gone"`, 1)
-	snap, err = agyQuota(launcher.AgyUsageReport{Stdout: only}, now)
-	if err != nil || strings.Contains(string(snap), "fiveHour") {
-		t.Errorf("with the Gemini five hours untold the quota reads %s (%v), meant the week alone", snap, err)
+	if snap := quota(only); strings.Contains(snap, "fiveHour") {
+		t.Errorf("with the Gemini five hours untold the quota reads %s, meant the week alone", snap)
 	}
 }
 
@@ -350,6 +361,48 @@ func TestAgyPollTakesASignedOutHostForAnAnswer(t *testing.T) {
 				t.Errorf("agy ran %d times by the end of the interval, meant 2", n)
 			}
 		})
+	}
+}
+
+// Without a Secret Service the sign-in is a file of the directory agy was
+// signed in with: the poll goes on from its own directory to the person's, and
+// starts there once it answered. A sign-in moved back is found again.
+func TestAgyPollFindsASignInKeptInAFile(t *testing.T) {
+	s := newAgyScene(t)
+	person := filepath.Join(os.Getenv("HOME"), ".gemini")
+	if err := os.Mkdir(person, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := func(dir string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(s.root, "agy.signedin"), []byte(dir), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.says(t, usage(false), "", 0)
+	p := New(nil, "").AgyPoll()
+	now := time.Unix(1_800_000_000, 0)
+	steps := []struct {
+		name, dir string
+		in        bool
+		runs      int
+	}{
+		{"found in the person's directory", person, true, 2},
+		{"asked there first", person, true, 3},
+		{"moved to the desktop", filepath.Join(os.Getenv("XDG_CACHE_HOME"), "aacpanel", "agy-usage"), true, 5},
+		{"signed out everywhere", "nowhere", false, 7},
+	}
+	for i, step := range steps {
+		signedIn(step.dir)
+		if logged := renew(p, now.Add(time.Duration(i)*time.Minute)); logged != "" {
+			t.Errorf("%s: logged %q", step.name, logged)
+		}
+		if in, known := AgySignIn(); in != step.in || !known {
+			t.Errorf("%s: the sign-in reads %v (known %v), meant %v", step.name, in, known, step.in)
+		}
+		if n := s.runs(); n != step.runs {
+			t.Errorf("%s: agy ran %d times in all, meant %d", step.name, n, step.runs)
+		}
 	}
 }
 
