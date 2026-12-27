@@ -145,6 +145,9 @@ func (s *Store) retainOnce(ctx context.Context) ([]dropped, error) {
 			}
 		}
 	}
+	if _, err := prunePeerOperations(ctx, conn.Conn(), PeerOperationsKeep); err != nil {
+		errs = append(errs, fmt.Errorf("peer_operations: %w", err))
+	}
 	return out, errors.Join(errs...)
 }
 

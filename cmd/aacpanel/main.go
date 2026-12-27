@@ -71,15 +71,24 @@ type Server struct {
 	pauseMu      sync.Mutex
 	// cycleActs names what a preparation cycle has the host do now, for a
 	// cancel that could not wait for it; nil between two steps.
-	cycleActs      atomic.Pointer[cycleAct]
-	raiseMu        sync.Mutex
-	shutdownMu     sync.Mutex
-	shutdown       *shutdownRun
-	shutdownConfig shutdownConfig
-	sleepConfig    reviveConfig
-	sleeper        *reviver
-	peers          *peerHub
-	peerClock      func() time.Time
+	cycleActs       atomic.Pointer[cycleAct]
+	raiseMu         sync.Mutex
+	shutdownMu      sync.Mutex
+	shutdown        *shutdownRun
+	shutdownConfig  shutdownConfig
+	sleepConfig     reviveConfig
+	sleeper         *reviver
+	peers           *peerHub
+	peerClock       func() time.Time
+	peerStreams     peerStreamTracker
+	nodeStreams     peerStreamTracker
+	peerHTTP        peerHTTPClients
+	nodes           nodeMonitor
+	peerJSONCap     int64
+	peerImageCap    int64
+	peerPageCap     int64
+	peerDownloadCap int64
+	peerBodyTimeout time.Duration
 	// releases asks GitHub whether a newer release of the panel is out.
 	releases *release.Check
 
@@ -342,6 +351,7 @@ func run() error {
 		go srv.runChains(ctx)
 		go srv.runClaims(ctx)
 		go srv.runHomes(ctx)
+		go srv.runNodeMonitor(ctx)
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)

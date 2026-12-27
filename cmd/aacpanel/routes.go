@@ -26,7 +26,20 @@ func (s *Server) localGate() gate {
 }
 
 func (s *Server) handler(g gate) http.Handler {
-	return s.own(s.cors(s.noteScheme(s.routes(g))))
+	main := s.cors(s.noteScheme(s.routes(g)))
+	if g.local {
+		return s.own(main)
+	}
+	// Peer routes live outside routes() and cors() so new panel routes never
+	// appear there automatically and browser Origin headers have no effect.
+	peer := s.peerPanelHandler()
+	return s.own(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/peer/v1" || strings.HasPrefix(r.URL.Path, "/peer/v1/") {
+			peer.ServeHTTP(w, r)
+			return
+		}
+		main.ServeHTTP(w, r)
+	}))
 }
 
 func (s *Server) noteScheme(next http.Handler) http.Handler {
@@ -244,6 +257,15 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/devices", g.page(s.passkey.ListDevices))
 	mux.Handle("PATCH /api/devices/{id}", g.page(s.passkey.RenameDevice))
 	mux.Handle("DELETE /api/devices/{id}", g.page(s.passkey.RevokeDevice))
+	mux.Handle("GET /api/peer-keys", g.page(s.apiPeerKeys))
+	mux.Handle("POST /api/peer-keys", g.page(s.apiPeerKeyCreate))
+	mux.Handle("DELETE /api/peer-keys/{id}", g.page(s.apiPeerKeyRevoke))
+	mux.Handle("GET /api/nodes", g.page(s.apiNodesList))
+	mux.Handle("POST /api/nodes", g.page(s.apiNodesCreate))
+	mux.Handle("PATCH /api/nodes/{id}", g.page(s.apiNodesUpdate))
+	mux.Handle("DELETE /api/nodes/{id}", g.page(s.apiNodesDelete))
+	mux.Handle("POST /api/nodes/{id}/check", g.page(s.apiNodesCheck))
+	s.registerNodeRoutes(mux, g)
 	mux.Handle("POST /api/enroll/code", g.page(s.passkey.IssueCode))
 	mux.Handle("GET /api/push/key", g.page(s.apiPushKey))
 	mux.Handle("GET /api/push/subscription", g.page(s.passkey.Subscription))

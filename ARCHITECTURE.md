@@ -5432,10 +5432,147 @@ panel is not on it. A failure is passed over and the release known stays known:
 a machine off the network is a fine place for the panel. `AACP_UPDATE_CHECK=0`
 in `.env` turns the check off, and then no request goes out at all.
 
+## Connected panels
+
+Each machine runs its own full panel with its own database and host boundary.
+When panels are connected, there are two roles over the same binary:
+
+- **Connected panel** issues scoped keys under owner authentication
+  (`GET|POST /api/peer-keys`, `DELETE /api/peer-keys/{id}`) and serves
+  `/peer/v1/*`. It never connects back to the main panel and knows nothing about
+  it beyond the key.
+- **Main panel** registers connected panels in `peer_nodes`
+  (`GET|POST /api/nodes`, `PATCH|DELETE /api/nodes/{id}`,
+  `POST /api/nodes/{id}/check`) and relays scoped requests from
+  `/api/n/{id}/*` to `<address>/peer/v1/*` one way.
+
+**Keys and scopes.** A peer key is 32 random bytes, URL-safe base64 encoded,
+returned once on creation with `Cache-Control: no-store`. Only its SHA-256
+digest is stored in `peer_keys`, and neither the key nor its hash is logged or
+listed. Each key carries a `scope` (currently only `conversations`), and route
+and action whitelists are indexed by scope rather than baked globally into the
+listener. Requests under `/peer/v1/` accept only `Authorization: Bearer <key>`:
+cookies, `?token=` query parameters, and `Origin` headers are ignored, failed
+attempts use `auth.Throttle` under a separate `peer:<ip>` bucket so revoked-key
+polling cannot lock out the owner and successful keys cannot reset owner login
+failures, and matches are checked across every active key in constant time. The
+`/peer/v1/` tree sits on the same listeners as owner authentication (public,
+LAN, Tailscale) and is absent from the local listener. Owner credentials never
+open `/peer/v1/`, and peer keys never open anything outside `/peer/v1/`.
+Revoking a key takes effect immediately and cancels live SSE streams held
+under that key.
+
+**Separate whitelist mux.** `/peer/v1/` is registered on its own
+`http.ServeMux` outside `routes()` and `cors()`, so adding a route to the main
+panel never exposes it to peer keys. For `conversations`, reads cover the
+handshake (`hello`), trimmed session snapshot (`host`), conversation feeds and
+attachments (`chat*`), session archive (`sessions/archive`), selected session
+inspection (`session/permission`, `session/models`, `session/commands`,
+`session/intent`), and model catalogues (`codex/models`, `agy/models`).
+`GET /peer/v1/host` keeps only what is needed to draw the session list —
+sessions, session notes, served agent names, trimmed contour/group/project
+entries without filesystem paths, and per-contour agent limit windows (freshness,
+percentage, reset time) — and omits host metrics, processes, configuration and
+filesystem paths, launch parameters, accounts, emails, sign-in markers, and
+containers. The cost is that a remote screen cannot show host telemetry,
+account identities, or paths.
+
+`POST /peer/v1/actions` enforces a closed action whitelist per scope, with
+terminals omitted (`term = false`) and `session.send` blocked when it carries
+`act`. Any new action kind stays refused until explicitly added to a scope's
+policy. Host-level actions — `term.*`, `tmux.*`, `window.*`, `session.shell`,
+`session.bg*`, `session.freeze`, `session.thaw`, `observer.start`,
+`session.letter`, `project.*`, `account.*`, `secret.*`, `plugin.*`,
+`container.*`, `stack.*`, `host.*`, `act.*`, and program updates — stay closed.
+Sleeping sessions wake through ordinary `session.send`.
+
+**Handshake and protocol range.** `GET /peer/v1/hello` returns the panel's
+permanent UUID (`panel_identity`, one row created by migration with read-only
+application-role grants), panel name, build version, protocol version (`1`),
+the caller's key scope, and that scope's sorted allowed routes and actions.
+Callers validate protocol versions against a supported range `[min, max]`
+rather than strict equality (currently `[1, 1]`): the main panel upgrades first
+and must speak both its current version and the previous one.
+
+**Operations and idempotency.** `POST /peer/v1/actions` requires an
+`X-Operation` UUID header. Before running the action, the panel atomically
+inserts `(key_id, operation_id)` into `peer_operations` with the SHA-256
+fingerprint of the request body and state `running`; uploaded message files are
+never stored in the table. Replaying a finished operation returns the saved
+status code, content type, and body without re-running the action; replaying a
+running operation returns `409` (`under way`); reusing an ID with a different
+body returns `422`. Client disconnects do not abort an accepted action, so a
+subsequent retry retrieves the completed reply. On service startup, any
+operation still marked `running` transitions to `unknown` and returns `409`
+(`unknown`) without re-executing; a `running` row older than its action timeout
+plus margin is also treated as `unknown` so a failed save or panic cannot wedge
+retries forever. Retention prunes `peer_operations` rows older than 7 days. The
+cost is one database write before and after each peer action and keeping recent
+JSON replies in Postgres.
+
+**Main panel registry and outbound client.** Connecting or changing a node's
+address or key calls `GET <address>/peer/v1/hello` first. The main panel
+rejects unsupported protocol versions (checked against `[min, max]`, not
+equality), its own `panel_id`, and duplicate `panel_id` entries; `PATCH` also
+refuses an address that answers with a different `panel_id`. `GET /api/nodes`
+returns structured state (`hasKey`, never the key) and logs never print keys.
+Addresses must be `https://` with host and optional port and no path, userinfo,
+query, or fragment (`http://` is allowed for loopback only). Outbound clients disable environment proxies and redirects, set explicit dial,
+TLS, and response header timeouts, read buffered bodies under a 60 s timeout
+(downloads and event streams have no overall timeout), and bound non-stream
+response bodies.
+
+**Relay and hostile responses.** `/api/n/{id}/*` forwards to
+`<address>/peer/v1/*` under owner authentication through its own whitelist.
+Only method, sanitized query (never `token`), body, `Accept`, `Content-Type`,
+`Range`, `Last-Event-ID`, `X-Operation`, and the node's `Authorization` key
+leave the main panel; cookies, owner tokens, and the main panel's origin never
+do. `POST /api/n/{id}/actions` requires a client-supplied `X-Operation` UUID
+and returns `400` without calling the node when it is missing. Every remote
+response is treated as hostile: only the status code, validated `Content-Type`,
+`Content-Length`, `Content-Range`, and `Accept-Ranges` may pass through;
+`Set-Cookie`, `Location`, `Refresh`, `Link`, CORS, `Clear-Site-Data`,
+`Service-Worker-Allowed`, and all other upstream headers are dropped, and `3xx`
+becomes `502`. The main panel always writes `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and
+`Content-Security-Policy: sandbox; default-src 'none'`, substituting its own
+`filePageCSP` for `chat/file/page`. Raster images require matching magic bytes;
+downloads always carry `application/octet-stream` and an `attachment`
+disposition built from the requested basename; SVG, HTML outside
+`chat/file/page`, PDF, spoofed types, malformed `Content-Type`, and unknown
+types are also forced to download. SSE streams are relayed unbuffered and
+closing either side closes the other.
+
+**Offline, revoked, and idle behavior.** Transport failures and timeouts yield
+`503` with `{"node", "offline": true, "lastSeen", "error"}` and preserve
+`lastSeen`. A `401` from a node marks it `revoked` and yields `502` with
+`{"node", "revoked": true}` (never `401`, which the screen reads as an expired
+owner session). When a node becomes `offline` or `revoked`, is deleted, or has
+its address or key changed, its open SSE streams are closed immediately. Each
+configured node has its own independent 30 s background `hello` loop so a hung
+node never stalls the others; a failed initial node-list read is retried after
+the check interval. When no nodes are configured, no background workers or
+timers run.
+
+**Trust boundary.** The `conversations` scope is not a sandbox: through
+`session.send` an agent executes arbitrary commands under its host account, and
+`chat/file` returns any file the collector can open. A stolen peer key equals
+access to the agents' account on that machine; the scope closes only panel
+administration and direct host controls (terminals, docker, accounts, secrets,
+plugins, and updates). Issue a key only to your own main panel and revoke it
+immediately on suspicion. Node keys are stored in plaintext in the main panel's
+database, so a database dump opens the agents on every connected machine. The
+main panel's local listener serves `/api/nodes` and `/api/n/*` without login,
+just like its own actions.
+
+---
+
 ## What the panel does not have, and why
 
-- **Control of other machines.** Only its own host. At most, metrics collection
-  could travel to a remote machine; its actions never would.
+- **Host-level control of other machines.** Each machine runs its own panel
+  behind its own host boundary. A main panel relays only scoped conversation
+  requests over `/peer/v1/`; terminals, docker, plugins, accounts, secrets, and
+  host administration stay on each machine's own panel.
 - **`POST` on the socket-proxy.** Never: that is where the point of the split
   disappears.
 - **Editing the panel's own settings from the screen.** The list of

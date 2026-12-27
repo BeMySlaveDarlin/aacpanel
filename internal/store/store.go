@@ -205,6 +205,11 @@ func (s *Store) connect(ctx context.Context, migrations, background bool) error 
 	} else if n > 0 {
 		log.Printf("store: terminal attachments left by the previous run closed: %d", n)
 	}
+	if n, err := markUnknownPeerOperations(ctx, pool); err != nil {
+		log.Printf("store: in-flight peer operations were not marked unknown: %v", err)
+	} else if n > 0 {
+		log.Printf("store: peer operations left in flight by the previous run marked unknown: %d", n)
+	}
 
 	if background {
 		go s.keepPartitions(ctx)

@@ -39,6 +39,10 @@ var appTableGrants = []tableGrant{
 		table: "disk_hidden",
 		privs: []string{"SELECT", "INSERT", "DELETE"},
 	},
+	{
+		table: "panel_identity",
+		privs: []string{"SELECT"},
+	},
 }
 
 func (s *Store) grantApp(ctx context.Context, owner *pgxpool.Pool) error {
