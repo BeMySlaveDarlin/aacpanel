@@ -29,13 +29,14 @@ func TestThePhoneListKeepsItsPlaceAcrossAConversation(t *testing.T) {
 		Settled  bool   `json:"settled"`
 		Back     place  `json:"back"`
 	}
-	var got map[string]trip
+	var got struct {
+		Pager    trip     `json:"pager"`
+		Body     trip     `json:"body"`
+		Switched switched `json:"switched"`
+	}
 	runFixture(t, "listscroll.html", &got)
-	for _, name := range []string{"pager", "body"} {
-		r, ok := got[name]
-		if !ok {
-			t.Fatalf("no trip on the %s: %+v", name, got)
-		}
+	got.Switched.check(t)
+	for name, r := range map[string]trip{"pager": got.Pager, "body": got.Body} {
 		if !r.Opened || !r.Returned || !r.Settled {
 			t.Fatalf("%s: the conversation opened %v, the list came back %v, the history let go of the conversation %v",
 				name, r.Opened, r.Returned, r.Settled)
@@ -50,4 +51,39 @@ func TestThePhoneListKeepsItsPlaceAcrossAConversation(t *testing.T) {
 			t.Errorf("%s: %s stood %d px down the list scrolled to %d, and came back to %+v", name, r.Label, r.Left.Card, r.Left.ScrollTop, r.Back)
 		}
 	}
+}
+
+// switched is where the lists of two contours stood as they were switched:
+// the first left at its end, the second fresh and then scrolled a little,
+// each looked at again after the other, and the first in a list drawn anew.
+type switched struct {
+	First      int `json:"first"`
+	Fresh      int `json:"fresh"`
+	Second     int `json:"second"`
+	FirstBack  int `json:"firstBack"`
+	SecondBack int `json:"secondBack"`
+	Anew       int `json:"anew"`
+}
+
+func (s switched) check(t *testing.T) {
+	t.Helper()
+	if s.First < 500 || s.Second != 150 {
+		t.Fatalf("the lists were not scrolled before the switch: %+v", s)
+	}
+	if s.Fresh != 0 {
+		t.Errorf("a contour looked at for the first time stood %d px down, expected its top", s.Fresh)
+	}
+	if s.FirstBack != s.First || s.SecondBack != s.Second || s.Anew != s.First {
+		t.Errorf("the lists lost their places between the contours: %+v", s)
+	}
+}
+
+// A switch of the contour at a desk swaps the list in one column, and each
+// contour still comes back where it was left, closed conversations and all.
+func TestTheDeskColumnKeepsThePlaceOfEachContour(t *testing.T) {
+	var got struct {
+		Switched switched `json:"switched"`
+	}
+	runWideFixture(t, "listscroll.html", &got)
+	got.Switched.check(t)
 }

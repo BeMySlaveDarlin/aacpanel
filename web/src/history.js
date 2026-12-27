@@ -29,14 +29,17 @@ export function bucketText(resolution, stepSec) {
     return `${name}, step ${Math.round(stepSec / 3600)} h`;
 }
 
+const LOADING = { kind: "loading" };
+
 // useEndpoint stays loading without asking while url is empty: a caller that
 // still waits for what the address depends on passes none.
 export function useEndpoint(url, what) {
-    const [state, setState] = useState({ kind: "loading" });
+    const [state, setAnswer] = useState(LOADING);
 
     useEffect(() => {
         let alive = true;
-        setState({ kind: "loading" });
+        const setState = (answer) => setAnswer({ ...answer, url });
+        setAnswer(LOADING);
         if (!url) return undefined;
 
         fetch(url, { credentials: "same-origin" })
@@ -67,7 +70,9 @@ export function useEndpoint(url, what) {
         };
     }, [url, what]);
 
-    return state;
+    // The answer in hand on the draw a new question comes with is to the one
+    // before it.
+    return state.url === url ? state : LOADING;
 }
 
 export function useHistory(subject, metric, period) {

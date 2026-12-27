@@ -1,6 +1,6 @@
 // The “Sessions” tab: one page per profile, paged by swipe.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { follow, liveOf } from "../catchup.js";
@@ -8,7 +8,6 @@ import { NotRecorded, Stale, Trouble } from "../ui/trouble.js";
 import { plural } from "../format.js";
 import { Icon } from "../ui/icons.js";
 import { ContourDoor } from "./profiles/door.js";
-import { useSessionsArchive } from "../history.js";
 import { useSessionPrefs } from "../data/sessionprefs.js";
 import { spoke } from "../agent.js";
 import { Chat } from "./chat.js";
@@ -18,6 +17,7 @@ import { CardPieHost } from "./sessions/cardpie.js";
 import { ProfileLimits } from "./sessions/limits.js";
 import { pageNames, Pages, useProfilePage } from "./sessions/pages.js";
 import { Past } from "./sessions/past.js";
+import { useKeptScroll, useRecentTalks } from "./sessions/place.js";
 import { pagesOf, Project } from "./sessions/map.js";
 import { Tasks } from "./tasks.js";
 import { ContourPlugins, PluginPage } from "./plugins.js";
@@ -95,8 +95,9 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : RECENT_ASK;
     const allSessions = (snapshot && snapshot.sessions) || [];
     const skip = allSessions.map((s) => s.sessionId).filter(Boolean).sort();
-    const recentState = useSessionsArchive({ limit: archiveAsk, profile, contour, skip, held: prefsKind === "idle" });
-    const recent = recentState.kind === "ready" ? spoken(recentState.archive.rows) : [];
+    const { rowsOf } = useRecentTalks({ limit: archiveAsk, profile, contour, skip, held: prefsKind === "idle" });
+    const recentOf = (name) => spoken(rowsOf((profiles.find((p) => p.profile === name) || {}).id, name));
+    const recent = recentOf(profile);
 
     // The open conversation follows its session: to a new name when it is
     // renamed, to a new conversation when it is restarted.
@@ -220,7 +221,7 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
                     everyone=${sessions}
                     snapshot=${snapshot}
                     opening=${profiles.length > 0 ? ghosts.get(name) || [] : wait.opening()}
-                    recent=${name === profile ? recent : []}
+                    recent=${recentOf(name)}
                     showClosed=${prefs.showClosed}
                     listCards=${prefs.listCards}
                     notes=${notes.own}
@@ -260,31 +261,10 @@ const SECTIONS = [
     { title: "sessions", tone: "", has: (b) => !b.pinnedAt && b.rank !== RANK.wait },
 ];
 
-// Where the list of each contour was left, by the name of the contour. A
-// conversation, a project, the archive or the settings of a contour open in
-// place of the list, and the way back finds the list where it was left
-// rather than at its top.
-const kept = new Map();
-
-// useKeptScroll keeps the place of the list a contour's page stands in: the
-// list scrolls in its page of the pager, or in the body where there is no
-// pager, as the limits read it (see useTucked). The ref goes on an element
-// the page always draws.
-function useKeptScroll(name) {
-    const ref = useRef(null);
-    useLayoutEffect(() => {
-        const list = ref.current && ref.current.closest(".pfpage, .body");
-        if (!list) return undefined;
-        if (kept.has(name)) list.scrollTop = kept.get(name);
-        const onScroll = () => kept.set(name, list.scrollTop);
-        list.addEventListener("scroll", onScroll, { passive: true });
-        return () => list.removeEventListener("scroll", onScroll);
-    }, [name]);
-    return ref;
-}
-
 function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, showClosed = true, listCards = 30, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onPlugins, onAccount }) {
-    const keep = useKeptScroll(name);
+    // The list scrolls in its page of the pager, or in the body where there is no
+    // pager, as the limits read it (see useFold).
+    const keep = useKeptScroll(name, ".pfpage, .body");
     const blocks = blocksOf({ profile, sessions, recent, opening, wait, limits, showClosed, listCards, live: everyone });
     const toProject = (project, group) => onProject({ ...project, profile: name, contour: profile ? profile.id : 0, group });
     // The same folds as the desktop column: one device keeps one set of folded projects.

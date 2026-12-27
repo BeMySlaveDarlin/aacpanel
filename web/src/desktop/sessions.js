@@ -30,7 +30,7 @@ import { spoke } from "../agent.js";
 import { LiveLines, aboutOf, blockItems, headed, knownOf, liveBlocksOf, splitNotes, stateOf, useAnswers } from "../screens/sessions/blocks.js";
 import { GhostCard, HeadActs } from "../screens/sessions/sessioncard.js";
 import { NewSessionList, newSessionGroups } from "../screens/sessions/new.js";
-import { useSessionsArchive } from "../history.js";
+import { useKeptScroll, useRecentTalks } from "../screens/sessions/place.js";
 import { useSessionPrefs } from "../data/sessionprefs.js";
 import { Popover } from "../ui/popover.js";
 import { useMenu } from "../ui/menu.js";
@@ -360,6 +360,7 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     // no longer among the contours, it is the first contour.
     const [shown, show] = useProfilePage(names);
     useEffect(() => { if (onShown) onShown(shown); }, [shown]);
+    const keep = useKeptScroll(shown, ".dkscroll");
 
     // A conversation opened from outside the column — a push, home, a
     // terminal, the archive — moves the switch to its contour as a press on
@@ -405,10 +406,9 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     const skip = all.map((s) => s.sessionId).filter(Boolean);
     const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : ARCHIVE_MIN_ASK;
     const held = prefsKind === "idle";
-    const past = useSessionsArchive(entry && entry.id
-        ? { limit: archiveAsk, contour: entry.id, skip, held }
-        : { limit: archiveAsk, profile: shown, skip, held });
-    const archive = past.kind === "ready" ? (past.archive && past.archive.rows) || [] : [];
+    const contour = entry && entry.id;
+    const { state: past, rowsOf } = useRecentTalks({ limit: archiveAsk, contour, profile: shown, skip, held });
+    const archive = rowsOf(contour, shown);
     const recent = archive.filter(spoke);
 
     const folds = useFolds();
@@ -436,7 +436,7 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     return html`
         <aside class="dkleft">
             <${ContourTabs} names=${names} current=${shown} onPick=${show} live=${live} waits=${waits} />
-            <div class="dkscroll" role=${shown ? "tabpanel" : undefined} aria-label=${shown || undefined}>
+            <div class="dkscroll" ref=${keep} role=${shown ? "tabpanel" : undefined} aria-label=${shown || undefined}>
                 ${shown && html`
                     <${ContourSection} key=${shown} name=${shown} entry=${entry} list=${list} blocks=${blocks}
                                        archive=${archive} folds=${folds} projectFolds=${projectFolds} limits=${limits} map=${map}
