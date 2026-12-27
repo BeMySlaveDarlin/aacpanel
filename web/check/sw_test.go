@@ -211,7 +211,7 @@ func builtWorker(t *testing.T) string {
 
 // builtWorkerAs is builtWorker released as version: a test that updates the
 // worker serves two builds the browser can tell apart.
-func builtWorkerAs(t *testing.T, version string) string {
+func builtWorkerAs(t *testing.T, version string, assets ...string) string {
 	t.Helper()
 	root, err := webbuild.FindRoot(".")
 	if err != nil {
@@ -225,13 +225,17 @@ func builtWorkerAs(t *testing.T, version string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	list, err := json.Marshal(append([]string{}, assets...))
+	if err != nil {
+		t.Fatal(err)
+	}
 	built := esbuild.Build(esbuild.BuildOptions{
 		EntryPoints: []string{entry},
 		Bundle:      true,
 		Format:      esbuild.FormatIIFE,
 		Platform:    esbuild.PlatformBrowser,
 		Alias:       alias,
-		Define:      map[string]string{"__VERSION__": jsString(version), "__ASSETS__": "[]"},
+		Define:      map[string]string{"__VERSION__": jsString(version), "__ASSETS__": string(list)},
 		Write:       false,
 	})
 	if len(built.Errors) > 0 {
@@ -344,4 +348,51 @@ process.stdout.write(JSON.stringify(out));
 		t.Fatalf("%d answers to %d worlds", len(got), len(worlds))
 	}
 	return got
+}
+
+// The page installs the waiting version once more for every takeover it loses,
+// several times within its grace. Only the first worker of a version fetches
+// the shell; one whose shell came apart in the cache fetches it again.
+func TestAWorkerInstalledAgainTakesTheShellFromTheCache(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found: the worker installs in an engine, not in its source")
+	}
+	script := `
+const boxes = new Map();
+const fetched = [];
+const caches = {
+    open: async (name) => {
+        if (!boxes.has(name)) boxes.set(name, new Map());
+        const box = boxes.get(name);
+        return {
+            match: async (path) => box.get(path),
+            addAll: async (list) => { fetched.push(list.length); for (const path of list) box.set(path, new Response("shell")); },
+        };
+    },
+};
+const install = async (source) => {
+    const handlers = {};
+    const self = { location: { origin: "https://panel.example" }, addEventListener: (type, fn) => { handlers[type] = fn; } };
+    new Function("self", "caches", "fetch", source)(self, caches, async () => new Response(""));
+    let work = null;
+    handlers.install({ waitUntil: (p) => { work = p; } });
+    await work;
+    return fetched.length;
+};
+const said = [await install(ONE), await install(ONE), await install(TWO)];
+boxes.get("aacpanel-shell-two").delete("/dist/bundle.js");
+said.push(await install(TWO));
+process.stdout.write(JSON.stringify(said));
+`
+	shell := []string{"/dist/bundle.js", "/dist/bundle.css"}
+	script = "const ONE = " + jsString(builtWorkerAs(t, "one", shell...)) + ";\nconst TWO = " + jsString(builtWorkerAs(t, "two", shell...)) + ";\n" + script
+	out, err := exec.Command(node, "--input-type=module", "-e", script).Output()
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	if got := string(out); got != "[1,1,2,3]" {
+		t.Errorf("fetches of the shell after each install came to %s, expected [1,1,2,3]: once for a version, "+
+			"none for the same version again, once for the next, once more where a file is missing", got)
+	}
 }

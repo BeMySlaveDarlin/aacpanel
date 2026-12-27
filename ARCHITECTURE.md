@@ -5102,9 +5102,15 @@ its outstanding responses before handing over. While a replacement waits, the
 old worker leaves new requests from every window to the browser and prevents
 fetch events that were waiting on a cache from starting more network work.
 It keeps its release event alive briefly so a queued fetch cannot restart the
-worker and lose the handover state before activation. A worker the browser did
-restart for a request of another window has lost that state, so the page asks
-again every second while the replacement waits.
+worker and lose the handover state before activation. A request of any window
+that lands while the browser is stopping the old worker starts it anew all the
+same, and Chrome then lets it idle for its usual thirty seconds: it hurries the
+old worker only at the first `skipWaiting()` of a waiting one, so repeating the
+word to either changes nothing. The page therefore installs the waiting version
+once more, at an address of its own (`/sw.js?again=`), every half second until
+one of them is let in; the shell is in the cache of that version already, so a
+try costs the script of the worker and no more. The page that comes up after
+such a takeover registers `/sw.js` again, which is one more quiet install.
 If the takeover fails, this bypass expires and ordinary caching resumes.
 A press of a notification counts as work of the old worker too. Chrome on
 Android starts the installed panel and never tells the worker that the window

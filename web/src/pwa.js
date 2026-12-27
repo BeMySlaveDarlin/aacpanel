@@ -10,6 +10,7 @@ let reg = null;
 let announced = null;
 let reloading = false;
 let applying = null;
+let trying = null;
 let asked = false;
 let installPrompt = null;
 let stuck = null;
@@ -26,11 +27,13 @@ let stuckNotice = null;
 const takeoverGrace = 15000;
 // controllerchange follows the activation; when it does not, the page reloads itself.
 const changeGrace = 1000;
-// How often the old worker is told again to let go while the new one waits. An
-// idle worker stops, a request of another window starts it anew, and the one
-// started anew has forgotten that it was told: it answers that window as
-// before and holds the new worker back for the whole grace.
-const releaseAgain = 1000;
+// How long a new worker told to take over is given before the page brings up
+// another of the same version in its place. An old worker that has let go is
+// stopped by the browser, and a request of any window that lands while it stops
+// starts it anew: that one is in no hurry to leave, and Chrome hurries the old
+// worker only at the first skipWaiting() of a waiting one — a second word to
+// either changes nothing. A worker that has not been told yet is a new try.
+const takeoverTry = 500;
 // The page leaves itself a note about the reload it just sent for. A reload
 // that changed nothing brings the page back to the same banner over the same
 // worker, and the round after it ends where this one did — so the note is what
@@ -165,9 +168,9 @@ async function takeOver() {
                 await reload("grace");
                 return;
             }
-            const state = await nextState(worker, Math.min(left, releaseAgain));
+            const state = await nextState(worker, Math.min(left, takeoverTry));
             if (state === null) {
-                if (worker.state === "installed" && Date.now() < deadline) letGo();
+                if (worker.state === "installed" && Date.now() < deadline) tryAnother();
                 continue;
             }
             // "installed": the worker finished installing and is told next round.
@@ -178,6 +181,17 @@ async function takeOver() {
         reload("takeover");
         return;
     }
+}
+
+// tryAnother installs the version that waits once more, one at a time. The
+// browser takes a worker for a new one by its address, so the address carries
+// the moment; the worker replaced goes redundant and the next round picks this
+// one. Its shell is in the cache already, so it costs the worker's own script.
+function tryAnother() {
+    if (trying || !reg || reg.installing) return;
+    trying = navigator.serviceWorker.register(`/sw.js?again=${Date.now()}`)
+        .catch(() => {})
+        .finally(() => { trying = null; });
 }
 
 // letGo asks the worker that controls the page to cut every request it still

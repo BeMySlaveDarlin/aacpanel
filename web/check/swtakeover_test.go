@@ -79,15 +79,18 @@ self.addEventListener("message", (event) => {
 });
 `
 
-// forgotTheRelease stands before the panel's own worker for one the browser
-// stopped and started anew right after it was told to let go: the word is lost,
-// and the requests of another window go on through it.
-const forgotTheRelease = `
-let forgot = false;
-self.addEventListener("message", (event) => {
-    if (forgot || !event.data || event.data.type !== "RELEASE") return;
-    forgot = true;
-    event.stopImmediatePropagation();
+// startedAnew stands before the panel's own worker for one that is slow to
+// stop once it has let go, as on a busy phone: it is busy from the moment it
+// goes idle, the requests of the page and of another window land while the
+// browser stops it, and the browser starts it anew for them. The one started
+// anew finds the new version waiting and is quick again.
+const startedAnew = `
+if (!self.registration.waiting) self.addEventListener("message", (event) => {
+    if (!event.data || event.data.type !== "RELEASE") return;
+    event.waitUntil(new Promise((done) => setTimeout(() => {
+        done();
+        setTimeout(() => { for (const end = Date.now() + 300; Date.now() < end;); }, 0);
+    }, 200)));
 });
 `
 
@@ -215,7 +218,7 @@ type takeoverRun struct {
 // runTakeover serves the page, two panels and two versions of the worker, and
 // follows the page across its reloads. old is the first version: "takeover",
 // "asking", "pictures" and "plugins" for the panel's own worker, "plugins-peer"
-// for the same one behind forgotTheRelease, "pressed" behind openedFromPush,
+// for the same one behind startedAnew, "pressed" behind openedFromPush,
 // "opened", "left" and "another" behind heldByAnEvent under a page that knows
 // its version, "silent" and "answers" for heldWorker.
 func runTakeover(t *testing.T, old string) takeoverRun {
@@ -231,7 +234,7 @@ func runTakeover(t *testing.T, old string) takeoverRun {
 	case "takeover", "asking", "pictures", "plugins":
 		workers[1] = builtWorkerAs(t, "v1")
 	case "plugins-peer":
-		workers[1] = forgotTheRelease + builtWorkerAs(t, "v1")
+		workers[1] = startedAnew + builtWorkerAs(t, "v1")
 	case "pressed":
 		workers[1] = openedFromPush + builtWorkerAs(t, "v1")
 	case "opened", "left", "another":
@@ -581,10 +584,10 @@ func TestAnUpdateTakesOverAFeedLoadingPictures(t *testing.T) {
 	}
 }
 
-// Another window asks through the same worker without a pause, and a worker
-// started anew between two of its requests has forgotten that it was told to
-// let go. The page tells it again while the new one waits, and one tap still
-// brings the new version up.
+// Another window asks through the same worker without a pause, and a request
+// of it that lands while the old worker stops starts that worker anew: the
+// browser no longer hurries it, and the new one waits for good. The page
+// brings up another worker of the same version, and one tap still installs it.
 func TestAnUpdateTakesOverPluginsAndAnotherClient(t *testing.T) {
 	for _, scene := range []string{"plugins", "plugins-peer"} {
 		t.Run(scene, func(t *testing.T) {

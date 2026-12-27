@@ -33,8 +33,17 @@ const ROUTE_CACHE = "aacpanel-route";
 const ROUTE_KEY = "/__route";
 
 self.addEventListener("install", (event) => {
-    event.waitUntil(caches.open(SHELL_CACHE).then((cache) => cache.addAll(ASSETS)));
+    event.waitUntil(fill());
 });
+
+// fill puts the shell in the cache of this version. The page installs a version
+// once more when a takeover is lost, and that worker finds the shell in place:
+// fetching it again would cost a phone the whole bundle at every try.
+async function fill() {
+    const cache = await caches.open(SHELL_CACHE);
+    const kept = await Promise.all(ASSETS.map((path) => cache.match(path)));
+    if (!kept.every(Boolean)) await cache.addAll(ASSETS);
+}
 
 self.addEventListener("activate", (event) => {
     event.waitUntil((async () => {

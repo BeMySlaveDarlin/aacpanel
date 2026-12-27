@@ -243,11 +243,20 @@ func TestUpdateAsksTheOldWorkerToLetGo(t *testing.T) {
 		},
 		{
 			world:    pwaWorld{Name: "the old worker is from before the request", Waiting: "new", Controller: true, OnSkip: "hold"},
-			sent:     slices.Concat([]string{"SKIP_WAITING to new"}, slices.Repeat([]string{"RELEASE to old"}, 15), []string{"INFLIGHT to old"}),
+			sent:     slices.Concat([]string{"SKIP_WAITING to new", "RELEASE to old"}, slices.Repeat([]string{"another install"}, 29), []string{"INFLIGHT to old"}),
 			reloadAt: 16000,
 			reloadBy: "page",
-			why: "a worker that does not know the request ignores it, and one started anew has forgotten it: the page " +
-				"asks every second for as long as the new one waits, then reloads",
+			why: "a worker that does not know the request ignores it: the page tries another worker of the same " +
+				"version for as long as the new one waits, then reloads",
+		},
+		{
+			world: pwaWorld{Name: "a request started the old worker anew", Waiting: "new", Controller: true, OnSkip: "lost", Knows: true},
+			sent: []string{"SKIP_WAITING to new", "RELEASE to old", "another install",
+				"SKIP_WAITING to another", "RELEASE to old"},
+			reloadAt: 1200,
+			reloadBy: "controllerchange",
+			why: "the browser hurries the old worker at the first word of a waiting one and at no other: the page " +
+				"installs another, once however long it takes, and tells that one",
 		},
 		{
 			world:    pwaWorld{Name: "the tap came while the worker was still installing", Installing: "next", Controller: true, OnSkip: "activate", Knows: true},
@@ -391,8 +400,10 @@ func TestAControllerChangeWinsOverTheStuckSnapshot(t *testing.T) {
 // Waiting and Installing name workers at the registration; Announced names a
 // worker the banner was shown for that a newer one has since replaced. OnSkip
 // says what a worker does when told to take over: "activate" (controllerchange
-// follows), "silent" (it activates, no controllerchange) or "hold" (it stays
-// installed, as it does while the old worker has an event in flight). Without
+// follows), "silent" (it activates, no controllerchange), "hold" (it stays
+// installed, as it does while the old worker has an event in flight) or "lost"
+// (it stays installed for good, and one installed in its place activates).
+// Without
 // Controller the page was loaded before any worker controlled it. NoStorage is
 // a window with site data switched off, where the storage throws instead of
 // answering. Knows is an old worker that understands the questions about what
@@ -420,7 +431,7 @@ type pwaWorld struct {
 // many reloads came within five seconds and in the round altogether, and
 // whether the page told the person the update is not installing. Sent is every
 // message the page posted to a worker, in order, as "TYPE to name" — the old
-// worker is "old". Held is what the news of a stuck update came with. Again is
+// worker is "old" — and "another install" for a worker registered anew. Held is what the news of a stuck update came with. Again is
 // the round the reload led to, when the world asked for one.
 type pwaRun struct {
 	Told        []string        `json:"told"`
@@ -534,11 +545,11 @@ for (const top of worlds) {
                     if (msg) sent.push(msg.type + " to " + name);
                     if (!msg || msg.type !== "SKIP_WAITING") return;
                     told.push(name);
-                    if (world.onSkip === "hold") return;
+                    if (world.onSkip === "hold" || (world.onSkip === "lost" && name !== "another")) return;
                     registration.waiting = null;
                     registration.active = w;
                     w.set("activating");
-                    if (world.onSkip === "activate") { changed = true; fire("controllerchange"); }
+                    if (world.onSkip === "activate" || world.onSkip === "lost") { changed = true; fire("controllerchange"); }
                     w.set("activated");
                 },
             };
@@ -559,7 +570,18 @@ for (const top of worlds) {
         };
         const sw = {
             controller: world.controller ? old : null,
-            register: () => Promise.resolve(registration),
+            // A worker at another address installs in place of the one that waits.
+            register: (address) => {
+                if (address === "/sw.js") return Promise.resolve(registration);
+                sent.push("another install");
+                if (world.onSkip !== "lost") return Promise.resolve(registration);
+                return new Promise((resolve) => setTimeout(() => {
+                    const was = registration.waiting;
+                    registration.waiting = worker("another", "installed");
+                    was.set("redundant");
+                    resolve(registration);
+                }, 700));
+            },
             addEventListener: (type, fn) => { (listeners[type] = listeners[type] || []).push(fn); },
         };
         define("navigator", { serviceWorker: sw });
