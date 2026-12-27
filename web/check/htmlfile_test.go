@@ -15,7 +15,7 @@ import (
 
 // The browser exercises the response contract checked against apiChatFilePage
 // in cmd/aacpanel; these handlers replace only the collector and HTTP service.
-const htmlFilePolicy = "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+const htmlFilePolicy = "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'"
 
 func htmlFileStorage(t *testing.T) string {
 	t.Helper()
@@ -95,6 +95,18 @@ parent.postMessage({kind:'html-ready', cookieDenied, parentDenied, drawn:documen
 addEventListener('securitypolicyviolation', (event) => {
   if (event.blockedURI.includes('/frame-network-probe')) parent.postMessage({kind:'html-csp', directive:event.effectiveDirective}, '*');
 });
+const wav = new Uint8Array(844).fill(128);
+const head = new DataView(wav.buffer);
+for (const [at, word] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']]) wav.set(new TextEncoder().encode(word), at);
+for (const [at, value] of [[4, 836], [16, 16], [24, 8000], [28, 8000], [40, 800]]) head.setUint32(at, value, true);
+for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) head.setUint16(at, value, true);
+const plays = (src) => new Promise((resolve) => {
+    const sound = new Audio(src);
+    sound.oncanplaythrough = () => resolve('plays');
+    sound.onerror = () => resolve(sound.error.message);
+});
+Promise.all([plays('data:audio/wav;base64,' + btoa(String.fromCharCode(...wav))), plays(URL.createObjectURL(new Blob([wav], {type:'audio/wav'})))])
+  .then(([soundData, soundBlob]) => parent.postMessage({kind:'html-sound', soundData, soundBlob}, '*'));
 fetch('/frame-network-probe').then(() => parent.postMessage({kind:'html-fetch', denied:false}, '*'))
   .catch(() => parent.postMessage({kind:'html-fetch', denied:true}, '*'));
 </script>`
@@ -110,6 +122,7 @@ fetch('/frame-network-probe').then(() => parent.postMessage({kind:'html-fetch', 
 				CookieDenied, ParentDenied, Drawn, Denied, ParentCookie, NativeKept bool
 				ClipboardWrite, ClipboardRead                                       bool
 				Origin, Directive, Sandbox, Src, Referrer, Allow                    string
+				SoundData, SoundBlob                                                string
 				Storage                                                             []struct {
 					Drawn          bool
 					Compat         string
@@ -119,6 +132,9 @@ fetch('/frame-network-probe').then(() => parent.postMessage({kind:'html-fetch', 
 			runFixtureServing(t, "htmlfile.html", screen.size, screen.pointer, serve, &got)
 			if !got.Drawn || !got.CookieDenied || !got.ParentDenied || !got.ParentCookie || got.Origin != "null" {
 				t.Errorf("the page did not run in its own opaque origin: %+v", got)
+			}
+			if got.SoundData != "plays" || got.SoundBlob != "plays" {
+				t.Errorf("a sound the page carries inside: from data: %q, from blob: %q", got.SoundData, got.SoundBlob)
 			}
 			if !got.Denied || got.Directive != "connect-src" || requests.Load() != 0 {
 				t.Errorf("network denial: %+v, requests=%d", got, requests.Load())

@@ -34,7 +34,7 @@ addEventListener("message", (event) => {
 render(h(FileBody, { state: { form: "text", name: "review.html", text: "source", next: 0 }, look: { path: "review.html" },
     open: "/api/chat/file/download?session=lab&path=%2Fsrv%2Flab%2Freview.html&inline=1", more: {} }), document.getElementById("root"));
 window.done = (async () => {
-    await until(() => ["html-ready", "html-fetch"].every((kind) => seen.has(kind)));
+    await until(() => ["html-ready", "html-fetch", "html-sound"].every((kind) => seen.has(kind)));
     await quiet();
     const frame = document.querySelector(".filehtml");
     const attributes = { sandbox: frame.getAttribute("sandbox"), allow: frame.getAttribute("allow"), src: frame.getAttribute("src"), referrer: frame.getAttribute("referrerpolicy") };

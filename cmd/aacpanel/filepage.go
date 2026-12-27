@@ -14,7 +14,7 @@ import (
 
 const filePageCap = 8 << 20
 
-const filePageCSP = "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"
+const filePageCSP = "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'"
 
 //go:embed filepage-storage.js
 var filePageStorage string

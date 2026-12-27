@@ -30,7 +30,7 @@ func TestHTMLFilePageServesTheWholeFileWithItsOwnSandbox(t *testing.T) {
 	for key, want := range map[string]string{
 		"Content-Type": "text/html; charset=utf-8", "X-Content-Type-Options": "nosniff",
 		"Referrer-Policy": "no-referrer", "Cache-Control": "no-store", "Content-Length": strconv.Itoa(len(wantBody)),
-		"Content-Security-Policy": "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'",
+		"Content-Security-Policy": "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; font-src data:; base-uri 'none'; form-action 'none'",
 	} {
 		if got := w.Header().Get(key); got != want {
 			t.Errorf("%s = %q, expected %q", key, got, want)

@@ -761,8 +761,9 @@ page's to read, and the route serving the copy repeats the sandbox in a header
 of its own, so the rule holds even when the address is opened outside any
 frame. HTML project files use a sandboxed response route too, with the same
 session and path check as file downloads. Their policy allows inline scripts
-and styles, file downloads and clipboard writing while denying network access,
-forms, popups, clipboard reading and top navigation.
+and styles, the pictures, fonts, sound and video the page carries inside, file
+downloads and clipboard writing while denying network access, forms, popups,
+clipboard reading and top navigation.
 When the opaque origin denies local or session storage, an inline shim gives
 the document storage in memory, discarded when that document is left.
 Inline documents keep an empty sandbox; scripts never run in srcdoc.
