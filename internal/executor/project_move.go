@@ -11,13 +11,58 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"aacpanel/internal/action"
 	registry "aacpanel/internal/contours"
 	"aacpanel/internal/historymove"
+	"aacpanel/internal/hostcfg"
 	"aacpanel/internal/launcher"
 	"aacpanel/internal/stream"
 )
+
+// MoveFlag is the mode of the executor's binary that moves the history of a
+// project. The executor's own namespace is closed to transcripts, so the files
+// move in a unit of their own.
+const MoveFlag = "-move-history"
+
+// moveUndo is what a move out of time keeps for its undo before the executor
+// stops waiting for it.
+const moveUndo = time.Minute
+
+// MoveTask is what the executor asks of MoveFlag. The unit outlives an
+// executor that was stopped, so the task carries the moment it gives up at.
+type MoveTask struct {
+	ID, Project, From, To, Finish string
+	Until                         time.Time
+}
+
+// MoveHistory does the task outside the executor's namespace.
+func MoveHistory(ctx context.Context, t MoveTask) error {
+	ctx, cancel := context.WithDeadline(ctx, t.Until)
+	defer cancel()
+	if t.Finish != "" {
+		return historymove.Finish(ctx, t.ID, t.Project, t.From, t.To, t.Finish == "commit")
+	}
+	return historymove.Run(ctx, t.ID, t.Project, t.From, t.To, func() error { return projectQuiet(t.Project) })
+}
+
+func (e *Executor) moveHistory(ctx context.Context, req action.Request) error {
+	bin, err := launcherPath()
+	if err != nil {
+		return err
+	}
+	until, ok := ctx.Deadline()
+	if !ok {
+		until = time.Now().Add(action.Timeout(action.ProjectMove, 0))
+	}
+	m := req.Move
+	if m.Finish == "" {
+		until = until.Add(-moveUndo)
+	}
+	return e.runUnit(ctx, bin, MoveFlag, "moving the history", hostcfg.Ceilings{},
+		MoveTask{ID: m.ID, Project: req.Target, From: m.From, To: m.To, Finish: m.Finish, Until: until}, &struct{}{})
+}
 
 func (e *Executor) projectMove(ctx context.Context, req action.Request) (string, error) {
 	if err := req.Validate(); err != nil {
@@ -29,10 +74,12 @@ func (e *Executor) projectMove(ctx context.Context, req action.Request) (string,
 	// The home of an account is named by the executor from the account's
 	// names, never taken as a path: it is no contour a history moves to.
 	configs := registry.ContourDirs()
-	for _, config := range []string{m.From, m.To} {
+	var real [2]string
+	for i, config := range []string{m.From, m.To} {
 		if !slices.Contains(configs, config) {
 			return "", fmt.Errorf("config directory %s is not a known contour", config)
 		}
+		config = historymove.History(config)
 		st, err := os.Lstat(config)
 		if err != nil {
 			return "", err
@@ -40,20 +87,16 @@ func (e *Executor) projectMove(ctx context.Context, req action.Request) (string,
 		if !st.IsDir() {
 			return "", fmt.Errorf("config directory %s must be a plain directory", config)
 		}
+		if real[i], err = filepath.EvalSymlinks(config); err != nil {
+			return "", err
+		}
 	}
-	fromReal, err := filepath.EvalSymlinks(m.From)
-	if err != nil {
-		return "", err
-	}
-	toReal, err := filepath.EvalSymlinks(m.To)
-	if err != nil {
-		return "", err
-	}
+	fromReal, toReal := real[0], real[1]
 	if fromReal == toReal || strings.HasPrefix(fromReal, toReal+"/") || strings.HasPrefix(toReal, fromReal+"/") {
 		return "", fmt.Errorf("contour config directories must be separate, non-nested directories")
 	}
 	if m.Finish != "" {
-		if err := historymove.Finish(m.ID, req.Target, m.From, m.To, m.Finish == "commit"); err != nil {
+		if err := e.moveHistory(ctx, req); err != nil {
 			return "", err
 		}
 		return "project move " + m.Finish + " finished", nil
@@ -84,15 +127,10 @@ func (e *Executor) projectMove(ctx context.Context, req action.Request) (string,
 			return "", fmt.Errorf("the host router sends %s to contour %s; route this project to %s before moving its history", req.Target, registry.ContourOf(routed), registry.ContourOf(m.To))
 		}
 	}
-	quiet := func() error { return projectQuiet(req.Target) }
-	if err := quiet(); err != nil {
+	if err := projectQuiet(req.Target); err != nil {
 		return "", err
 	}
-	move, err := historymove.Prepare(m.ID, req.Target, m.From, m.To)
-	if err != nil {
-		return "", err
-	}
-	if err := move.Apply(ctx, quiet); err != nil {
+	if err := e.moveHistory(ctx, req); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Claude history of %s moved from %s to %s; Codex and Gemini sessions stay in their homes", req.Target, registry.ContourOf(m.From), registry.ContourOf(m.To)), nil

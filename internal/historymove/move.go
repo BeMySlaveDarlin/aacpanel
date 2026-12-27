@@ -3,6 +3,7 @@
 package historymove
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -15,6 +16,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
+	"time"
+
+	"aacpanel/internal/contourhome"
 )
 
 const shelf = ".aacpanel-project-moves"
@@ -36,11 +41,15 @@ type entry struct {
 	Mode     fs.FileMode
 	Hash     [32]byte
 	Existing bool
-	Created  bool
+	created  bool
+	half     bool
 }
 
 // Move is a recoverable transfer. Paths in Entries and Roots are relative to
-// the two config directories, and the backup has the same layout as From.
+// the two directories of the history, and the backup has the same layout as
+// From. What the move made in the destination is in a log of its own, a line
+// a path: the manifest holds every file of the project, and writing it anew
+// after each of them costs the square of their number.
 type Move struct {
 	ID      string
 	Project string
@@ -48,8 +57,70 @@ type Move struct {
 	To      string
 	Roots   []string
 	Entries []entry
-	Dirs    []string
 	Ready   bool
+
+	dirs []string
+	log  *os.File
+}
+
+// made is a line of the log: a directory or a file, as Move names them.
+type made struct {
+	Dir  string `json:",omitempty"`
+	File string `json:",omitempty"`
+}
+
+// History is where the conversations of a contour are: in its config
+// directory, or in shared/ of the agent when that directory is the home of an
+// account of a working contour, which holds nothing of them but links.
+func History(config string) string {
+	if shared, ok := contourhome.SharedOf(config); ok {
+		return shared
+	}
+	return config
+}
+
+// Run moves the history of a project and undoes the move when it fails or
+// ctx ends. The shelf of the source is held from before the first look at
+// either contour: whoever asks for the undo of this move, having given up on
+// it, waits for the hold and finds it finished.
+func Run(ctx context.Context, id, project, from, to string, quiet func() error) error {
+	if err := os.MkdirAll(filepath.Join(History(from), shelf), 0o700); err != nil {
+		return err
+	}
+	drop, err := hold(ctx, History(from))
+	if err != nil {
+		return err
+	}
+	defer drop()
+	m, err := Prepare(ctx, id, project, from, to)
+	if err != nil {
+		return err
+	}
+	return m.Apply(ctx, quiet)
+}
+
+// hold takes the shelf of a contour for this process, waiting for the one
+// that has it as long as ctx lasts.
+func hold(ctx context.Context, from string) (func(), error) {
+	dir, err := os.Open(filepath.Join(from, shelf))
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { dir.Close() }, nil
+		}
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			select {
+			case <-ctx.Done():
+				err = fmt.Errorf("another project move of this contour is under way: %w", ctx.Err())
+			case <-time.After(100 * time.Millisecond):
+				continue
+			}
+		}
+		return nil, errors.Join(err, dir.Close())
+	}
 }
 
 func (m *Move) dir() string               { return filepath.Join(m.From, shelf, m.ID) }
@@ -66,10 +137,72 @@ func (m *Move) save() error {
 	return os.Rename(path+".tmp", path)
 }
 
+func (m *Move) logged(line made) error {
+	raw, err := json.Marshal(line)
+	if err != nil {
+		return err
+	}
+	_, err = m.log.Write(append(raw, '\n'))
+	return err
+}
+
+// load reads a move another process left behind. A path is logged before it is
+// made, so a line cut short made nothing, and the last whole one may name a
+// file half copied.
+func load(from, id string) (*Move, error) {
+	raw, err := os.ReadFile(filepath.Join(from, shelf, id, "move.json"))
+	if err != nil {
+		return nil, err
+	}
+	var m Move
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	log, err := os.Open(filepath.Join(from, shelf, id, "made.log"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return &m, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer log.Close()
+	files := make(map[string]*entry, len(m.Entries))
+	for i := range m.Entries {
+		files[m.Entries[i].Path] = &m.Entries[i]
+	}
+	var last *entry
+	for in := bufio.NewReader(log); ; {
+		raw, err := in.ReadBytes('\n')
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		var line made
+		if err := json.Unmarshal(raw, &line); err != nil {
+			return nil, err
+		}
+		last = nil
+		if line.Dir != "" {
+			m.dirs = append(m.dirs, line.Dir)
+		} else if last = files[line.File]; last != nil {
+			last.created = true
+		} else {
+			return nil, fmt.Errorf("the log of project move %s names %s, which it does not carry", id, line.File)
+		}
+	}
+	if last != nil {
+		last.half = !m.Ready
+	}
+	return &m, nil
+}
+
 // Pending refuses a new launch or move until an unfinished move has been
 // resolved, including after an executor restart.
 func Pending(configs []string, project string) error {
 	for _, config := range configs {
+		config = History(config)
 		dirs, err := os.ReadDir(filepath.Join(config, shelf))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -96,7 +229,8 @@ func Pending(configs []string, project string) error {
 
 // Prepare checks the complete merge before either account is changed. Links
 // and special files are refused: following one would move another project's data.
-func Prepare(id, project, from, to string) (*Move, error) {
+func Prepare(ctx context.Context, id, project, from, to string) (*Move, error) {
+	from, to = History(from), History(to)
 	m := &Move{ID: id, Project: project, From: from, To: to}
 	if err := Pending([]string{from, to}, project); err != nil {
 		return nil, err
@@ -111,8 +245,8 @@ func Prepare(id, project, from, to string) (*Move, error) {
 			return nil, err
 		}
 		err := filepath.WalkDir(filepath.Join(from, root), func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
+			if err := errors.Join(walkErr, ctx.Err()); err != nil {
+				return err
 			}
 			info, err := d.Info()
 			if err != nil {
@@ -175,7 +309,11 @@ func (m *Move) Apply(ctx context.Context, quiet func() error) (err error) {
 	if err := m.save(); err != nil {
 		return err
 	}
+	if m.log, err = os.OpenFile(filepath.Join(m.dir(), "made.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err != nil {
+		return err
+	}
 	defer func() {
+		err = errors.Join(err, m.log.Close())
 		if err != nil {
 			err = errors.Join(err, m.Rollback())
 		}
@@ -198,13 +336,13 @@ func (m *Move) Apply(ctx context.Context, quiet func() error) (err error) {
 			}
 			continue
 		}
+		if err := m.logged(made{File: e.Path}); err != nil {
+			return err
+		}
 		if err := copyNew(filepath.Join(m.From, e.Path), dst, e.Mode); err != nil {
 			return err
 		}
-		e.Created = true
-		if err := m.save(); err != nil {
-			return err
-		}
+		e.created = true
 	}
 	// A session opened at the keyboard while the copies were made must not
 	// have its transcript renamed out from under it.
@@ -246,6 +384,9 @@ func (m *Move) Apply(ctx context.Context, quiet func() error) (err error) {
 	for _, e := range m.Entries {
 		if e.Mode.IsDir() {
 			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		sum, err := digest(filepath.Join(m.From, e.Path))
 		if err != nil {
@@ -292,24 +433,32 @@ func (m *Move) mkdir(path string) error {
 	if err := m.mkdir(filepath.Dir(path)); err != nil {
 		return err
 	}
+	if err := m.logged(made{Dir: path}); err != nil {
+		return err
+	}
 	if err := os.Mkdir(path, 0o700); err != nil {
 		return err
 	}
-	m.Dirs = append(m.Dirs, path)
-	return m.save()
+	m.dirs = append(m.dirs, path)
+	return nil
 }
 
 // Finish addresses the same transfer even if the service lost its first reply.
-func Finish(id, project, from, to string, commit bool) error {
-	raw, err := os.ReadFile(filepath.Join(from, shelf, id, "move.json"))
+func Finish(ctx context.Context, id, project, from, to string, commit bool) error {
+	from, to = History(from), History(to)
+	drop, err := hold(ctx, from)
 	if errors.Is(err, fs.ErrNotExist) && !commit {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	var m Move
-	if err := json.Unmarshal(raw, &m); err != nil {
+	defer drop()
+	m, err := load(from, id)
+	if errors.Is(err, fs.ErrNotExist) && !commit {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
 	if m.ID != id || m.Project != project || m.From != from || m.To != to {
@@ -352,7 +501,7 @@ func (m *Move) Rollback() error {
 		return errors.Join(errs...)
 	}
 	for _, e := range m.Entries {
-		if !e.Created {
+		if !e.created {
 			continue
 		}
 		path := filepath.Join(m.To, e.Path)
@@ -364,7 +513,7 @@ func (m *Move) Rollback() error {
 			errs = append(errs, err)
 			continue
 		}
-		if sum != e.Hash {
+		if sum != e.Hash && !e.half {
 			errs = append(errs, fmt.Errorf("rollback cannot remove changed file %s", path))
 			continue
 		}
@@ -372,7 +521,7 @@ func (m *Move) Rollback() error {
 			errs = append(errs, err)
 		}
 	}
-	for _, dir := range slices.Backward(m.Dirs) {
+	for _, dir := range slices.Backward(m.dirs) {
 		_ = os.Remove(dir)
 	}
 	if len(errs) > 0 {

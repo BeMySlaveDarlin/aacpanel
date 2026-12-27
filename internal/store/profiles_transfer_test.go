@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"aacpanel/internal/historymove"
+	"aacpanel/internal/testdb"
 )
 
 func TestTransferProjectCommitsOnlyWithItsFilesPG(t *testing.T) {
@@ -56,7 +58,7 @@ func TestTransferProjectCommitsOnlyWithItsFilesPG(t *testing.T) {
 				if a != from || b != to || p.Path != project.Path {
 					t.Fatalf("map paths changed: %s %s %+v", a, b, p)
 				}
-				m, err := historymove.Prepare("move", p.Path, a, b)
+				m, err := historymove.Prepare(t.Context(), "move", p.Path, a, b)
 				if err != nil {
 					return nil, err
 				}
@@ -79,7 +81,7 @@ func TestTransferProjectCommitsOnlyWithItsFilesPG(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(from, rel)); !os.IsNotExist(err) {
 					t.Fatal("source remains", err)
 				}
-				if err := historymove.Finish("move", project.Path, from, to, true); err != nil {
+				if err := historymove.Finish(t.Context(), "move", project.Path, from, to, true); err != nil {
 					t.Fatal(err)
 				}
 			} else {
@@ -112,5 +114,45 @@ func TestTransferProjectCommitsOnlyWithItsFilesPG(t *testing.T) {
 				t.Fatalf("map journal has %d updates for failure %q", updates, failure)
 			}
 		})
+	}
+}
+
+// The files of a large project move for minutes while the transaction of the
+// map stays open. It outlives the limit the pool puts on an idle one, the
+// contours keep their directories for as long, and rows that only refer to a
+// contour are written meanwhile.
+func TestTransferProjectOutlastsTheIdleLimitPG(t *testing.T) {
+	shared, root := profileStore(t)
+	s, err := New(testdb.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "300ms"
+	if err := s.Open(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	source := mustProfile(t, shared, "source", filepath.Join(root, "old"), 0)
+	dest := mustProfile(t, shared, "destination", filepath.Join(root, "new"), 1)
+	old := mustGroup(t, shared, source.ID, "old", 0)
+	new := mustGroup(t, shared, dest.ID, "new", 0)
+	project := mustProject(t, shared, old.ID, "shop", filepath.Join(root, "shop"), 0)
+	pool := mustPool(t, shared)
+	moved, err := s.TransferProject(t.Context(), project.ID, new.ID, func(ProfileProject, string, string) (func() error, error) {
+		mustGroup(t, shared, dest.ID, "written meanwhile", 1)
+		for edit, id := range map[string]int{
+			"UPDATE profiles SET config_dir = config_dir || '2' WHERE id = $1": dest.ID,
+			"UPDATE profile_groups SET sort = sort + 1 WHERE id = $1":          new.ID,
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), 400*time.Millisecond)
+			if _, err := pool.Exec(ctx, edit, id); err == nil {
+				t.Errorf("went through under the move: %s", edit)
+			}
+			cancel()
+		}
+		return func() error { t.Error("the finished files were undone"); return nil }, nil
+	})
+	if err != nil || moved.GroupID != new.ID {
+		t.Fatalf("a move longer than the idle limit gave %+v, %v", moved, err)
 	}
 }

@@ -2820,11 +2820,24 @@ inconsistent route refuses before copying because that wrapper can discard
 the config directory passed by the map. The panel does not rewrite a router's
 registry or its authentication rules.
 
+The files move in a unit of their own, started by the executor for this move
+alone (`aacpanel-exec -move-history`): the executor's own namespace is closed to
+`~/.claude/projects`, and it stays so. The history of a working contour in the
+panel's root is taken from `shared/` of the agent, where the home of each of its
+accounts only links; any other link still refuses.
+
 A live session in any contour, including a worktree or Codex, refuses the move
 by name. Panel launches and transfers serialize on the executor; the host
 checks live sessions again after copying. The source trees wait in
 `.aacpanel-project-moves/<id>` until the map commits. A failed map commit puts
-them back and removes only files this move added to the destination. A lost
+them back and removes only files this move added to the destination: each path
+is logged there before it is made, a line a path, since a manifest written anew
+after every file costs the square of their number. The move has five minutes,
+the last of them for its own undo, and holds the shelf of the source contour
+from its first look to its end: the unit outlives an executor that was
+restarted or stopped waiting, and the undo asked for meanwhile waits for it.
+The transaction of the map is freed of the idle limit for as long; edits of
+the two contours wait for it, and rows that only refer to them do not. A lost
 COMMIT reply is checked through another database connection before undoing.
 If that outcome cannot be established, or either process stops mid-transfer,
 the recovery record and backup stay on the host; another move and a panel

@@ -58,7 +58,9 @@ func (s *Server) runProjectMove(w http.ResponseWriter, r *http.Request, target s
 		return
 	}
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Minute)
+	// The map commits after the files, so it outlasts the longest move of them.
+	wait := action.Timeout(action.ProjectMove, execTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), wait+time.Minute)
 	defer cancel()
 	ctx = store.WithActor(ctx, s.deviceName(r))
 	var req action.Request
@@ -68,7 +70,7 @@ func (s *Server) runProjectMove(w http.ResponseWriter, r *http.Request, target s
 		req.Move.Finish = finish
 		req.ID = req.Move.ID + "-" + finish
 		// Undo must still reach the host when copying used the request's budget.
-		callctx, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		callctx, done := context.WithTimeout(context.WithoutCancel(ctx), wait)
 		defer done()
 		resp, err := s.exec.Do(callctx, req)
 		if err != nil {

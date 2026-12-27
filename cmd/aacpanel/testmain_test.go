@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 
+	"aacpanel/internal/executor"
 	"aacpanel/internal/store"
 	"aacpanel/internal/testdb"
 )
@@ -16,6 +20,20 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// The executor of a test starts this binary for the files of a project move.
+	if slices.Contains(os.Args, executor.MoveFlag) {
+		var task executor.MoveTask
+		err := json.NewDecoder(os.Stdin).Decode(&task)
+		if err == nil {
+			err = executor.MoveHistory(context.Background(), task)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println("{}")
+		os.Exit(0)
+	}
 	os.Exit(testdb.Main(m))
 }
 

@@ -85,6 +85,9 @@ func main() {
 			"Not a panel action: the executor calls itself here through systemd-run, "+
 			"because from its own namespace a session writes no transcript")
 	summary := flag.Bool("summary", false, "write a task summary from the task on stdin without keeping a conversation")
+	moveHistory := flag.Bool(strings.TrimPrefix(executor.MoveFlag, "-"), false,
+		"move the Claude history of a project between contours by the task on stdin. Not a panel action: the executor "+
+			"calls itself here through systemd-run, because its own namespace is closed to transcripts")
 	agyUsage := flag.Bool(strings.TrimPrefix(executor.AgyUsageFlag, "-"), false,
 		"print agy's quota as JSON, for the data directory named on stdin. Not a panel action: the executor "+
 			"calls itself here through systemd-run, because agy's sign-in is on the desktop's bus, which its namespace does not reach")
@@ -173,6 +176,9 @@ func main() {
 	}
 	if *summary {
 		os.Exit(runSummary(os.Stdin, os.Stdout, os.Stderr))
+	}
+	if *moveHistory {
+		os.Exit(runMoveHistory(os.Stdin, os.Stdout, os.Stderr))
 	}
 	if *agyUsage {
 		os.Exit(runAgyUsage(os.Stdin, os.Stdout, os.Stderr))

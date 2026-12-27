@@ -67,6 +67,12 @@ func TestProjectMoveCrossesTheActionSocketAndJournalsPG(t *testing.T) {
 			if clash {
 				write(to, "conflict")
 			}
+			run := filepath.Join(t.TempDir(), "systemd-run")
+			if err := os.WriteFile(run, []byte("#!/bin/sh\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AACP_SYSTEMD_RUN", run)
+			t.Setenv("AACP_LAUNCHER", os.Args[0])
 			socket := socketPath(t, "move.sock")
 			server := action.NewServer(socket, executor.New(nil, ""), time.Minute)
 			ln, err := server.Listen()

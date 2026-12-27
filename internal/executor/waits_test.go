@@ -2,6 +2,7 @@ package executor
 
 import (
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,6 +26,9 @@ import (
 func TestMain(m *testing.M) {
 	if os.Getenv("EXEC_FAKE_ACP") == "1" {
 		os.Exit(fakeExecACP())
+	}
+	if slices.Contains(os.Args, MoveFlag) {
+		os.Exit(movesHistory())
 	}
 	if cfg := os.Getenv("EXEC_FAKE_BUSCTL"); cfg != "" {
 		os.Exit(fakeExecBusctl(cfg))

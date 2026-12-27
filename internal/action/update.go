@@ -10,6 +10,10 @@ func Timeout(kind Kind, ordinary time.Duration) time.Duration {
 	if kind == SessionReset && ordinary < 120*time.Second {
 		return 120 * time.Second
 	}
+	// A history of gigabytes is copied and read back before the map commits.
+	if kind == ProjectMove {
+		return 5 * time.Minute
+	}
 	if kind == CodexUpdate || kind == ClaudeUpdate {
 		return 15 * time.Minute
 	}

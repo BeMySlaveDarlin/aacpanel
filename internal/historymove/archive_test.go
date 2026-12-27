@@ -12,14 +12,14 @@ import (
 func TestMovedConversationsAppearInTheDestinationArchive(t *testing.T) {
 	project, from, to, files := fixture(t)
 	put(t, filepath.Join(from, files[0]), `{"type":"user","cwd":"/srv/proj/shop","timestamp":"2026-01-01T00:00:00Z","message":{"content":"Continue the shop"}}`+"\n")
-	m, err := Prepare("archive", project, from, to)
+	m, err := Prepare(t.Context(), "archive", project, from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Apply(t.Context(), func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if err := Finish("archive", project, from, to, true); err != nil {
+	if err := Finish(t.Context(), "archive", project, from, to, true); err != nil {
 		t.Fatal(err)
 	}
 	agent, err := filepath.Abs("../../agent")

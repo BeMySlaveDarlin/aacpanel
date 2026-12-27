@@ -30,10 +30,11 @@ func (s *Store) TransferProject(ctx context.Context, id, group int,
 	if err != nil {
 		return p, missing(err, "there is no project %d", id)
 	}
-	// A group move or an account edit must not change what From/To mean while
-	// the executor is copying the archive.
+	// A group move or an edit of the contour must not change what From/To mean
+	// while the executor is copying the archive. Rows that only refer to the
+	// contour — an account, a rule, a summary — go on being written meanwhile.
 	rows, err := tx.Query(ctx, `SELECT g.id,p.id,p.name,p.config_dir FROM profile_groups g JOIN profiles p ON p.id=g.profile_id
-  WHERE g.id=ANY($1::int[]) ORDER BY g.id FOR UPDATE OF g,p`, []int{before.GroupID, group})
+  WHERE g.id=ANY($1::int[]) ORDER BY g.id FOR NO KEY UPDATE OF g,p`, []int{before.GroupID, group})
 	if err != nil {
 		return p, err
 	}
@@ -74,6 +75,12 @@ func (s *Store) TransferProject(ctx context.Context, id, group int,
 	}
 	if _, err := journal(ctx, tx, journalRow{entity: journalProject, id: p.ID, name: p.Name, op: OpUpdate,
 		changes: changesOf(normalized(projectFields(before)), normalized(projectFields(p)))}); err != nil {
+		return ProfileProject{}, err
+	}
+	// The transaction idles for as long as the files move, which the caller
+	// bounds; the pool's own limit would drop the connection under a long move
+	// and the finished files with it.
+	if _, err := tx.Exec(ctx, `SELECT set_config('idle_in_transaction_session_timeout', '0', true)`); err != nil {
 		return ProfileProject{}, err
 	}
 	undo, err := move(before, from, to)
