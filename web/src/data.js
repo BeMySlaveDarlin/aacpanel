@@ -1,7 +1,6 @@
 // Loads the container tree and the host snapshot for the shell.
 import { clearData } from "./pwa.js";
 import { viewing } from "./viewing.js";
-import { isRemote } from "./nodes.js";
 
 export async function loadTree() {
     const response = await fetch("/api/tree", { headers: { Accept: "application/json" } });
@@ -49,7 +48,7 @@ function failure(response, body) {
 
 function hostURL() {
     const seen = viewing();
-    return seen && !isRemote(seen) ? `/api/host?viewing=${encodeURIComponent(seen)}` : "/api/host";
+    return seen ? `/api/host?viewing=${encodeURIComponent(seen)}` : "/api/host";
 }
 
 export async function loadHost() {

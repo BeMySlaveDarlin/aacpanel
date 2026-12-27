@@ -687,6 +687,28 @@ export function contourLabel(profileKey, profiles = [], nodes = registry) {
     return rawName ? `${label} · ${rawName}` : label;
 }
 
+export function remoteContours(states = stateMap, nodes = registry) {
+    const out = [];
+    for (const node of nodes || []) {
+        const state = states instanceof Map ? states.get(node.id) : null;
+        const snap = state && state.snapshot;
+        if (!snap || snap.placeholder || !Array.isArray(snap.profileMap)) continue;
+        const label = nodeName(node, node.id);
+        for (const p of snap.profileMap) {
+            const parsed = parseKey(p && p.id, nodes);
+            if (!parsed || !/^[1-9]\d*$/.test(parsed.local)) continue;
+            out.push({
+                key: prefixKey(node.id, `contour:${parsed.local}`),
+                name: p.name ? `${label} · ${p.name}` : label,
+                nodeId: node.id,
+                remote: true,
+                projects: [],
+            });
+        }
+    }
+    return out;
+}
+
 export function remoteSessions() {
     const out = [];
     for (const state of stateMap.values()) {
@@ -736,6 +758,7 @@ export function useNodes({ onUnauthorized } = {}) {
     const nodesInFlight = useRef(false);
     const reloadQueued = useRef(false);
     const inFlight = useRef(new Set());
+    const viewedNodes = useRef(new Set());
     const alive = useRef(true);
     const onAuthRef = useRef(onUnauthorized);
     onAuthRef.current = onUnauthorized;
@@ -775,7 +798,15 @@ export function useNodes({ onUnauthorized } = {}) {
             inFlight.current.add(id);
 
             const seen = parseKey(viewing(), nodesRef.current);
-            const qs = seen && seen.nodeId === id ? `?viewing=${encodeURIComponent(seen.local)}` : "";
+            let qs = "";
+            let clearingView = false;
+            if (seen && seen.nodeId === id) {
+                qs = `?viewing=${encodeURIComponent(seen.local)}`;
+                viewedNodes.current.add(id);
+            } else if (viewedNodes.current.has(id)) {
+                qs = "?viewing=";
+                clearingView = true;
+            }
             const url = `/api/n/${id}/host${qs}`;
             try {
                 const response = await fetch(url, { headers: { Accept: "application/json" } });
@@ -810,6 +841,7 @@ export function useNodes({ onUnauthorized } = {}) {
                         return;
                     }
                     const raw = await response.json();
+                    if (clearingView) viewedNodes.current.delete(id);
                     let becameOnline = false;
                     applyNode(id, (cur, latestNode) => {
                         const adapted = adaptSnapshot(latestNode, raw);
@@ -883,6 +915,10 @@ export function useNodes({ onUnauthorized } = {}) {
                     : [];
                 loadedRef.current = true;
                 nodesRef.current = list;
+                const aliveIds = new Set(list.map((n) => n.id));
+                for (const id of viewedNodes.current) {
+                    if (!aliveIds.has(id)) viewedNodes.current.delete(id);
+                }
                 setNodes(list);
                 setNodesList(list);
 

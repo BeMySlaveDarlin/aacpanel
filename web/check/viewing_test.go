@@ -49,7 +49,7 @@ export function useRef(v) { return { current: v }; }
 export function useState(v) { return [typeof v === "function" ? v() : v, () => {}]; }
 `
 	const probe = `
-import { loadHost, useViewing } from %BUNDLE%;
+import { loadHost, useViewing, setNodes } from %BUNDLE%;
 import { __render, __unmount } from %SHIM%;
 
 const asked = [];
@@ -60,10 +60,13 @@ globalThis.fetch = async (url) => {
     });
 };
 
+setNodes([{ id: 2, name: "mini", address: "https://mini.example" }]);
 await loadHost();
 __render(() => useViewing("aacpanel"));
 await loadHost();
 __render(() => useViewing("demo.site-2"));
+await loadHost();
+__render(() => useViewing("2~pic"));
 await loadHost();
 __render(() => useViewing(""));
 await loadHost();
@@ -101,9 +104,14 @@ process.stdout.write(JSON.stringify(asked));
 	if err != nil {
 		t.Fatal(err)
 	}
+	nodes, err := filepath.Abs(filepath.Join(webDir, "src", "nodes.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	entry := filepath.Join(dir, "entry.mjs")
 	seam := "export { loadHost } from " + jsString(data) + ";\n" +
-		"export { useViewing } from " + jsString(viewing) + ";\n"
+		"export { useViewing } from " + jsString(viewing) + ";\n" +
+		"export { setNodes } from " + jsString(nodes) + ";\n"
 	if err := os.WriteFile(entry, []byte(seam), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +154,7 @@ process.stdout.write(JSON.stringify(asked));
 		"/api/host",
 		"/api/host?viewing=aacpanel",
 		"/api/host?viewing=demo.site-2",
+		"/api/host?viewing=2~pic",
 		"/api/host",
 		"/api/host",
 	}
@@ -156,6 +165,7 @@ process.stdout.write(JSON.stringify(asked));
 		"there is no conversation on the screen — nothing to mark",
 		"the conversation is open: without the name the service pushes a question that is already on screen",
 		"the session changed under the same screen — the new one has to be marked",
+		"a remote conversation must also be marked on the main panel so forwarded pushes are suppressed",
 		"an archived conversation shows no question and must not be marked: session names are reused",
 		"the screen is gone — the mark has to be dropped by the same poll, not go stale in forty seconds",
 	}

@@ -81,6 +81,7 @@ type Server struct {
 	peers           *peerHub
 	peerClock       func() time.Time
 	peerStreams     peerStreamTracker
+	peerEvents      peerEventSignal
 	nodeStreams     peerStreamTracker
 	peerHTTP        peerHTTPClients
 	nodes           nodeMonitor
@@ -341,6 +342,7 @@ func run() error {
 		push.UseViews(db.SessionViews())
 		push.UseJournal(db.PushJournal())
 		push.UsePrefs(db.PushPrefsStore())
+		push.UseOutbox(srv.recordPeerOutbox)
 		go push.Run(ctx)
 		srv.watch = newWatcher(srv, db.PushJournal())
 		go srv.watch.Run(ctx)

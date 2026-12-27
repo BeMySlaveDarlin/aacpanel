@@ -235,3 +235,66 @@ func (s *Store) PushRules(ctx context.Context) (out []PushRule, err error) {
 	}
 	return out, err
 }
+
+func purgePushPrefsPrefixTx(ctx context.Context, tx pgx.Tx, prefix string) error {
+	clean := func(raw json.RawMessage) (json.RawMessage, bool) {
+		var p notify.Prefs
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, false
+		}
+		next, changed := p.DropPrefix(prefix)
+		if !changed {
+			return nil, false
+		}
+		out, err := json.Marshal(next)
+		if err != nil {
+			return nil, false
+		}
+		return out, true
+	}
+
+	var baseRaw json.RawMessage
+	err := tx.QueryRow(ctx, `SELECT prefs FROM push_prefs WHERE id = 1 FOR UPDATE`).Scan(&baseRaw)
+	if err == nil {
+		if next, changed := clean(baseRaw); changed {
+			if _, err := tx.Exec(ctx, `UPDATE push_prefs SET prefs = $1, updated_at = now() WHERE id = 1`, next); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+
+	rows, err := tx.Query(ctx, `SELECT device_id, prefs FROM push_prefs_device FOR UPDATE`)
+	if err != nil {
+		return err
+	}
+	type devUpdate struct {
+		id  int64
+		raw json.RawMessage
+	}
+	var updates []devUpdate
+	for rows.Next() {
+		var id int64
+		var raw json.RawMessage
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if next, changed := clean(raw); changed {
+			updates = append(updates, devUpdate{id: id, raw: next})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for _, u := range updates {
+		if _, err := tx.Exec(ctx, `UPDATE push_prefs_device SET prefs = $2, updated_at = now() WHERE device_id = $1`, u.id, u.raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -28,7 +28,7 @@ import { routeChip } from "../ui/route.js";
 import { useToast, useToastHide } from "../ui/toasts.js";
 import { Home } from "./home.js";
 import { accountsOn, contourAccounts } from "../accounts.js";
-import { contourLabel, contourOnline, isRemote, looksRemoteKey } from "../nodes.js";
+import { contourLabel, contourOnline, isRemote, looksRemoteKey, useNodeTick } from "../nodes.js";
 import { JOURNAL, PANELS, RightPanel } from "./panels.js";
 import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
@@ -189,11 +189,17 @@ export function DesktopShell({
     const { section, from } = place;
     const [chat, setChat] = useState(start.chat);
     useEffect(() => { keepPlace(section, from, chat); }, [section, from, chat]);
+    useNodeTick();
     // The task registry of a contour, by its entry of the map, stands in the
     // centre over the conversation, and the conversation is there again once
     // it closes. A conversation picked while it is open takes its place.
     const [tasks, setTasks] = useState(null);
     const [pluginRoute, setPluginRoute] = useState(null);
+    const chatLive = chat ? liveOf((viewSnapshot && viewSnapshot.sessions) || [], chat) : null;
+    const missingRemote = Boolean(chat && looksRemoteKey(chat.name) && !nodesLoading && !isRemote(chat.name) && !chatLive);
+    useEffect(() => {
+        if (missingRemote) setChat(null);
+    }, [missingRemote]);
     const showChat = useCallback((target) => {
         setTasks(null);
         setPluginRoute(null);
@@ -667,11 +673,11 @@ export function DesktopShell({
                     />`}
             </div></div>`;
         }
-        if (!chat) return html`<${ChatEmpty} />`;
+        if (!chat || missingRemote) return html`<${ChatEmpty} />`;
         if (looksRemoteKey(chat.name) && nodesLoading) {
             return html`<section class="dkcenter dkchat"><p class="hint">Connecting…</p></section>`;
         }
-        const live = liveOf((viewSnapshot && viewSnapshot.sessions) || [], chat);
+        const live = chatLive;
         const remoteChat = isRemote(chat.name);
         return html`<section class="dkcenter dkchat">
             <${Chat}

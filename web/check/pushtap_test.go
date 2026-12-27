@@ -3,6 +3,7 @@ package check
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 func TestTapOnAPushOpensItsScreen(t *testing.T) {
 	const screen = "/app?session=warden"
+	const remoteScreen = "/app?session=2~pic"
 	cases := []struct {
 		world     tapWorld
 		focused   bool
@@ -29,6 +31,23 @@ func TestTapOnAPushOpensItsScreen(t *testing.T) {
 			world:  tapWorld{Name: "a push about a session, the panel is closed", URL: screen},
 			opened: screen,
 			why:    "with no window to drive, the panel opens straight on the session",
+		},
+		{
+			world:     tapWorld{Name: "a push about a remote session, the panel is open", URL: remoteScreen, Window: true, Navigate: true},
+			focused:   true,
+			navigated: remoteScreen,
+			why:       "the remote key stays intact when driving the open window",
+		},
+		{
+			world:   tapWorld{Name: "a push about a remote session, worker cannot navigate", URL: remoteScreen, Window: true},
+			focused: true,
+			posted:  remoteScreen,
+			why:     "the page receives the remote key when navigation is unavailable",
+		},
+		{
+			world:  tapWorld{Name: "a push about a remote session, cold start", URL: remoteScreen},
+			opened: remoteScreen,
+			why:    "cold start opens straight on the remote session key",
 		},
 		{
 			world:   tapWorld{Name: "a push with no address, the panel is open", Window: true, Navigate: true},
@@ -219,4 +238,43 @@ process.stdout.write(JSON.stringify(out));
 		t.Fatalf("%d answers to %d worlds", len(got), len(worlds))
 	}
 	return got
+}
+
+func TestRemotePushTapInApp(t *testing.T) {
+	parallel(t)
+	for _, screen := range []struct {
+		name    string
+		size    string
+		pointer string
+	}{
+		{"phone", phoneScreen, phonePointer},
+		{"desk", deskScreen, deskPointer},
+	} {
+		t.Run(screen.name, func(t *testing.T) {
+			var got struct {
+				ConnectingShown   bool     `json:"connectingShown"`
+				CallsWhileLoading []string `json:"callsWhileLoading"`
+				ColdOpenedRemote  bool     `json:"coldOpenedRemote"`
+				ColdHitLocal      bool     `json:"coldHitLocal"`
+				WarmOpenedRemote  bool     `json:"warmOpenedRemote"`
+				MissingHitLocal   bool     `json:"missingHitLocal"`
+				MissingChatClosed bool     `json:"missingChatClosed"`
+				ListVisible       bool     `json:"listVisible"`
+				ChatCalls         []string `json:"chatCalls"`
+			}
+			runFixtureServing(t, "nodes_tap.html", screen.size, screen.pointer, map[string]http.Handler{}, &got)
+			if !got.ConnectingShown || len(got.CallsWhileLoading) != 0 {
+				t.Fatalf("cold start loading wrong: %+v", got)
+			}
+			if !got.ColdOpenedRemote || got.ColdHitLocal {
+				t.Fatalf("cold start routing wrong: %+v", got)
+			}
+			if !got.WarmOpenedRemote {
+				t.Fatalf("warm start OPEN did not open remote chat: %+v", got)
+			}
+			if got.MissingHitLocal || !got.MissingChatClosed || !got.ListVisible {
+				t.Fatalf("deleted node tap did not fall back safely: %+v", got)
+			}
+		})
+	}
 }

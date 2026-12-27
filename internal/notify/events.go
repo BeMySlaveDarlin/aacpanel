@@ -1126,6 +1126,9 @@ func windowText(window string) string {
 	}
 }
 
+// Duration formats a span the way pushes show it ("3 min", "1 h 5 m").
+func Duration(d time.Duration) string { return dur(d) }
+
 func dur(d time.Duration) string {
 	sec := int(d.Round(time.Second).Seconds())
 	switch {

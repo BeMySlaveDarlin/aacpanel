@@ -57,6 +57,7 @@ window.fetch = async (url, init = {}) => {
         if (!node) return json({ error: "there is no such node" }, 404);
         node.lastSeen = new Date().toISOString();
         node.status = "online";
+        node.capabilities = { actions: ["session.send"], routes: ["GET /peer/v1/host", "GET /peer/v1/events"] };
         return json(node);
     }
     if (/^\/api\/nodes\/\d+$/.test(u.pathname) && method === "PATCH") {
@@ -236,10 +237,12 @@ window.done = (async () => {
     await until(() => document.querySelectorAll(".pftab").length === 2 && document.querySelector('.sc[data-name="2~pic"]'));
     const tabsAfterConnect = [...document.querySelectorAll(".pftab")].map((b) => b.textContent.replace(/\d+$/, "").trim());
 
-    // 4. Reopen Settings: check, rename via gate, replace key.
+    // 4. Reopen Settings: verify older-node push hint before check, gone after check.
     await openSettings();
+    const olderPushNotice = text(document.querySelector(".peer-card"));
     btn("Check").click();
-    await until(() => calls.some((c) => c.path === "/api/nodes/2/check"));
+    await until(() => calls.some((c) => c.path === "/api/nodes/2/check") && !text(document.querySelector(".peer-card")).includes("older and sends no pushes"));
+    const afterCheckCard = text(document.querySelector(".peer-card"));
 
     document.querySelector(".peer-name").click();
     await until(() => document.querySelector('.peer-card input[aria-label="Machine name"]'));
@@ -312,6 +315,8 @@ window.done = (async () => {
         leakedRawGo,
         connectSecretClean,
         tabsAfterConnect,
+        olderPushNotice,
+        afterCheckCard,
         rotateSecretClean,
         issuedWarning,
         shownKey,

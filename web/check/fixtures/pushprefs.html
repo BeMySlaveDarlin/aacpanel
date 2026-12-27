@@ -18,6 +18,7 @@ import { GateHost } from "/src/actions/gate.js";
 import { ToastHost } from "/src/ui/toasts.js";
 import { quiet, counted } from "/check/fixtures/quiet.js";
 import { WIDE } from "/src/ui/wide.js";
+import { adaptSnapshot, setNodes, setNodeStates } from "/src/nodes.js";
 
 const desk = window.matchMedia(WIDE).matches;
 document.getElementById("frame").outerHTML = desk
@@ -238,7 +239,34 @@ window.done = (async () => {
     out.releaseKind = (await press(row("A new release of the panel"))).off;
     out.rebootKind = (await press(row("Sessions after a host reboot"))).off;
     out.accountKind = (await press(row("The home of an account drifted apart"))).off;
+    out.nodeKind = (await press(row("Machine out of reach"))).off;
     out.idleAfter = all(".nffrom").map((f) => f.getAttribute("data-idle"));
+
+    // A connected machine's contour appears under sessions and limits, and a
+    // muted remote stack renders with its machine name.
+    const miniNode = { id: 2, name: "mini", address: "https://mini.example", status: "online" };
+    const miniSnap = adaptSnapshot(miniNode, {
+        at: clock,
+        profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+        sessions: [{ session: "pic", contour: 1, profile: "personal" }],
+    });
+    setNodes([miniNode]);
+    setNodeStates(new Map([[2, { node: miniNode, status: "online", snapshot: miniSnap }]]));
+    await until(() => chip("sessions", "mini · personal") && chip("limits", "mini · personal"));
+    out.remoteSessionChips = chips("sessions");
+    out.remoteLimitChips = chips("limits");
+    out.remoteSessionOff = (await press(chip("sessions", "mini · personal"))).sessions;
+    out.remoteLimitOff = (await press(chip("limits", "mini · personal"))).limits;
+    prefs = { ...prefs, stacks: [...prefs.stacks, "2~shop"] };
+    root.querySelector(".phead .pclose").click();
+    const doorAgain = await until(() => root.querySelector(".nfdoor"));
+    doorAgain.click();
+    await until(() => chip("stacks", "mini · shop"));
+    out.remoteStackChips = chips("stacks");
+    await press(chip("stacks", "mini · shop"));
+    setNodes([]);
+    setNodeStates(new Map());
+    await until(() => !chip("sessions", "mini · personal"));
 
     // Rules, from their own list.
     row("Rules").click();

@@ -3,18 +3,33 @@
 import { useEffect } from "preact/hooks";
 
 let seen = "";
+let lastNotified = "";
+let notifyPending = false;
 const looked = new Map();
 let told = null;
+
+function scheduleNotify() {
+    if (!told || notifyPending) return;
+    notifyPending = true;
+    queueMicrotask(() => {
+        notifyPending = false;
+        if (!told || seen === lastNotified) return;
+        const prev = lastNotified;
+        lastNotified = seen;
+        told(seen, prev);
+    });
+}
 
 export function viewing() {
     return seen;
 }
 
-// tellViewing names what to call when a feed comes on screen. The host hears
-// what a device is looking at with the next poll, and a glance shorter than
-// the gap between polls would otherwise never reach it.
+// tellViewing names what to call when a feed opens, switches, or closes. The
+// host hears what a device is looking at with the next poll, and a glance
+// shorter than the gap between polls would otherwise never reach it.
 export function tellViewing(fn) {
     told = fn;
+    lastNotified = seen;
 }
 
 // seenAt is when this device last had the feed of the session on screen, in
@@ -38,13 +53,14 @@ export function calledMark(s) {
 export function useViewing(name) {
     useEffect(() => {
         seen = name || "";
-        if (name) {
-            looked.set(name, Date.now());
-            if (told) told();
-        }
+        if (name) looked.set(name, Date.now());
+        scheduleNotify();
         return () => {
             if (name) looked.set(name, Date.now());
-            if (seen === name) seen = "";
+            if (seen === name) {
+                seen = "";
+                scheduleNotify();
+            }
         };
     }, [name]);
 }

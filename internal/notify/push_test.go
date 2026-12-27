@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -317,6 +318,79 @@ func TestSendRejectsEmptyMessage(t *testing.T) {
 	s.Send(Message{Body: "something happened"})
 	if len(s.queue) != 0 {
 		t.Fatalf("empty notifications made it into the queue: %d", len(s.queue))
+	}
+}
+
+func TestSendOutboxRunsWithoutSubscriptionsAndSkipsTestAndForwarded(t *testing.T) {
+	s := New(&memStore{}, "mailto:owner@example.net")
+	var got []string
+	s.UseOutbox(func(m Message) { got = append(got, m.Tag) })
+	s.Send(Message{Title: "Local", Body: "body", Tag: "ask:s1:1", Kind: KindAsk, Severity: Critical})
+	s.Send(Message{Title: "Test", Body: "body", Tag: "test", Severity: Info})
+	s.Send(Message{Title: "Peer", Body: "body", Tag: "2~ask:s2:1", Kind: KindAsk, Severity: Critical, Forwarded: true})
+	if len(got) != 1 || got[0] != "ask:s1:1" {
+		t.Fatalf("outbox saw %v, want [ask:s1:1]", got)
+	}
+}
+
+func TestSendQueuesBeforeOutboxAndSerializesOutbox(t *testing.T) {
+	s := New(&memStore{}, "mailto:owner@example.net")
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	s.UseOutbox(func(Message) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Send(Message{Title: "First", Body: "b", Tag: "ask:s1:1", Kind: KindAsk, Severity: Critical})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("outbox was not called")
+	}
+	// The message must already sit in the local queue while the outbox blocks.
+	select {
+	case m := <-s.queue:
+		if m.Tag != "ask:s1:1" {
+			t.Fatalf("unexpected queued tag %q", m.Tag)
+		}
+	default:
+		close(release)
+		t.Fatal("outbox blocked Send before the local message was queued")
+	}
+	close(release)
+	<-done
+
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	s.UseOutbox(func(Message) {
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+		active.Add(-1)
+	})
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.Send(Message{Title: "Concurrent", Body: "b", Tag: "ask:s2:1", Kind: KindAsk, Severity: Critical})
+		}()
+	}
+	wg.Wait()
+	if maxActive.Load() != 1 {
+		t.Fatalf("outbox ran concurrently (maxActive=%d), want 1", maxActive.Load())
 	}
 }
 

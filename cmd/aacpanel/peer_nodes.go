@@ -50,6 +50,7 @@ type peerHTTPClients struct {
 	read   *http.Client
 	action *http.Client
 	stream *http.Client
+	events *http.Client
 }
 
 func newPeerTransport(headerTimeout time.Duration) *http.Transport {
@@ -87,6 +88,10 @@ func (c *peerHTTPClients) init() {
 		}
 		c.stream = &http.Client{
 			Transport:     newPeerTransport(peerStreamHdrWait),
+			CheckRedirect: noRedirect,
+		}
+		c.events = &http.Client{
+			Transport:     newPeerTransport(peerEventsWaitDefault + peerEventsMargin),
 			CheckRedirect: noRedirect,
 		}
 	})
@@ -529,23 +534,36 @@ func (s *Server) checkPeerNode(ctx context.Context, node store.PeerNode) (store.
 		}
 		updated, serr := s.db.SetPeerNodeState(saveCtx, node.ID, status, cleanPeerError(err, node.Key))
 		s.nodeStreams.revoke(node.ID)
+		if serr == nil {
+			s.maybeNotifyNodeDown(saveCtx, updated)
+		}
 		return updated, serr
 	}
 	if !peerProtocolSupported(hello.Protocol) {
 		updated, serr := s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeOffline,
 			fmt.Sprintf("unsupported protocol version %d (supported %d..%d)", hello.Protocol, peerProtocolMinVersion, peerProtocolMaxVersion))
 		s.nodeStreams.revoke(node.ID)
+		if serr == nil {
+			s.maybeNotifyNodeDown(saveCtx, updated)
+		}
 		return updated, serr
 	}
 	if !strings.EqualFold(hello.PanelID, node.PanelID) {
 		updated, serr := s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeOffline, "remote panel id changed")
 		s.nodeStreams.revoke(node.ID)
+		if serr == nil {
+			s.maybeNotifyNodeDown(saveCtx, updated)
+		}
 		return updated, serr
 	}
-	return s.db.UpdatePeerNodeOnline(saveCtx, node.ID, hello.Protocol, hello.Scope, hello.Build, store.PeerNodeCapabilities{
+	updated, wasTold, serr := s.db.MarkPeerNodeOnline(saveCtx, node.ID, hello.Protocol, hello.Scope, hello.Build, store.PeerNodeCapabilities{
 		Actions: hello.Actions,
 		Routes:  hello.Routes,
 	})
+	if serr == nil && wasTold {
+		s.notifyNodeBack(ctx, updated)
+	}
+	return updated, serr
 }
 
 type nodeWorker struct {
@@ -555,11 +573,18 @@ type nodeWorker struct {
 }
 
 type nodeMonitor struct {
-	mu        sync.Mutex
-	wake      chan struct{}
-	interval  time.Duration
-	listNodes func(context.Context) ([]store.PeerNode, error)
-	workers   map[int64]nodeWorker
+	mu            sync.Mutex
+	wake          chan struct{}
+	interval      time.Duration
+	eventWait     time.Duration
+	eventMinGap   time.Duration
+	eventRetryMin time.Duration
+	eventRetryMax time.Duration
+	staleEventSec int64
+	offlineAfter  time.Duration
+	lastBack      map[int64]time.Time
+	listNodes     func(context.Context) ([]store.PeerNode, error)
+	workers       map[int64]nodeWorker
 }
 
 func (m *nodeMonitor) ensureInit() {
@@ -665,6 +690,7 @@ func (s *Server) reconcileNodeWorkers(ctx context.Context) bool {
 		if !ok || w.addr != n.Address || w.keyHash != sha256.Sum256([]byte(n.Key)) {
 			w.cancel()
 			delete(s.nodes.workers, id)
+			delete(s.nodes.lastBack, id)
 			revoked = append(revoked, id)
 		}
 	}
@@ -688,6 +714,16 @@ func (s *Server) reconcileNodeWorkers(ctx context.Context) bool {
 }
 
 func (s *Server) watchPeerNode(ctx context.Context, node store.PeerNode) {
+	eventsWake := make(chan struct{}, 1)
+	eventsStarted := false
+	maybeStartEvents := func(n store.PeerNode) {
+		if !eventsStarted && s.push != nil && nodeSupportsEvents(n.Capabilities) {
+			eventsStarted = true
+			go s.watchPeerEvents(ctx, n, eventsWake)
+		}
+	}
+	maybeStartEvents(node)
+
 	ticker := time.NewTicker(s.nodes.checkInterval())
 	defer ticker.Stop()
 	for {
@@ -696,9 +732,19 @@ func (s *Server) watchPeerNode(ctx context.Context, node store.PeerNode) {
 			return
 		case <-ticker.C:
 		}
-		_, err := s.checkPeerNode(ctx, node)
-		if err != nil && ctx.Err() == nil && !errors.Is(err, store.ErrNotFound) {
-			log.Printf("peer node %d check: %v", node.ID, err)
+		updated, err := s.checkPeerNode(ctx, node)
+		if err != nil {
+			if ctx.Err() == nil && !errors.Is(err, store.ErrNotFound) {
+				log.Printf("peer node %d check: %v", node.ID, err)
+			}
+			continue
+		}
+		maybeStartEvents(updated)
+		if updated.Status == store.PeerNodeOnline {
+			select {
+			case eventsWake <- struct{}{}:
+			default:
+			}
 		}
 	}
 }

@@ -21,7 +21,7 @@ import { useKeptScroll, useRecentTalks } from "./sessions/place.js";
 import { pagesOf, Project } from "./sessions/map.js";
 import { Tasks } from "./tasks.js";
 import { ContourPlugins, PluginPage } from "./plugins.js";
-import { contourLabel, contourOnline, isRemote, looksRemoteKey, nodeExec, nodeIdOf, nodeStateForContour, orderContourNames } from "../nodes.js";
+import { contourLabel, contourOnline, isRemote, looksRemoteKey, nodeExec, nodeIdOf, nodeStateForContour, orderContourNames, useNodeTick } from "../nodes.js";
 
 // sessionChips reports that the sessions tab has no chips.
 export function sessionChips() {
@@ -43,6 +43,7 @@ export function Sessions(props) {
 }
 
 function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount, onContour, onPlugins }) {
+    useNodeTick();
     const [project, setProject] = useState(null);
     useAnswers();
 
@@ -75,12 +76,25 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
         if (onWanted) onWanted();
     }, [want, onWanted, pick]);
 
-    const layer = Boolean(project) || past || Boolean(chat) || Boolean(localPlugins);
+    // The open conversation follows its session: to a new name when it is
+    // renamed, to a new conversation when it is restarted.
+    const chatLive = chat ? liveOf((snapshot && snapshot.sessions) || [], chat) : null;
+    const missingRemote = Boolean(chat && looksRemoteKey(chat.name) && !nodesLoading && !isRemote(chat.name) && !chatLive);
+    useEffect(() => {
+        if (missingRemote) setChat(null);
+    }, [missingRemote]);
+    useEffect(() => {
+        if (!chat || missingRemote) return;
+        const next = follow((snapshot && snapshot.sessions) || [], chat);
+        if (next !== chat) setChat(next);
+    }, [chat, missingRemote, snapshot]);
+
+    const layer = Boolean(project) || past || Boolean(chat && !missingRemote) || Boolean(localPlugins);
     useEffect(() => {
         if (onLayer) onLayer(layer);
     }, [layer, onLayer]);
 
-    const showingList = !chat && !settings && !tasks && !project && !past && !error && !localPlugins;
+    const showingList = !(chat && !missingRemote) && !settings && !tasks && !project && !past && !error && !localPlugins;
     const isRemotePage = isRemote(profile);
     const activeRemoteState = isRemotePage ? nodeStateForContour(profile, profiles.find((p) => p.profile === profile) || null, snapshot) : null;
     useEffect(() => {
@@ -90,9 +104,9 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
     }, [showingList, isRemotePage, contour, profile, onContour]);
 
     useLayoutEffect(() => {
-        if (onChat) onChat(Boolean(chat));
+        if (onChat) onChat(Boolean(chat && !missingRemote));
         return () => { if (onChat) onChat(false); };
-    }, [Boolean(chat), onChat]);
+    }, [Boolean(chat && !missingRemote), onChat]);
 
     const { prefs, kind: prefsKind } = useSessionPrefs();
     // The ask waits for the settings: its size depends on them.
@@ -105,16 +119,7 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
     const recentOf = (name) => spoken(rowsOf((profiles.find((p) => p.profile === name) || {}).id, name));
     const recent = recentOf(profile);
 
-    // The open conversation follows its session: to a new name when it is
-    // renamed, to a new conversation when it is restarted.
-    const chatLive = chat ? liveOf((snapshot && snapshot.sessions) || [], chat) : null;
-    useEffect(() => {
-        if (!chat) return;
-        const next = follow((snapshot && snapshot.sessions) || [], chat);
-        if (next !== chat) setChat(next);
-    }, [chat, snapshot]);
-
-    if (chat) {
+    if (chat && !missingRemote) {
         if (looksRemoteKey(chat.name) && nodesLoading) {
             return html`<p class="hint">Connecting…</p>`;
         }

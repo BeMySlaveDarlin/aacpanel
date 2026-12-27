@@ -209,7 +209,9 @@ func (s *Server) peerProxyHandler(spec peerProxySpec) http.HandlerFunc {
 				return
 			}
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), peerStateTimeout)
-			_, _ = s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeOffline, cleanErr)
+			if updated, serr := s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeOffline, cleanErr); serr == nil {
+				s.maybeNotifyNodeDown(saveCtx, updated)
+			}
 			cancel()
 			s.nodeStreams.revoke(node.ID)
 			writeProxyJSON(w, http.StatusServiceUnavailable, map[string]any{
@@ -224,7 +226,9 @@ func (s *Server) peerProxyHandler(spec peerProxySpec) http.HandlerFunc {
 
 		if resp.StatusCode == http.StatusUnauthorized {
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), peerStateTimeout)
-			_, _ = s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeRevoked, errPeerKeyRevoked.Error())
+			if updated, serr := s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeRevoked, errPeerKeyRevoked.Error()); serr == nil {
+				s.maybeNotifyNodeDown(saveCtx, updated)
+			}
 			cancel()
 			s.nodeStreams.revoke(node.ID)
 			writeProxyJSON(w, http.StatusBadGateway, map[string]any{
@@ -411,7 +415,9 @@ func (s *Server) relayPeerBuffered(w http.ResponseWriter, r *http.Request, node 
 		if timedOut.Load() {
 			const msg = "remote response body timed out"
 			saveCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), peerStateTimeout)
-			_, _ = s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeOffline, msg)
+			if updated, serr := s.db.SetPeerNodeState(saveCtx, node.ID, store.PeerNodeOffline, msg); serr == nil {
+				s.maybeNotifyNodeDown(saveCtx, updated)
+			}
 			cancel()
 			s.nodeStreams.revoke(node.ID)
 			writeProxyJSON(w, http.StatusServiceUnavailable, map[string]any{

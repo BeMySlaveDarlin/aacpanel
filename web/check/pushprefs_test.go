@@ -66,15 +66,21 @@ type prefsShot struct {
 	StackPicked      []string `json:"stackPicked"`
 	StackChipsPicked []string `json:"stackChipsPicked"`
 
-	LimitOff    []string `json:"limitOff"`
-	LimitChips  []string `json:"limitChips"`
-	LimitKind   []string `json:"limitKind"`
-	CodexKind   []string `json:"codexKind"`
-	AgyKind     []string `json:"agyKind"`
-	ReleaseKind []string `json:"releaseKind"`
-	RebootKind  []string `json:"rebootKind"`
-	AccountKind []string `json:"accountKind"`
-	IdleAfter   []string `json:"idleAfter"`
+	LimitOff           []string `json:"limitOff"`
+	LimitChips         []string `json:"limitChips"`
+	LimitKind          []string `json:"limitKind"`
+	CodexKind          []string `json:"codexKind"`
+	AgyKind            []string `json:"agyKind"`
+	ReleaseKind        []string `json:"releaseKind"`
+	RebootKind         []string `json:"rebootKind"`
+	AccountKind        []string `json:"accountKind"`
+	NodeKind           []string `json:"nodeKind"`
+	RemoteSessionChips []string `json:"remoteSessionChips"`
+	RemoteLimitChips   []string `json:"remoteLimitChips"`
+	RemoteSessionOff   []string `json:"remoteSessionOff"`
+	RemoteLimitOff     []string `json:"remoteLimitOff"`
+	RemoteStackChips   []string `json:"remoteStackChips"`
+	IdleAfter          []string `json:"idleAfter"`
 
 	Rules         []prefsRow `json:"rules"`
 	ScrimCovers   bool       `json:"scrimCovers"`
@@ -192,6 +198,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		{Title: "Sessions after a host reboot", Sub: "one report after automatic recovery", Role: "switch", On: "true"},
 		{Title: "The home of an account drifted apart", Sub: "what came back into shared, and a copy kept aside", Role: "switch", On: "true"},
 		{Title: "Plugin events", Sub: "each event is also chosen in the plugin's settings", Role: "switch", On: "true"},
+		{Title: "Machine out of reach", Sub: "unreachable for 3 min, revoked key, and back", Role: "switch", On: "true"},
 		{Title: "The panel went blind", Sub: "otherwise a failure passes in silence", Role: "switch", On: "true", Disabled: true, Lock: "always"},
 	}
 	if !got.ClaimKind || !got.ClaimBack {
@@ -282,6 +289,18 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 	}
 	if !slices.Contains(got.AccountKind, "account") {
 		t.Errorf("turning the drift of the homes of accounts off sent off %v", got.AccountKind)
+	}
+	if !slices.Contains(got.NodeKind, "node") {
+		t.Errorf("turning unreachable machines off sent off %v", got.NodeKind)
+	}
+	if !slices.Contains(got.RemoteSessionChips, "mini · personal") || !slices.Contains(got.RemoteLimitChips, "mini · personal") {
+		t.Errorf("remote contour chip missing: sessions=%v limits=%v", got.RemoteSessionChips, got.RemoteLimitChips)
+	}
+	if !slices.Contains(got.RemoteSessionOff, "2~contour:1") || !slices.Contains(got.RemoteLimitOff, "2~contour:1") {
+		t.Errorf("muting remote contour sent sessions=%v limits=%v, want 2~contour:1", got.RemoteSessionOff, got.RemoteLimitOff)
+	}
+	if !slices.Contains(got.RemoteStackChips, "mini · shop (off)") {
+		t.Errorf("muted remote stack chip missing machine name: %v", got.RemoteStackChips)
 	}
 
 	if !got.ScrimCovers {

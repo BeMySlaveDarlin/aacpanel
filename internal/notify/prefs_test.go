@@ -24,7 +24,7 @@ func TestTheKindOfAPushIsReadOffItsKey(t *testing.T) {
 		"done:4d89:1": KindDone, "gone:4d89": KindGone, "stack:shop": KindStack, "container:shop-php": KindContainer,
 		"health:shop-php": KindContainer, "alert:152": KindRule, "probe:3": KindProbe,
 		"limit:5h:globex:1790": KindLimit, "codex:personal:0.163.0": KindCodex, "blind:agent": KindBlind,
-		"release:v1.3.0": KindRelease, "plugin:gh_acme:1": KindPlugin, "test": "", "push:1": "",
+		"release:v1.3.0": KindRelease, "plugin:gh_acme:1": KindPlugin, "node:2": KindNode, "test": "", "push:1": "",
 	} {
 		if got := kindOf(key); got != want {
 			t.Errorf("%q is a %q push, want %q", key, got, want)
@@ -320,5 +320,52 @@ func TestMergedLimitIsSilentOnlyWhenAllContoursAreMuted(t *testing.T) {
 	unkeyed := msg("limit:codex:7d:abc:100", Source{Contours: []string{"", acme}})
 	if !(Prefs{Limits: []string{acme}}).Allows(unkeyed) {
 		t.Error("muting keyed contours alone must not silence an unkeyed contour in the same sign-in")
+	}
+}
+
+func TestNodeKindAndRemoteQuietAndDropPrefix(t *testing.T) {
+	if !ValidKind(KindNode) || ValidKind("") || ValidKind(KindBack) || ValidKind("bogus") {
+		t.Fatal("ValidKind misclassified notification kinds")
+	}
+	nodeMsg := msg("node:2", Source{})
+	if nodeMsg.Kind != KindNode || !(Prefs{}).Allows(nodeMsg) {
+		t.Fatal("node push is not heard by default")
+	}
+	if (Prefs{Off: []string{KindNode}}).Clean().Allows(nodeMsg) {
+		t.Fatal("muting node did not hold back node push")
+	}
+	if q := quietOf(KindNode, Source{}); q == nil || q.What != "off" || q.Key != KindNode {
+		t.Fatalf("node quiet button = %+v", q)
+	}
+	doneQ := quietOf(KindDone, Source{Contour: "2~contour:1", Name: "mini · personal"})
+	wantDone := &Quiet{What: "sessions", Key: "2~contour:1", Label: "Quiet: mini · personal"}
+	if !reflect.DeepEqual(doneQ, wantDone) {
+		t.Fatalf("remote done quiet button = %+v, want %+v", doneQ, wantDone)
+	}
+	stackQ := quietOf(KindStack, Source{Stack: "2~shop", Name: "mini · shop"})
+	if stackQ == nil || stackQ.Key != "2~shop" || stackQ.Label != "Quiet: mini · shop" {
+		t.Fatalf("remote stack quiet button = %+v", stackQ)
+	}
+	p := Prefs{
+		Sessions: []string{"2~contour:1", "3~contour:1", "contour:1", "/srv/proj"},
+		Limits:   []string{"2~contour:1", "contour:1"},
+		Stacks:   []string{"2~shop", "shop"},
+	}
+	cleaned, changed := p.DropPrefix("2~")
+	if !changed {
+		t.Fatal("DropPrefix reported no change")
+	}
+	want := Prefs{
+		Off:      []string{},
+		Rules:    []int64{},
+		Sessions: []string{"/srv/proj", "3~contour:1", "contour:1"},
+		Limits:   []string{"contour:1"},
+		Stacks:   []string{"shop"},
+	}
+	if !reflect.DeepEqual(cleaned, want) {
+		t.Fatalf("DropPrefix = %+v, want %+v", cleaned, want)
+	}
+	if _, changed := cleaned.DropPrefix("2~"); changed {
+		t.Fatal("second DropPrefix reported change")
 	}
 }

@@ -12,6 +12,7 @@ import { useToast } from "../ui/toasts.js";
 import { useAction } from "../actions/gate.js";
 import { usePush } from "../push.js";
 import { load, save } from "../data/pushprefs.js";
+import { parseKey, remoteContours, useNodeTick } from "../nodes.js";
 
 // The rule that a whole stack is down never pushes: the stack pushes the same
 // fall itself, a quarter of an hour sooner.
@@ -246,8 +247,14 @@ export function turnCheckCopy(sources) {
 // service with the choice: the contours of the map with their projects, the
 // stacks the panel sees, the rules and the probes.
 function Choice({ prefs, sources, change }) {
+    useNodeTick();
     const [picking, setPicking] = useState("");
-    const contours = sources.contours || [];
+    const localContours = sources.contours || [];
+    const seenKeys = new Set(localContours.map((c) => c.key));
+    const contours = [
+        ...localContours,
+        ...remoteContours().filter((c) => !seenKeys.has(c.key)),
+    ];
     const rules = sources.rules || [];
     const probes = sources.probes || [];
     const turnCheck = turnCheckCopy(sources);
@@ -307,7 +314,7 @@ function Choice({ prefs, sources, change }) {
                             word="not from"
                             what="stacks"
                             idle=${!heard("stack") && !heard("container")}
-                            chips=${prefs.stacks.map((s) => ({ key: s, name: s, on: false }))}
+                            chips=${prefs.stacks.map((s) => ({ key: s, name: remoteChipLabel(s), on: false }))}
                             onFlip=${listed("stacks")}
                             add="+ stack"
                             onAdd=${() => setPicking("stack")}
@@ -331,7 +338,7 @@ function Choice({ prefs, sources, change }) {
                             word="from"
                             what="limits"
                             idle=${!heard("limit")}
-                            chips=${contours.map((c) => ({ key: c.key, name: c.name, on: !prefs.limits.includes(c.key) }))}
+                            chips=${limitChips(prefs.limits, contours)}
                             onFlip=${listed("limits")}
                         />
                         <${Kind} title="Codex updated itself" sub="past the release its protocol was checked against"
@@ -345,6 +352,8 @@ function Choice({ prefs, sources, change }) {
                         <${Kind} title="The home of an account drifted apart" sub="what came back into shared, and a copy kept aside"
                                  on=${heard("account")} onFlip=${kind("account")} />
                         <${Kind} title="Plugin events" sub="each event is also chosen in the plugin's settings" on=${heard("plugin")} onFlip=${kind("plugin")} />
+                        <${Kind} title="Machine out of reach" sub="unreachable for 3 min, revoked key, and back"
+                                 on=${heard("node")} onFlip=${kind("node")} />
                         <${Always} title="The panel went blind" sub="otherwise a failure passes in silence" />
                     </section>
                 </div>
@@ -362,6 +371,15 @@ function Choice({ prefs, sources, change }) {
     `;
 }
 
+// remoteChipLabel names a muted remote key with its machine name when the
+// node is known, even before its contours load.
+function remoteChipLabel(key) {
+    const parsed = parseKey(key);
+    if (!parsed) return tail(key);
+    const machine = (parsed.node && parsed.node.name) || `machine ${parsed.nodeId}`;
+    return `${machine} · ${parsed.local}`;
+}
+
 // sessionChips are the places a session is heard from: every contour of the
 // map, heard or not, and every directory that is not heard — a project picked
 // here, or a place a push was quieted from.
@@ -370,7 +388,15 @@ function sessionChips(off, contours) {
     const projects = new Map(contours.flatMap((c) => (c.projects || []).map((p) => [p.path, p.name])));
     return [
         ...contours.map((c) => ({ key: c.key, name: c.name, on: !off.includes(c.key) })),
-        ...off.filter((key) => !keys.has(key)).map((key) => ({ key, name: projects.get(key) || tail(key), on: false })),
+        ...off.filter((key) => !keys.has(key)).map((key) => ({ key, name: projects.get(key) || remoteChipLabel(key), on: false })),
+    ];
+}
+
+function limitChips(off, contours) {
+    const keys = new Map(contours.map((c) => [c.key, c.name]));
+    return [
+        ...contours.map((c) => ({ key: c.key, name: c.name, on: !off.includes(c.key) })),
+        ...off.filter((key) => !keys.has(key)).map((key) => ({ key, name: remoteChipLabel(key), on: false })),
     ];
 }
 

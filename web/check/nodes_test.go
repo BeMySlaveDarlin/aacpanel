@@ -935,6 +935,8 @@ func TestConnectedPanelsSettings(t *testing.T) {
 		LeakedRawGo            bool           `json:"leakedRawGo"`
 		ConnectSecretClean     bool           `json:"connectSecretClean"`
 		TabsAfterConnect       []string       `json:"tabsAfterConnect"`
+		OlderPushNotice        string         `json:"olderPushNotice"`
+		AfterCheckCard         string         `json:"afterCheckCard"`
 		RotateSecretClean      bool           `json:"rotateSecretClean"`
 		IssuedWarning          string         `json:"issuedWarning"`
 		ShownKey               string         `json:"shownKey"`
@@ -959,6 +961,9 @@ func TestConnectedPanelsSettings(t *testing.T) {
 	}
 	if strings.Join(got.TabsAfterConnect, ",") != "personal,mini" || len(got.TabsAfterDisconnect) != 0 {
 		t.Fatalf("session list did not update live: connect=%v disconnect=%v", got.TabsAfterConnect, got.TabsAfterDisconnect)
+	}
+	if !strings.Contains(got.OlderPushNotice, "Its panel is older and sends no pushes. Update it.") || strings.Contains(got.AfterCheckCard, "older and sends no pushes") {
+		t.Fatalf("older node push notice wrong: before=%q after=%q", got.OlderPushNotice, got.AfterCheckCard)
 	}
 	if !strings.Contains(got.IssuedWarning, "Whoever has this key can run any command as the agents of this machine.") || got.ShownKey != "secret-issued-key-777" {
 		t.Fatalf("issued key notice wrong: %+v", got)
@@ -1430,5 +1435,137 @@ process.stdout.write(JSON.stringify({ first, second, third, noMs, settledSame, s
 	}
 	if got.SettledSame || !got.SettledNew {
 		t.Fatalf("prepare settled check wrong: same=%v new=%v", got.SettledSame, got.SettledNew)
+	}
+}
+
+func TestRemoteContoursAndViewingClear(t *testing.T) {
+	script := `
+const node = { id: 2, name: "mini", address: "https://mini.example", status: "online" };
+const snap = N.adaptSnapshot(node, {
+    at: 100,
+    profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+    sessions: [{ session: "pic", contour: 1, profile: "personal" }],
+});
+const contours = N.remoteContours(new Map([[2, { node, status: "online", snapshot: snap }]]), [node]);
+process.stdout.write(JSON.stringify(contours));
+`
+	var contours []map[string]any
+	if err := json.Unmarshal(runNodesScript(t, script, nil), &contours); err != nil {
+		t.Fatal(err)
+	}
+	if len(contours) != 1 || contours[0]["key"] != "2~contour:1" || contours[0]["name"] != "mini · personal" {
+		t.Fatalf("remoteContours = %+v", contours)
+	}
+
+	hookScript := `
+globalThis.document = { visibilityState: "visible", addEventListener: () => {}, removeEventListener: () => {} };
+globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
+const hostCalls = [];
+globalThis.fetch = async (url) => {
+    const u = String(url);
+    if (u === "/api/nodes") {
+        return { ok: true, status: 200, headers: new Headers(), json: async () => ({ nodes: [{ id: 2, name: "mini", status: "online" }] }) };
+    }
+    hostCalls.push(u);
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({ at: 10, sessions: [] }) };
+};
+const flush = () => new Promise((r) => setTimeout(r, 15));
+const hook = __render(() => N.useNodes());
+await flush();
+__render(() => N.useViewing("2~pic"));
+hook.pollNode(2);
+await flush();
+__unmount();
+const viewHook = __render(() => N.useNodes());
+await flush();
+__render(() => N.useViewing("2~pic"));
+viewHook.pollNode(2);
+await flush();
+__render(() => N.useViewing(""));
+viewHook.pollNode(2);
+await flush();
+viewHook.pollNode(2);
+await flush();
+__unmount();
+process.stdout.write(JSON.stringify(hostCalls));
+`
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not found")
+	}
+	root, err := webbuild.FindRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias, err := webbuild.Aliases(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shim := `
+let slots = [];
+let cursor = 0;
+let queue = [];
+let cleanups = [];
+export function __render(fn) {
+    cursor = 0; queue = [];
+    const out = fn();
+    const run = queue; queue = [];
+    for (const eff of run) { const clean = eff(); if (typeof clean === "function") cleanups.push(clean); }
+    return out;
+}
+export function __unmount() { for (const c of cleanups) c(); cleanups = []; slots = []; }
+export function useState(init) {
+    const i = cursor++;
+    if (!(i in slots)) slots[i] = { value: typeof init === "function" ? init() : init };
+    const slot = slots[i];
+    return [slot.value, (next) => { slot.value = typeof next === "function" ? next(slot.value) : next; }];
+}
+export function useRef(init) { const i = cursor++; if (!(i in slots)) slots[i] = { current: init }; return slots[i]; }
+export function useEffect(fn, deps) {
+    const i = cursor++;
+    const prev = slots[i];
+    const same = prev && prev.deps && deps && deps.length === prev.deps.length && deps.every((d, k) => d === prev.deps[k]);
+    slots[i] = { deps };
+    if (!same) queue.push(fn);
+}
+`
+	shimPath := filepath.Join(dir, "hooks.mjs")
+	_ = os.WriteFile(shimPath, []byte(shim), 0o600)
+	alias["preact/hooks"] = shimPath
+	nodesEntry, _ := filepath.Abs(filepath.Join(webDir, "src", "nodes.js"))
+	viewingEntry, _ := filepath.Abs(filepath.Join(webDir, "src", "viewing.js"))
+	seam := filepath.Join(dir, "entry.mjs")
+	_ = os.WriteFile(seam, []byte("export * from "+jsString(nodesEntry)+";\nexport { useViewing } from "+jsString(viewingEntry)+";\n"), 0o600)
+	built := esbuild.Build(esbuild.BuildOptions{
+		EntryPoints: []string{seam}, Bundle: true, Format: esbuild.FormatESModule,
+		Platform: esbuild.PlatformNeutral, Alias: alias, External: []string{shimPath}, Write: false,
+	})
+	if len(built.Errors) > 0 {
+		t.Fatalf("bundle failed: %v", built.Errors[0].Text)
+	}
+	bundle := filepath.Join(dir, "view.mjs")
+	_ = os.WriteFile(bundle, built.OutputFiles[0].Contents, 0o600)
+	full := "import * as N from " + jsString("file://"+bundle) + ";\nimport { __render, __unmount } from " + jsString("file://"+shimPath) + ";\n" + hookScript
+	out, err := exec.Command(nodeBin, "--input-type=module", "-e", full).Output()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			t.Fatalf("node: %v\n%s", err, ee.Stderr)
+		}
+		t.Fatalf("node: %v", err)
+	}
+	var calls []string
+	if err := json.Unmarshal(out, &calls); err != nil {
+		t.Fatal(err)
+	}
+	// First hook polls without viewing; second hook marks viewing, sends ?viewing= once on close, then omits it.
+	if len(calls) < 5 {
+		t.Fatalf("unexpected host calls: %v", calls)
+	}
+	tail := calls[len(calls)-4:]
+	wantTail := []string{"/api/n/2/host?viewing=pic", "/api/n/2/host?viewing=", "/api/n/2/host"}
+	gotTail := tail[len(tail)-3:]
+	if strings.Join(gotTail, "|") != strings.Join(wantTail, "|") || calls[0] != "/api/n/2/host" {
+		t.Fatalf("viewing query sequence wrong: all=%v want first=/api/n/2/host tail=%v", calls, wantTail)
 	}
 }

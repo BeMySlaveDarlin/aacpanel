@@ -29,6 +29,7 @@ const (
 	KindAccount   = "account"
 	KindBlind     = "blind"
 	KindPlugin    = "plugin"
+	KindNode      = "node"
 	// KindBack is not a kind of event but the recovery of a container or a
 	// stack: the person turns it off apart from the fall.
 	KindBack = "back"
@@ -56,6 +57,22 @@ var keyKinds = []struct{ prefix, kind string }{
 	{"account:", KindAccount},
 	{"blind:", KindBlind},
 	{"plugin:", KindPlugin},
+	{"node:", KindNode},
+}
+
+// KindOf returns the kind read off an event key, or empty for panel-local words.
+func KindOf(key string) string { return kindOf(key) }
+
+// ValidKind reports whether kind is a known notification message kind.
+func ValidKind(kind string) bool {
+	switch kind {
+	case KindCall, KindRequest, KindClaim, KindAsk, KindWait, KindBrief,
+		KindDone, KindGone, KindStack, KindContainer, KindRule, KindProbe,
+		KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount,
+		KindBlind, KindPlugin, KindNode:
+		return true
+	}
+	return false
 }
 
 // kindOf is the kind of the event a key belongs to, or nothing for the
@@ -73,7 +90,7 @@ func kindOf(key string) string {
 // fetch the person and a blind panel is a failure that would pass in silence:
 // neither is on the list, so neither is ever held back.
 var kindsOff = []string{KindClaim, KindAsk, KindWait, KindBrief, KindDone, KindGone, KindStack, KindContainer,
-	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount, KindPlugin}
+	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount, KindPlugin, KindNode}
 
 // KindsOff returns every notification kind that can be muted in Prefs.Off.
 func KindsOff() []string { return slices.Clone(kindsOff) }
@@ -242,15 +259,18 @@ func quietOf(kind string, s Source) *Quiet {
 	name := s.Name
 	switch kind {
 	case KindDone, KindGone:
-		if s.Place == "" {
-			return nil
+		if s.Place != "" {
+			return &Quiet{What: "sessions", Key: s.Place, Label: "Quiet: " + orKey(name, baseName(s.Place))}
 		}
-		return &Quiet{What: "sessions", Key: s.Place, Label: "Quiet: " + orKey(name, baseName(s.Place))}
+		if s.Contour != "" {
+			return &Quiet{What: "sessions", Key: s.Contour, Label: "Quiet: " + orKey(name, baseName(s.Contour))}
+		}
+		return nil
 	case KindStack, KindContainer:
 		if s.Stack == "" {
 			return nil
 		}
-		return &Quiet{What: "stacks", Key: s.Stack, Label: "Quiet: " + s.Stack}
+		return &Quiet{What: "stacks", Key: s.Stack, Label: "Quiet: " + orKey(name, s.Stack)}
 	case KindRule:
 		if s.Rule == 0 {
 			return nil
@@ -270,6 +290,8 @@ func quietOf(kind string, s Source) *Quiet {
 		return &Quiet{What: "off", Key: KindAccount, Label: "Quiet: homes of accounts"}
 	case KindPlugin:
 		return &Quiet{What: "off", Key: KindPlugin, Label: "Quiet: plugins"}
+	case KindNode:
+		return &Quiet{What: "off", Key: KindNode, Label: "Quiet: unreachable machines"}
 	case KindLimit:
 		if s.Contour == "" {
 			return nil
@@ -277,6 +299,33 @@ func quietOf(kind string, s Source) *Quiet {
 		return &Quiet{What: "limits", Key: s.Contour, Label: "Quiet: " + orKey(name, baseName(s.Contour))}
 	}
 	return nil
+}
+
+// DropPrefix removes every muted session, limit, or stack entry starting with
+// prefix so deleting a connected node clears its keys from device choices.
+func (p Prefs) DropPrefix(prefix string) (Prefs, bool) {
+	if prefix == "" {
+		return p, false
+	}
+	changed := false
+	filter := func(in []string) []string {
+		out := make([]string, 0, len(in))
+		for _, v := range in {
+			if strings.HasPrefix(v, prefix) {
+				changed = true
+				continue
+			}
+			out = append(out, v)
+		}
+		return out
+	}
+	p.Sessions = filter(p.Sessions)
+	p.Limits = filter(p.Limits)
+	p.Stacks = filter(p.Stacks)
+	if !changed {
+		return p, false
+	}
+	return p.Clean(), true
 }
 
 func orKey(name, key string) string {

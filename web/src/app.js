@@ -245,16 +245,20 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
     const cluster = useNodes({ onUnauthorized: toLogin });
     const sessionsSnapshot = useMemo(() => mergeSnapshots(snapshot, cluster.states), [snapshot, cluster.states]);
 
-    // A feed opening is told to the host at once: it is what clears the
-    // mark of a call on every device.
+    // A feed opening, switching, or closing is told to the relevant hosts at
+    // once: it clears calls and updates view marks without waiting for a tick.
     useEffect(() => {
-        tellViewing(() => {
-            const remote = parseKey(viewing());
-            if (remote) cluster.pollNode(remote.nodeId);
-            else refresh();
+        tellViewing((next, prev) => {
+            const remoteNext = parseKey(next);
+            const remotePrev = parseKey(prev);
+            if (remotePrev && (!remoteNext || remoteNext.nodeId !== remotePrev.nodeId)) {
+                cluster.pollNode(remotePrev.nodeId);
+            }
+            if (remoteNext) cluster.pollNode(remoteNext.nodeId);
+            load({ withTree: false });
         });
         return () => tellViewing(null);
-    }, [refresh, cluster.pollNode]);
+    }, [load, cluster.pollNode]);
 
     useEffect(() => {
         refresh();

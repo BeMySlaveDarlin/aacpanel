@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -59,19 +60,22 @@ type PeerNode struct {
 	Status       string               `json:"status"`
 	LastSeen     *time.Time           `json:"lastSeen"`
 	LastError    string               `json:"lastError"`
+	EventCursor  *int64               `json:"-"`
+	OfflineSince *time.Time           `json:"-"`
+	OfflineTold  bool                 `json:"-"`
 	CreatedAt    time.Time            `json:"createdAt"`
 	UpdatedAt    time.Time            `json:"updatedAt"`
 }
 
 const peerNodeColumns = `id, name, address, peer_key, panel_id::text, protocol, scope, build,
-	capabilities, status, last_seen, last_error, created_at, updated_at`
+	capabilities, status, last_seen, last_error, event_cursor, offline_since, offline_told, created_at, updated_at`
 
 func scanPeerNode(row pgx.Row) (PeerNode, error) {
 	var n PeerNode
 	var capsRaw []byte
 	if err := row.Scan(
 		&n.ID, &n.Name, &n.Address, &n.Key, &n.PanelID, &n.Protocol, &n.Scope, &n.Build,
-		&capsRaw, &n.Status, &n.LastSeen, &n.LastError, &n.CreatedAt, &n.UpdatedAt,
+		&capsRaw, &n.Status, &n.LastSeen, &n.LastError, &n.EventCursor, &n.OfflineSince, &n.OfflineTold, &n.CreatedAt, &n.UpdatedAt,
 	); err != nil {
 		return PeerNode{}, err
 	}
@@ -218,7 +222,11 @@ func (s *Store) UpdatePeerNode(ctx context.Context, in PeerNode) (out PeerNode, 
 		UPDATE peer_nodes
 		   SET name = $2, address = $3, peer_key = $4, protocol = $5, scope = $6,
 		       build = $7, capabilities = $8, status = $9, last_seen = $10,
-		       last_error = $11, updated_at = now()
+		       last_error = $11,
+		       event_cursor = CASE WHEN address <> $3 THEN NULL ELSE event_cursor END,
+		       offline_since = CASE WHEN $9 = 'online' THEN NULL ELSE offline_since END,
+		       offline_told = CASE WHEN $9 = 'online' THEN false ELSE offline_told END,
+		       updated_at = now()
 		 WHERE id = $1
 		RETURNING `+peerNodeColumns,
 		in.ID, name, in.Address, in.Key, in.Protocol, in.Scope, in.Build,
@@ -234,32 +242,53 @@ func (s *Store) UpdatePeerNode(ctx context.Context, in PeerNode) (out PeerNode, 
 
 // UpdatePeerNodeOnline marks a node online after a successful hello check.
 func (s *Store) UpdatePeerNodeOnline(ctx context.Context, id int64, protocol int, scope, build string, caps PeerNodeCapabilities) (out PeerNode, err error) {
+	n, _, err := s.MarkPeerNodeOnline(ctx, id, protocol, scope, build, caps)
+	return n, err
+}
+
+// MarkPeerNodeOnline marks a node online, clears offline tracking, and reports
+// whether an outage notification had been sent for this outage.
+func (s *Store) MarkPeerNodeOnline(ctx context.Context, id int64, protocol int, scope, build string, caps PeerNodeCapabilities) (out PeerNode, wasOfflineTold bool, err error) {
 	defer func() { err = Unavailable(err) }()
 	capsRaw, err := json.Marshal(caps.normalized())
 	if err != nil {
-		return PeerNode{}, err
+		return PeerNode{}, false, err
 	}
 	pool, err := s.Pool()
 	if err != nil {
-		return PeerNode{}, err
+		return PeerNode{}, false, err
 	}
-	n, err := scanPeerNode(pool.QueryRow(ctx, `
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return PeerNode{}, false, fmt.Errorf("marking peer node %d online: %w", id, err)
+	}
+	defer tx.Rollback(context.Background())
+
+	if err := tx.QueryRow(ctx, `SELECT offline_told FROM peer_nodes WHERE id = $1 FOR UPDATE`, id).Scan(&wasOfflineTold); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return PeerNode{}, false, ErrNotFound
+		}
+		return PeerNode{}, false, fmt.Errorf("marking peer node %d online: %w", id, err)
+	}
+	n, err := scanPeerNode(tx.QueryRow(ctx, `
 		UPDATE peer_nodes
 		   SET protocol = $2, scope = $3, build = $4, capabilities = $5,
-		       status = $6, last_seen = now(), last_error = '', updated_at = now()
+		       status = $6, last_seen = now(), last_error = '',
+		       offline_since = NULL, offline_told = false, updated_at = now()
 		 WHERE id = $1
 		RETURNING `+peerNodeColumns,
 		id, protocol, scope, build, capsRaw, PeerNodeOnline))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return PeerNode{}, ErrNotFound
-	}
 	if err != nil {
-		return PeerNode{}, fmt.Errorf("marking peer node %d online: %w", id, err)
+		return PeerNode{}, false, fmt.Errorf("marking peer node %d online: %w", id, err)
 	}
-	return n, nil
+	if err := tx.Commit(ctx); err != nil {
+		return PeerNode{}, false, fmt.Errorf("marking peer node %d online: %w", id, err)
+	}
+	return n, wasOfflineTold, nil
 }
 
-// SetPeerNodeState records offline or revoked status while preserving last_seen.
+// SetPeerNodeState records offline or revoked status while preserving last_seen
+// and the timestamp when the outage started.
 func (s *Store) SetPeerNodeState(ctx context.Context, id int64, status, lastError string) (out PeerNode, err error) {
 	defer func() { err = Unavailable(err) }()
 	if status != PeerNodeOffline && status != PeerNodeRevoked {
@@ -271,7 +300,9 @@ func (s *Store) SetPeerNodeState(ctx context.Context, id int64, status, lastErro
 	}
 	n, err := scanPeerNode(pool.QueryRow(ctx, `
 		UPDATE peer_nodes
-		   SET status = $2, last_error = $3, updated_at = now()
+		   SET status = $2, last_error = $3,
+		       offline_since = COALESCE(offline_since, now()),
+		       updated_at = now()
 		 WHERE id = $1
 		RETURNING `+peerNodeColumns,
 		id, status, lastError))
@@ -284,19 +315,66 @@ func (s *Store) SetPeerNodeState(ctx context.Context, id int64, status, lastErro
 	return n, nil
 }
 
-// DeletePeerNode removes a configured connected panel.
+// ClaimPeerNodeOfflineTold atomically marks the current outage as announced so
+// concurrent workers or restarts never emit a second push for the same outage.
+func (s *Store) ClaimPeerNodeOfflineTold(ctx context.Context, id int64) (claimed bool, err error) {
+	defer func() { err = Unavailable(err) }()
+	pool, err := s.Pool()
+	if err != nil {
+		return false, err
+	}
+	var got int64
+	err = pool.QueryRow(ctx, `
+		UPDATE peer_nodes
+		   SET offline_told = true, updated_at = now()
+		 WHERE id = $1 AND status IN ('offline', 'revoked') AND offline_told = false
+		RETURNING id`, id).Scan(&got)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("claiming peer node %d offline notification: %w", id, err)
+	}
+	return true, nil
+}
+
+// SetPeerNodeEventCursor saves the last processed outbox event id for a node.
+func (s *Store) SetPeerNodeEventCursor(ctx context.Context, id, cursor int64) (err error) {
+	defer func() { err = Unavailable(err) }()
+	pool, err := s.Pool()
+	if err != nil {
+		return err
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE peer_nodes SET event_cursor = $2, updated_at = now() WHERE id = $1`, id, cursor); err != nil {
+		return fmt.Errorf("saving peer node %d event cursor: %w", id, err)
+	}
+	return nil
+}
+
+// DeletePeerNode removes a configured connected panel and purges its prefixed
+// keys from every device's push choices and the shared default row.
 func (s *Store) DeletePeerNode(ctx context.Context, id int64) (err error) {
 	defer func() { err = Unavailable(err) }()
 	pool, err := s.Pool()
 	if err != nil {
 		return err
 	}
-	tag, err := pool.Exec(ctx, `DELETE FROM peer_nodes WHERE id = $1`, id)
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("deleting peer node %d: %w", id, err)
+	}
+	defer tx.Rollback(context.Background())
+
+	tag, err := tx.Exec(ctx, `DELETE FROM peer_nodes WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("deleting peer node %d: %w", id, err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err := purgePushPrefsPrefixTx(ctx, tx, strconv.FormatInt(id, 10)+"~"); err != nil {
+		return fmt.Errorf("purging push choices for peer node %d: %w", id, err)
+	}
+	return tx.Commit(ctx)
 }

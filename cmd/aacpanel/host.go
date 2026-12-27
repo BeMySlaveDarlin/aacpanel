@@ -43,7 +43,7 @@ func (s *Server) noteViewing(r *http.Request) {
 }
 
 func (s *Server) notePeerViewing(r *http.Request) {
-	if s.db == nil {
+	if s.db == nil || !r.URL.Query().Has("viewing") {
 		return
 	}
 	key, ok := peerKeyFromContext(r.Context())

@@ -257,6 +257,8 @@ export function ConnectedPanels() {
         ${(nodes || []).map((node) => {
             const st = nodeStatus(node);
             const note = explainNodeStatusError(node.lastError);
+            const sendsPushes = Array.isArray(node.capabilities && node.capabilities.routes)
+                && node.capabilities.routes.includes("GET /peer/v1/events");
             return html`
                 <section class="card device peer-card" key=${node.id}>
                     ${renaming === node.id
@@ -290,6 +292,7 @@ export function ConnectedPanels() {
                     <div class="kv"><span class="k">address</span><span class="v">${node.address}</span></div>
                     <div class="kv"><span class="k">last contact</span><span class="v">${node.lastSeen ? ago(node.lastSeen) : "never"}</span></div>
                     <div class="kv"><span class="k">version</span><span class="v">${versionText(node)}</span></div>
+                    ${!sendsPushes && html`<p class="hint">Its panel is older and sends no pushes. Update it.</p>`}
                     ${note && html`<p class="hint warn">${note}</p>`}
 
                     ${replacing === node.id

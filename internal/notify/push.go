@@ -86,6 +86,9 @@ type Message struct {
 	Kind   string
 	Source Source
 	Back   bool
+	// Forwarded marks a notification received from a connected panel so it
+	// never enters this panel's own peer outbox.
+	Forwarded bool
 	// PluginDefaultOff marks a plugin event whose manifest and instance baseline
 	// is off, so a device receives it only when its own choice enables it.
 	PluginDefaultOff bool
@@ -174,15 +177,21 @@ type DevicePrefs interface {
 	PrefsForDevices(ctx context.Context, devices []int64) (map[int64]Prefs, error)
 }
 
+// Outbox records a local notification for connected main panels before
+// per-device filtering, so a node without push subscriptions still publishes.
+type Outbox func(Message)
+
 // Sender sends notifications.
 type Sender struct {
-	store   Store
-	contact string
-	client  *http.Client
-	queue   chan Message
-	views   Views
-	prefs   DevicePrefs
-	journal Journal
+	store    Store
+	contact  string
+	client   *http.Client
+	queue    chan Message
+	views    Views
+	prefs    DevicePrefs
+	journal  Journal
+	outbox   Outbox
+	outboxMu sync.Mutex
 
 	ready    chan struct{}
 	once     sync.Once
@@ -195,6 +204,9 @@ type Sender struct {
 
 // UsePrefs plugs in per-device push choices checked before each delivery.
 func (s *Sender) UsePrefs(p DevicePrefs) { s.prefs = p }
+
+// UseOutbox plugs in the peer event outbox hook invoked before delivery filtering.
+func (s *Sender) UseOutbox(fn Outbox) { s.outbox = fn }
 
 // UseHTTPClient sets the HTTP client used to post pushes.
 func (s *Sender) UseHTTPClient(c *http.Client) {
@@ -424,6 +436,13 @@ func (s *Sender) Send(m Message) {
 	case s.queue <- m:
 	default:
 		log.Printf("notify: the push queue is full, the notification was dropped: %s", m.Title)
+	}
+	// Enqueue local delivery first so slow outbox writes never stall it, and
+	// serialize outbox inserts so row ids match commit order.
+	if s.outbox != nil && !m.Forwarded && m.Tag != "test" {
+		s.outboxMu.Lock()
+		s.outbox(m)
+		s.outboxMu.Unlock()
 	}
 }
 

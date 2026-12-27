@@ -1281,9 +1281,17 @@ func TestPeerHostViewingClearsCalledAndMarksSeenPG(t *testing.T) {
 		t.Fatalf("call arriving while peer was viewing stayed marked: %q", got)
 	}
 
+	// A background poll without viewing preserves the peer view mark.
+	peerSeen, err = srv.db.SessionViews().WatchingPeer(ctx, "sentinel", time.Minute)
+	if err != nil || len(peerSeen) != 1 || peerSeen[0] != keyID {
+		t.Fatalf("poll without viewing cleared peer view: %v (%v)", peerSeen, err)
+	}
+
+	// An explicit empty viewing parameter clears the peer view mark.
+	poll("/peer/v1/host?viewing=")
 	peerSeen, err = srv.db.SessionViews().WatchingPeer(ctx, "sentinel", time.Minute)
 	if err != nil || len(peerSeen) != 0 {
-		t.Fatalf("poll without viewing did not clear peer view: %v (%v)", peerSeen, err)
+		t.Fatalf("poll with empty viewing did not clear peer view: %v (%v)", peerSeen, err)
 	}
 }
 

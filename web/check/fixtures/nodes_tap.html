@@ -1,0 +1,152 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<script>
+const now = Math.floor(Date.now() / 1000);
+const swListeners = [];
+const swMock = {
+    controller: null,
+    ready: Promise.resolve({ pushManager: { getSubscription: async () => null } }),
+    addEventListener: (type, fn) => { if (type === "message") swListeners.push(fn); },
+    removeEventListener: () => {},
+};
+Object.defineProperty(navigator, "serviceWorker", { value: swMock, configurable: true });
+const emitOpen = (url) => {
+    for (const fn of swListeners) fn({ data: { type: "OPEN", url } });
+};
+
+let releaseNodes = null;
+const nodesGate = new Promise((r) => { releaseNodes = r; });
+let nodesList = [
+    {
+        id: 2,
+        name: "mini",
+        address: "https://mini.example",
+        status: "online",
+        lastSeen: new Date().toISOString(),
+        capabilities: {
+            actions: ["session.send"],
+            routes: ["GET /peer/v1/host", "GET /peer/v1/chat", "GET /peer/v1/chat/stream", "GET /peer/v1/events"],
+        },
+    },
+];
+const chatCalls = [];
+
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    const json = (body, status = 200) => new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json", "X-Aacpanel": "p1" },
+    });
+    if (u.pathname === "/api/nodes") {
+        await nodesGate;
+        return json({ nodes: nodesList });
+    }
+    if (u.pathname === "/api/host") {
+        return json({
+            at: now,
+            hostName: "helios",
+            host: { agents: ["claude"] },
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [{ session: "local", sessionId: "l-1", status: "idle", transport: "stream", contour: 1, profile: "personal" }],
+            limits: { contours: [] },
+        });
+    }
+    if (u.pathname === "/api/n/2/host") {
+        return json({
+            at: now,
+            hostName: "mini-host",
+            agents: ["claude"],
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [{ session: "pic", sessionId: "r-pic", status: "idle", transport: "stream", contour: 1, profile: "personal" }],
+            limits: [],
+        });
+    }
+    if (u.pathname === "/api/chat" || u.pathname === "/api/n/2/chat") {
+        chatCalls.push(u.pathname + u.search);
+        return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    }
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ panel: "p1", here: "public", endpoints: [] });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: ["session.send"] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/term") return json({ available: false });
+    if (u.pathname.startsWith("/api/settings/sessions")) return json({ showClosed: false, listCards: 30 });
+    if (u.pathname.endsWith("/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    return new Response("", { status: 404 });
+};
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: null }));
+history.replaceState(null, "", "/app?session=2~pic");
+</script>
+<div id="root"></div>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import * as api from "/src/api.js";
+
+api.install();
+render(h(ToastHost, null, h(GateHost, null, h(App, {}))), document.getElementById("root"));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 10000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !fn()) await sleep(10);
+    return fn();
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+
+window.done = (async () => {
+    // 1. Cold start waits on /api/nodes and shows Connecting... without calling main /api/chat.
+    await until(() => text(document.getElementById("root")).includes("Connecting…"));
+    const connectingShown = text(document.getElementById("root")).includes("Connecting…");
+    const callsWhileLoading = [...chatCalls];
+
+    // 2. Once /api/nodes resolves, the remote conversation opens through /api/n/2/chat?session=pic.
+    releaseNodes();
+    await until(() => chatCalls.some((c) => c.startsWith("/api/n/2/chat?session=pic")));
+    await until(() => document.querySelector(".composerbox textarea"));
+    const coldOpenedRemote = chatCalls.some((c) => c.startsWith("/api/n/2/chat?session=pic"));
+    const coldHitLocal = chatCalls.some((c) => c.startsWith("/api/chat?"));
+
+    // 3. Leave the conversation, then warm-open 2~pic via worker OPEN message.
+    const back = document.querySelector(".phead.talk .pback");
+    if (back) {
+        back.click();
+    } else {
+        const homeBtn = document.querySelector('button[aria-label="Home"]');
+        if (homeBtn) homeBtn.click();
+    }
+    await until(() => !document.querySelector(".composerbox textarea"));
+    const beforeWarm = chatCalls.length;
+    emitOpen("/app?session=2~pic");
+    await until(() => chatCalls.slice(beforeWarm).some((c) => c.startsWith("/api/n/2/chat?session=pic")) && document.querySelector(".composerbox textarea"));
+    const warmOpenedRemote = chatCalls.slice(beforeWarm).some((c) => c.startsWith("/api/n/2/chat?session=pic"));
+
+    // 4. Tap on a deleted node (9~gone) never sends /api/chat?session=9~gone and falls back to list / empty chat.
+    const beforeMissing = chatCalls.length;
+    emitOpen("/app?session=9~gone");
+    await sleep(150);
+    const missingHitLocal = chatCalls.slice(beforeMissing).some((c) => c.includes("9~gone") || c.startsWith("/api/chat?"));
+    const missingChatClosed = !document.querySelector(".composerbox textarea");
+    const listVisible = Boolean(document.querySelector(".sc[data-name]"));
+
+    return {
+        connectingShown,
+        callsWhileLoading,
+        coldOpenedRemote,
+        coldHitLocal,
+        warmOpenedRemote,
+        missingHitLocal,
+        missingChatClosed,
+        listVisible,
+        chatCalls,
+    };
+})();
+</script>

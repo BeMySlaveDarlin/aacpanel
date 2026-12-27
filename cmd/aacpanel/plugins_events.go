@@ -174,12 +174,18 @@ func (s *Server) pollPluginEventsInstance(ctx context.Context, row store.PluginI
 	}
 
 	records := make([]store.PluginEventRecord, len(payload.Events))
+	sendPeer := make([]bool, len(payload.Events))
 	if len(payload.Events) > 0 {
 		savedPush := map[string]bool{}
 		if len(row.PushPrefs) > 0 {
 			_ = json.Unmarshal(row.PushPrefs, &savedPush)
 		}
 		pushMap := effectivePushPrefs(m, savedPush)
+
+		hasPeerKey := false
+		if k, kerr := s.db.HasActivePeerKey(ctx); kerr == nil {
+			hasPeerKey = k
+		}
 
 		subPrefsRaw, subErr := s.db.SubscribedPushPrefs(ctx)
 		var subPrefs []notify.Prefs
@@ -210,6 +216,9 @@ func (s *Server) pollPluginEventsInstance(ctx context.Context, row store.PluginI
 					}
 				}
 			}
+			// Records track local device delivery; default-on events still go to
+			// Sender when an active peer key exists so a node with no subscriptions publishes them.
+			sendPeer[i] = !defaultOff && hasPeerKey
 			records[i] = store.PluginEventRecord{
 				EventID:  ev.Event,
 				EventKey: ev.Key,
@@ -232,7 +241,7 @@ func (s *Server) pollPluginEventsInstance(ctx context.Context, row store.PluginI
 	}
 	hasPush := false
 	for i, ok := range inserted {
-		if ok && records[i].Pushed {
+		if ok && (records[i].Pushed || sendPeer[i]) {
 			hasPush = true
 			break
 		}
@@ -243,12 +252,14 @@ func (s *Server) pollPluginEventsInstance(ctx context.Context, row store.PluginI
 	contourKey := s.contourQuietKey(ctx, row.ProfileID)
 	pushed := 0
 	for i, ev := range payload.Events {
-		if !inserted[i] || !records[i].Pushed {
+		if !inserted[i] || (!records[i].Pushed && !sendPeer[i]) {
 			continue
 		}
 		msg := s.buildPluginEventMessage(ctx, row, m, contourKey, ev)
 		s.push.Send(msg)
-		pushed++
+		if records[i].Pushed {
+			pushed++
+		}
 	}
 	return pushed, nil
 }

@@ -4967,7 +4967,8 @@ container down or unhealthy while the rest of its stack runs, a rule tripped, a
 probe that stopped answering, a subscription limit past 80%, a codex daemon
 that runs another release than the one its protocol was checked against
 (Codex sessions above), a release of the panel newer than its own (Releases
-below), and a panel gone blind — the collector silent or the
+below), a connected machine out of reach for 3 minutes, whose key was revoked,
+or that came back, and a panel gone blind — the collector silent or the
 database out of reach. A reason is pushed
 when it appears and, where it has one, once more when it is gone; nothing
 reminds in between, and the push service collapses repeats under the reason's
@@ -4994,7 +4995,10 @@ Each list names what is off, so a kind the panel learns later is heard. A
 contour is named by its configuration directory, as it stands, and a contour
 with none by `contour:<id>`, its id on the map: no rename changes it, and no
 path of the host can be it, since the key of a contour is also a prefix of the
-places the choice quiets. The choice offers every contour with its key (`key`),
+places the choice quiets. A connected machine's contour travels as
+`<nodeId>~contour:<id>` so it never collides with a local contour of the same
+id, and deleting the node removes its prefixed keys from the default and every
+device's choice. The choice offers every contour with its key (`key`),
 and the screen of the choice names a contour by it alone. A call and a blind
 panel are never held back: one was asked for by name, the other is a failure
 that would pass in silence. Callers hand every message to `notify.Sender`
@@ -5012,9 +5016,10 @@ choice — and says in a quiet push of its own whether the panel took it. A toke
 session carries no device and is refused.
 
 **A push about a session does not go to the device where that session is on the
-screen.** The open conversation marks that it is being watched, and the mark goes
-stale in under a minute, so a phone put down gets the next push. A tap on a push
-about a session opens that session.
+screen.** The open conversation marks that it is being watched — including
+connected machines' sessions under `<nodeId>~<name>` on the main panel — and
+the mark goes stale in under a minute, so a phone put down gets the next push.
+A tap on a push about a session opens that session.
 
 ---
 
@@ -5624,9 +5629,58 @@ key lives only in the open panel's state until dismissed. After any node
 mutation, `reloadNodes()` refreshes the session list immediately without
 reloading the page. Viewing marks from `/peer/v1/host?viewing=` are kept per
 peer key in `peer_session_views` so they clear `called` and `seenAt` without
-touching the device-keyed `session_views` foreign key. The cost is a separate
-view snapshot and independent 15 s poll per configured node; when no nodes
-exist, only one `/api/nodes` request runs per page start and tab return.
+touching the device-keyed `session_views` foreign key; only a request carrying
+the `viewing` query parameter (including an empty `?viewing=` sent when a
+remote conversation closes) updates or clears that mark, so background polls
+leave it intact. The cost is a separate view snapshot and independent 15 s poll
+per configured node; when no nodes exist, only one `/api/nodes` request runs
+per page start and tab return.
+
+**Forwarded pushes.** Each node decides locally what merits a notification and
+records outgoing messages in `peer_events` via `Sender.UseOutbox` after
+queueing the local push (so slow outbox writes never stall local delivery) and
+under a mutex (so concurrent senders never commit IDs out of order). Writing
+runs only when at least one active peer key exists, skips `test`, `Forwarded`
+(preventing loops when two panels connect to each other), `node`, and
+`PluginDefaultOff` messages, prunes rows older than 24 hours on insert, and
+logs failures without blocking local pushes. Default-on plugin events still
+reach `Sender.Send` when an active peer key exists even without local push
+subscriptions; `Pushed` on `plugin_events_seen` stays strictly about local
+devices. `GET /peer/v1/events?after=<id>&wait=<sec>` (up to 25 s wait and 100
+events per reply, no polling loop, cancelled immediately when the key is
+revoked) omits filesystem paths, act IDs (hashed when embedded in tags),
+`Screen`, `Plugin`, and `Rule`, and rewrites contour keys to `contour:<id>`
+(sign-in strings in codex/agy limit tags are hashed too). A request without
+`after`, or with `after` past `head` (recreated database), returns only `head`.
+
+The main panel keeps a second per-node loop when `GET /peer/v1/events` is in
+`capabilities.routes` (older nodes show a notice in Connected machines and are
+not polled for events). Requests to one node start at least 1 s apart, cursor
+write failures back off with the retry delay, and first connection or address
+changes start from `head` without replaying past events. The cursor
+(`peer_nodes.event_cursor`) advances after queueing each batch. Events older
+than 5 minutes (`ageSec` computed by the node) are skipped while the cursor
+advances; if a catch-up backlog drops stale events without a recent `"is back"`
+push and sessions wait on `/peer/v1/host`, one `node` summary push goes out
+(`<name> · N sessions wait for you` / `They asked while this panel was away.`).
+Responses are capped at 1 MiB; unknown kinds, `node` events, invalid
+severities, and empty titles/bodies/tags are dropped. Tags are opaque (control
+characters stripped, overlong tags truncated with a digest suffix), invalid
+session names drop only `Session` with a log line, and each node is capped at
+30 forwarded pushes per minute (one summary log per batch). Translated messages
+prefix `Session`, `Tag`, and source keys (`Contour`, `Contours`, `Stack`) with
+`<nodeId>~`, set `Title` to `<name> · <title>` using the current node name from
+Postgres, drop `Rule`, and set `Forwarded: true`; remote `done`/`gone`
+notifications quiet their `<nodeId>~contour:<id>` contour because no filesystem
+path leaves the node. When a node is offline for 3 minutes
+(`peer_nodes.offline_since`, claimed once via `offline_told`) or its key is
+revoked (at once), one `node` push goes out (`No answer for <dur>. Its sessions
+are shown as they were.`, no local clock time); when it returns, a single push
+replaces the tag with the fresh count of waiting sessions from `/peer/v1/host`
+(without `viewing`), using `warning` severity when sessions wait and `info`
+otherwise. The cost is that a peer key can read the text of the node's push
+notifications, and one account signed in on two machines raises two separate
+limit pushes.
 
 **Trust boundary.** The `conversations` scope is not a sandbox: through
 `session.send` an agent executes arbitrary commands under its host account, and
