@@ -7,13 +7,14 @@
 // is told by the shape of its whole text, and a text that only resembles one
 // stays a message of the person.
 //
-// The writers are secretMessage in internal/executor/secret.go, briefReply in
-// cmd/aacpanel/briefs_decisions.go, signal in screens/repo/notes.js, Reply in
-// internal/request/request.go, and asyncAnswer and asyncPutAway here, beside
-// their reader. The samples in web/check/testdata/panel-said.json hold the
-// writers' words and the shapes below together, the answer to codex by the fixture of
-// its question: a writer that changes a word turns a test red instead of
-// leaving the feed to draw a bubble.
+// The writers are secretMessage in internal/executor/secret.go, briefReply
+// and briefDismissal in cmd/aacpanel/briefs_decisions.go, signal in
+// screens/repo/notes.js, Reply in internal/request/request.go, and
+// asyncAnswer and asyncPutAway here, beside their reader. The samples in
+// web/check/testdata/panel-said.json hold the writers' words and the shapes
+// below together, the answer to codex by the fixture of its question: a
+// writer that changes a word turns a test red instead of leaving the feed to
+// draw a bubble.
 
 const KEY = "[A-Za-z_][A-Za-z0-9_]*";
 const KEYS = `${KEY}(?:, ${KEY})*`;
@@ -210,6 +211,13 @@ function decisions(text) {
         skipped: 0, none: total - done, rows, note };
 }
 
+const DISMISSED = /^The person dismissed the brief ("(?:[^"\\\n]|\\.)*") \(([a-z0-9][a-z0-9-]{0,63})\): no decisions were made\. They will answer in the conversation\.(?:\n\nTheir note:\n([\s\S]+))?$/;
+
+function dismissal(text) {
+    const m = DISMISSED.exec(text);
+    return m ? { kind: "brief", dismissed: true, title: unquote(m[1]), id: m[2], note: m[3] || "" } : null;
+}
+
 // A question codex asked without waiting is answered in the sheet a question
 // of claude's is answered in, and nothing in codex's protocol takes the
 // answer: it goes as a message of the person, in words codex reads as the
@@ -302,6 +310,7 @@ export function panelSaid(text) {
     if (said.startsWith('The secret "')) return secret(said);
     if (said.startsWith('Brief "')) return brief(said);
     if (said.startsWith('The person decided brief "')) return decisions(said);
+    if (said.startsWith('The person dismissed the brief "')) return dismissal(said);
     if (said.startsWith("A reading of this branch ")) return reading(said);
     if (said.startsWith("The person answered your request “")) return request(said);
     if (said.startsWith("The answer") || said.startsWith("I put your ")) return asked(said);

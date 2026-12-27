@@ -120,6 +120,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const [copies, setCopies] = useState(null);
     const [pages, setPages] = useState([]);
     const [briefs, setBriefs] = useState([]);
+    // The briefs of the feed the shelf was read for: one of them missing from it
+    // was taken off, by the person or by its age.
+    const [shelved, setShelved] = useState(null);
     // The secrets of the host, asked only by a conversation that has a card
     // of one: the card says when its file was saved, the notepad what it
     // would replace.
@@ -280,17 +283,34 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 setCopies(null);
                 setPages([]);
             });
-        briefShelf()
-            .then((cards) => alive && setBriefs(cards))
-            .catch(() => alive && setBriefs([]));
         return () => { alive = false; };
     }, [id]);
+
+    const feedBriefs = state.items.filter((item) => item.role === "brief").map((item) => item.id).join("|");
+    useEffect(() => {
+        if (!id) return undefined;
+        let alive = true;
+        briefShelf()
+            .then((cards) => {
+                if (!alive) return;
+                setBriefs(cards);
+                setShelved(new Set(feedBriefs.split("|")));
+            })
+            .catch(() => alive && setBriefs([]));
+        return () => { alive = false; };
+    }, [id, feedBriefs]);
 
     // Answers sent from here mark their card at once: the shelf was read when
     // the conversation opened, and its own mark is written after the send.
     const sentBrief = (briefId) => {
         settleWaiting(live, "brief", briefId);
         setBriefs((was) => was.map((card) => (card.id === briefId ? { ...card, sent: true } : card)));
+        setLook(null);
+    };
+    // A brief taken off the shelf leaves its marker in the feed, which says so.
+    const goneBrief = (briefId) => {
+        settleWaiting(live, "brief", briefId);
+        setBriefs((was) => [...was.filter((card) => card.id !== briefId), { id: briefId, gone: true }]);
         setLook(null);
     };
 
@@ -672,7 +692,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     };
     const form = !current ? null : current.kind === "asked"
         ? html`<${Ask} key=${currentKey} ask=${ask} name=${name} exec=${exec} stream=${parts.askStream} codex=${isCodex(live)}
-            onAnswered=${nativeAnswered} />`
+            agy=${isAgy(live)} onAnswered=${nativeAnswered} />`
         : current.kind === "permit"
         ? html`<${Permit} key=${currentKey} name=${name} exec=${exec} waitingFor=${live.waitingFor} codex=${isCodex(live)}
             screen=${live.transport === "tmux"} onAnswered=${() => mark(answered(live, ""))} />`
@@ -684,7 +704,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             onSaved=${(state) => finishSecret(current, state)} onDone=${() => {}} />`
         : current.kind === "brief"
         ? html`<${Brief} key=${currentKey} id=${current.id} snapshot=${snapshot} exec=${exec} embedded
-            onOpen=${openBrief} onSession=${() => sentBrief(current.id)} />` : null;
+            onOpen=${openBrief} onSession=${() => sentBrief(current.id)} onGone=${() => goneBrief(current.id)} />` : null;
 
     if (sub) {
         const fresh = ((state.work && state.work.agents) || []).find((a) => a.id === sub.id);
@@ -846,6 +866,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                         onFile=${onFile}
                         onBrief=${openBrief}
                         briefs=${briefs}
+                        shelved=${shelved}
                         act=${acts[item.claim || item.re || item.actReplyID || item.id]}
                         onClaimWithdraw=${knows(exec, "act.withdraw") ? withdrawClaim : null}
                         onAct=${selectAct}
@@ -980,7 +1001,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 : look.kind === "brief"
                 ? html`<${Brief} id=${look.id} snapshot=${snapshot} exec=${exec}
                                  onBack=${() => setLook(null)}
-                                 onSession=${() => sentBrief(look.id)} />`
+                                 onSession=${() => sentBrief(look.id)} onGone=${() => goneBrief(look.id)} />`
                 : look.kind === "artifact"
                 ? html`<${ArtifactPage} card=${look.card} />`
                 : look.kind === "command"

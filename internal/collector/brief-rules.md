@@ -102,6 +102,11 @@ New decisions after sending need a new brief under a new id. Do not overwrite
 a closed document to ask again. Answers arrive as a message when the person
 sends them: continue independent work or end the turn, never poll for them.
 
+The person may dismiss a brief instead of deciding it: a message says no
+decisions were made, with their note if they wrote one, and the document leaves
+the shelf. Do not publish it again; go on in the conversation, where they will
+answer.
+
 A brief belongs to the directory its session works in. Its answers reach that
 session or a live session carrying on work in the same directory. The document
 stays on the host for a month even if its author ends.

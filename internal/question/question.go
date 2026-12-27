@@ -101,15 +101,17 @@ type Answer struct {
 	Text  string   `json:"text"`
 }
 
+// ValidateAnswers takes a round with questions skipped, a blank answer each,
+// and refuses one that answers nothing.
 func ValidateAnswers(questions []Question, answers []Answer) error {
 	if len(questions) == 0 || len(answers) != len(questions) {
 		return errors.New("give one answer per question")
 	}
+	if !slices.ContainsFunc(answers, func(a Answer) bool { return len(a.Picks) > 0 || strings.TrimSpace(a.Text) != "" }) {
+		return errors.New("answer at least one question")
+	}
 	for i, a := range answers {
 		q := questions[i]
-		if len(a.Picks) == 0 && strings.TrimSpace(a.Text) == "" {
-			return fmt.Errorf("question %d needs an answer", i+1)
-		}
 		if !q.Multi && len(a.Picks) > 1 {
 			return fmt.Errorf("question %d allows one option", i+1)
 		}

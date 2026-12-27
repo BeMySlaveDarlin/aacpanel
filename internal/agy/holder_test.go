@@ -1427,6 +1427,19 @@ func TestHolderPermissionsAllowDenyAndPermitsFile(t *testing.T) {
 	}
 }
 
+// A question of a round with no answer is named skipped in agy's own words
+// rather than left as a blank line; a round of nothing else is no answer.
+func TestFormatAnswersNamesASkippedQuestion(t *testing.T) {
+	ask := &Ask{Questions: []AskQuestion{{ID: "q1", Text: "Color?"}, {ID: "q2", Text: "Size?"}, {ID: "q3", Text: "When?"}}}
+	got, err := FormatAnswers(ask, map[string][]string{"q1": {"Red"}, "q3": {"Later"}})
+	if want := "1: Red\n2: User Skipped\n3: Later"; err != nil || got != want {
+		t.Errorf("the round went as %q, %v; want %q", got, err, want)
+	}
+	if got, err := FormatAnswers(ask, map[string][]string{"q2": {" "}}); err == nil {
+		t.Errorf("a round answered in nothing went as %q", got)
+	}
+}
+
 func TestHolderAskQuestionAnswerMultiAndDismiss(t *testing.T) {
 	rig := startFakeHolder(t, nil)
 

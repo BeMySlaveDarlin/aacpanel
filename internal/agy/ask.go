@@ -85,7 +85,8 @@ func askHeader(question string, index int) string {
 
 // FormatAnswers renders structured panel answers into the prompt text agy ACP
 // expects to resolve a pending ask_question (plain text for one question,
-// numbered lines "1: ...\n2: ..." for multiple questions).
+// numbered lines "1: ...\n2: ..." for multiple questions, one without an
+// answer named skipped).
 func FormatAnswers(ask *Ask, answers map[string][]string) (string, error) {
 	if ask == nil || len(ask.Questions) == 0 {
 		return "", errors.New("there is no active question to answer")
@@ -101,11 +102,13 @@ func FormatAnswers(ask *Ask, answers map[string][]string) (string, error) {
 			vals, ok = answers[q.Text]
 		}
 		if !ok {
-			vals, ok = answers[strconv.Itoa(i+1)]
+			vals = answers[strconv.Itoa(i+1)]
 		}
 		line := formatOneAnswer(vals)
-		if ok && line != "" {
+		if line != "" {
 			matched++
+		} else {
+			line = Skipped
 		}
 		parts = append(parts, line)
 	}

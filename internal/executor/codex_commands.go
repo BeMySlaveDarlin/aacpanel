@@ -143,6 +143,8 @@ func codexAnswer(ctx context.Context, th codex.Thread, ans *action.Answer) (stri
 			return "", fmt.Errorf("the form of session %s was not sent: %w", th.Name, err)
 		}
 		reply = codex.Elicit("accept", content)
+	} else if nothingSaid(ans.Picks, ans.Texts) {
+		return "", errNothingSaid
 	} else if reply, err = r.Answers(ans.Picks, ans.Texts, ans.Notes); err != nil {
 		return "", fmt.Errorf("the answer to session %s was not sent: %w", th.Name, err)
 	}

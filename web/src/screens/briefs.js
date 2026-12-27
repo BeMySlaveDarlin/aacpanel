@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { Brief } from "./brief.js";
-import { drop, shelf, state } from "../data/briefs.js";
+import { UNTOLD, dismiss, drop, shelf, state } from "../data/briefs.js";
 import { useToast } from "../ui/toasts.js";
 import { BackHead } from "../ui/back.js";
 
@@ -33,7 +33,11 @@ function from(card, snapshot) {
 // A card is a button that opens the document, so the way to remove one sits
 // beside it rather than inside it: a button within a button is a tap that lands
 // on whichever the browser feels like. It asks before it does anything — the
-// first press turns it into the question.
+// first press turns it into the question. A brief still to be decided is
+// dismissed, so its session hears of it; one sent, or in a form nobody can
+// answer, is only removed.
+const leaves = (card) => (card.sent || !card.decisions ? "remove" : "dismiss");
+
 function Card({ card, snapshot, onOpen, onDrop, asking, onAsk }) {
     const mark = state(card);
     const who = from(card, snapshot);
@@ -53,9 +57,9 @@ function Card({ card, snapshot, onOpen, onDrop, asking, onAsk }) {
         <button
             type="button"
             class=${`bcard-x${asking ? " asking" : ""}`}
-            aria-label=${asking ? `remove ${card.title}?` : `remove ${card.title}`}
-            onClick=${() => (asking ? onDrop(card.id) : onAsk(card.id))}
-        >${asking ? "remove?" : "×"}</button>
+            aria-label=${`${leaves(card)} ${card.title}${asking ? "?" : ""}`}
+            onClick=${() => (asking ? onDrop(card) : onAsk(card.id))}
+        >${asking ? `${leaves(card)}?` : "×"}</button>
       </div>
     `;
 }
@@ -145,15 +149,16 @@ export function Briefs({ snapshot, exec, onSession, open, onOpen, onLeave, onBac
                     ${cards.map((card) => html`
                         <${Card} key=${card.id} card=${card} snapshot=${snapshot} onOpen=${onOpen}
                                  asking=${asking === card.id} onAsk=${setAsking}
-                                 onDrop=${async (id) => {
+                                 onDrop=${async (gone) => {
                                      setAsking("");
                                      try {
-                                         await drop(id);
+                                         const reply = await (leaves(gone) === "remove" ? drop : dismiss)(gone.id);
+                                         if (reply.told === false) toast(UNTOLD);
                                      } catch (e) {
                                          toast(String((e && e.message) || e));
                                          return;
                                      }
-                                     setCards((was) => (was || []).filter((c) => c.id !== id));
+                                     setCards((was) => (was || []).filter((c) => c.id !== gone.id));
                                  }} />
                     `)}
                 </div>

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -202,16 +203,23 @@ func (s *Server) apiBriefDrop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the name of a brief is lowercase letters, digits and dashes", http.StatusBadRequest)
 		return
 	}
-	if err := s.chat.DropBriefOf(r.Context(), id, ""); err != nil {
+	if err := s.dropBrief(r.Context(), id); err != nil {
 		briefFail(w, err)
 		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "dropped": id})
+}
+
+func (s *Server) dropBrief(ctx context.Context, id string) error {
+	if err := s.chat.DropBriefOf(ctx, id, ""); err != nil {
+		return err
 	}
 	// The document is gone; the answers to it go too, and a database that is
 	// down does not make the removal a failure — the brief is off the shelf.
 	if s.db != nil {
-		if err := s.db.DropBriefDraft(r.Context(), id); err != nil {
+		if err := s.db.DropBriefDraft(ctx, id); err != nil {
 			log.Printf("the brief %s is removed, its draft is not: %v", id, err)
 		}
 	}
-	writeJSON(w, map[string]any{"ok": true, "dropped": id})
+	return nil
 }

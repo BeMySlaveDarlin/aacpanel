@@ -53,12 +53,9 @@ type decisionsShot struct {
 	Final         decisionDraft `json:"final"`
 	Collapsed     int           `json:"collapsed"`
 	Rounding      string        `json:"rounding"`
-	Calls         []struct {
-		Method string `json:"method"`
-		URL    string `json:"url"`
-	} `json:"calls"`
-	Sending bool `json:"sending"`
-	Locked  struct {
+	Calls         []briefCall   `json:"calls"`
+	Sending       bool          `json:"sending"`
+	Locked        struct {
 		Answers  []string `json:"answers"`
 		Notes    []string `json:"notes"`
 		Changes  int      `json:"changes"`
@@ -78,7 +75,25 @@ type decisionsShot struct {
 		Sends   int    `json:"sends"`
 		Retried int    `json:"retried"`
 	} `json:"refused"`
-	Raced []string `json:"raced"`
+	Raced   []string `json:"raced"`
+	Leaving struct {
+		Sent    string      `json:"sent"`
+		Removed briefCall   `json:"removed"`
+		Open    string      `json:"open"`
+		Calls   []briefCall `json:"calls"`
+		Note    string      `json:"note"`
+		Refused struct {
+			Error string `json:"error"`
+			Label string `json:"label"`
+			Gone  int    `json:"gone"`
+		} `json:"refused"`
+		Toast string `json:"toast"`
+	} `json:"leaving"`
+}
+
+type briefCall struct {
+	Method string `json:"method"`
+	URL    string `json:"url"`
 }
 
 func TestBriefDecisionsShowTheTaskAndChooseOnlyUnresolvedRecommendations(t *testing.T) {
@@ -170,5 +185,28 @@ func TestBriefDecisionsReviewEveryAnswerAndPreviewRecommendations(t *testing.T) 
 	}
 	if len(d.Locked.Answers) != 3 || !d.Readonly || !reflect.DeepEqual(d.Locked.Notes, []string{"Keep a fallback", "Switch after the measurement"}) {
 		t.Errorf("sent or read-only answers lost their content: %+v, readonly=%v", d.Locked, d.Readonly)
+	}
+}
+
+// A brief still open is dismissed, so its session hears of it, with the note
+// typed a moment before saved first; one already sent is only removed. Both ask
+// once, a refusal leaves the brief with the reason, and a dismissal nobody was
+// left to hear says so.
+func TestBriefIsDismissedUntilItIsSent(t *testing.T) {
+	var d decisionsShot
+	runFixture(t, "briefdecisions.html", &d)
+	l := d.Leaving
+	if l.Sent != "Remove it?" || l.Removed != (briefCall{"DELETE", "/api/briefs/search-plan"}) {
+		t.Errorf("a sent brief asks %q and goes by %+v", l.Sent, l.Removed)
+	}
+	want := []briefCall{{"PUT", "/api/briefs/search-plan"}, {"POST", "/api/briefs/search-plan/dismiss"}}
+	if l.Open != "Dismiss it?" || !reflect.DeepEqual(l.Calls, want) || l.Note != "Ask me later" {
+		t.Errorf("an open brief asks %q and goes by %+v with the note %q", l.Open, l.Calls, l.Note)
+	}
+	if l.Refused.Error != "the session was told, but the brief was not removed" || l.Refused.Label != "Dismiss" || l.Refused.Gone != 0 {
+		t.Errorf("a refused dismissal leaves %+v", l.Refused)
+	}
+	if !strings.Contains(l.Toast, "no longer running") {
+		t.Errorf("a dismissal with no session left says %q", l.Toast)
 	}
 }

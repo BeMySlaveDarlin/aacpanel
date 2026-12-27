@@ -589,10 +589,12 @@ func agyAnswer(ctx context.Context, sum agy.Summary, ans *action.Answer) (string
 		if note != "" {
 			vals = append(vals, note)
 		}
-		if len(vals) == 0 {
-			return "", fmt.Errorf("question %d has no answer", i+1)
+		if len(vals) > 0 {
+			answers[q.ID] = vals
 		}
-		answers[q.ID] = vals
+	}
+	if len(answers) == 0 {
+		return "", errNothingSaid
 	}
 	if _, err := agyAsk(ctx, sum, agy.Request{Op: agy.OpAnswer, ToolUseID: ans.AskID, Answers: answers}); err != nil {
 		return "", err

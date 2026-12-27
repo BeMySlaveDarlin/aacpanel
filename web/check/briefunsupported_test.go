@@ -13,6 +13,7 @@ func TestUnsupportedBriefLeavesTheShelfUsable(t *testing.T) {
 		Fields        int      `json:"fields"`
 		Refusal       string   `json:"refusal"`
 		BeforeConfirm int      `json:"beforeConfirm"`
+		LegacyAsks    string   `json:"legacyAsks"`
 		Removed       []string `json:"removed"`
 		Returned      bool     `json:"returned"`
 	}
@@ -23,7 +24,8 @@ func TestUnsupportedBriefLeavesTheShelfUsable(t *testing.T) {
 	if !strings.Contains(got.Raw, "format is not supported") || !strings.Contains(got.Refusal, "format is not supported") || got.Fields != 0 {
 		t.Errorf("the question document did not explain its format: %+v", got)
 	}
-	if got.BeforeConfirm != 0 || !reflect.DeepEqual(got.Removed, []string{"DELETE /api/briefs/modern"}) || !got.Returned {
+	if got.BeforeConfirm != 0 || got.LegacyAsks != "remove?" || !got.Returned ||
+		!reflect.DeepEqual(got.Removed, []string{"POST /api/briefs/modern/dismiss", "DELETE /api/briefs/legacy"}) {
 		t.Errorf("removal or returning to the shelf failed: %+v", got)
 	}
 }

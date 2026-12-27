@@ -49,6 +49,7 @@ const doc = {
 };
 
 let sent = "";
+let dismissed = 0;
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 window.EventSource = class { addEventListener() {} close() {} };
 window.fetch = async (input, init) => {
@@ -67,8 +68,12 @@ window.fetch = async (input, init) => {
         return new Response(JSON.stringify({ ok: true, detail: "typed into lab" }),
             { status: 200, headers: { "Content-Type": "application/json" } });
     }
+    if (u === "/api/briefs/at-the-desk/dismiss" && method === "POST") {
+        dismissed += 1;
+        return json({ ok: true, told: true });
+    }
     if (u.startsWith("/api/chat?")) return json({ items: [{ role: "brief", id: doc.id, title: doc.title, decisions: 2, pos: 1, at: "2026-01-01T09:00:00Z" }], first: 1, last: 1, total: 1, state: {}, moreBefore: false });
-    if (u === "/api/briefs") return json({ briefs: [{ id: doc.id, title: doc.title, decisions: 2, sessionId: doc.sessionId, cwd: doc.cwd }] });
+    if (u === "/api/briefs") return json({ briefs: dismissed ? [] : [{ id: doc.id, title: doc.title, decisions: 2, sessionId: doc.sessionId, cwd: doc.cwd }] });
     if (u === "/api/acts") return json({ acts: [] });
     if (u.startsWith("/api/term")) return json({ available: false });
     return json({});
@@ -123,6 +128,25 @@ window.done = (async () => {
     await until(() => !document.querySelector(".actform"), "the move after sending");
     out.closed = !document.querySelector('.movepill[data-kind="brief"]') && Boolean(document.querySelector(".composer > textarea"));
     out.sent = sent;
+
+    // The same brief asked again, and put away from the move slot.
+    render(null, root);
+    const again = { ...live, waiting: [{ ...live.waiting[0], at: "2026-01-01T10:00:00Z" }] };
+    render(h(ToastHost, null, h(GateHost, null, h(Chat, { name: "lab", id: doc.sessionId, live: again, snapshot, exec, onBack: () => {} }))), root);
+    await until(() => document.querySelector(".actform .bdecision-remove"), "Dismiss in the move slot");
+    document.querySelector(".actform .bdecision-remove").click();
+    await until(() => document.querySelector(".actform .bdecision-remove").textContent.includes("Dismiss it?"), "the dismissal question");
+    document.querySelector(".actform .bdecision-remove").click();
+    await until(() => !document.querySelector(".actform"), "the move after dismissing");
+    await until(() => document.querySelector(".briefmark"), "the marker of the dismissed brief");
+    out.dismissed = { asked: dismissed, marker: document.querySelector(".briefmark").textContent,
+        dead: document.querySelector(".briefmark .actmarker").disabled };
+
+    // Opened again, the conversation knows it from the shelf alone.
+    render(null, root);
+    render(h(ToastHost, null, h(GateHost, null, h(Chat, { name: "lab", id: doc.sessionId, live: { ...live, waiting: [] }, snapshot, exec, onBack: () => {} }))), root);
+    await until(() => document.querySelector(".briefmark .actmarker")?.disabled, "the marker of a brief no longer on the shelf");
+    out.dismissed.reopened = document.querySelector(".briefmark").textContent;
     return out;
 })();
 </script>

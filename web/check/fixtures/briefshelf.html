@@ -34,14 +34,14 @@ window.fetch = async (url, init) => {
     if (String(url) === "/api/briefs" && method === "GET") {
         return new Response(JSON.stringify({ briefs }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
-    if (method === "DELETE") {
-        dropped.push(String(url));
+    if (method === "DELETE" || String(url).endsWith("/dismiss")) {
+        dropped.push(`${method} ${url}`);
         // The shelf of the host loses it too, so a list read again does not
         // bring the document back.
-        const id = String(url).split("/").pop();
+        const id = String(url).split("/")[3];
         const at = briefs.findIndex((c) => c.id === id);
         if (at >= 0) briefs.splice(at, 1);
-        return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } });
+        return new Response(JSON.stringify({ ok: true, told: false }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
     return new Response("", { status: 404 });
 };
@@ -84,7 +84,7 @@ const until = async (ok, ms = 3000) => {
         }),
     };
 
-    // The cross beside a card asks once, then removes.
+    // The cross beside a card asks once, then dismisses a brief still open.
     const x = document.querySelector(".bcard-x");
     const removing = { there: Boolean(x), first: "", gone: 0, before: document.querySelectorAll(".bcard").length };
     if (x) {
@@ -98,6 +98,15 @@ const until = async (ok, ms = 3000) => {
         removing.titles = Array.from(document.querySelectorAll(".bcard-t")).map((n) => n.textContent.trim());
         removing.stillAsking = document.querySelectorAll(".bcard-x.asking").length;
         removing.asked = dropped.slice();
+        removing.toast = (document.querySelector(".toast") || {}).textContent || "";
+
+        // The next card is a brief already sent.
+        document.querySelector(".bcard-x").click();
+        await until(() => document.querySelector(".bcard-x.asking"));
+        removing.sent = (document.querySelector(".bcard-x.asking") || {}).textContent || "";
+        document.querySelector(".bcard-x.asking").click();
+        await until(() => dropped.length === 2);
+        removing.sentAsked = dropped[1];
     }
 
     window.done = { ...shot, removing };

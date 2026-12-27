@@ -235,6 +235,9 @@ func (r Record) Reply(answer, note string, answers ...question.Answer) string {
 				}
 				reply += words
 			}
+			if reply == "" {
+				reply = "skipped"
+			}
 			text += fmt.Sprintf("\n%d. %s\n   %s", i+1, r.Body.Questions[i].Question, reply)
 		}
 		return text

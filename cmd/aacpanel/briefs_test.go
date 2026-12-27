@@ -34,8 +34,9 @@ func TestBriefReplyIsTheOneTheFeedReads(t *testing.T) {
 	var samples struct {
 		Brief []struct {
 			Input struct {
-				Brief chat.Brief       `json:"brief"`
-				Draft store.BriefDraft `json:"draft"`
+				Brief     chat.Brief       `json:"brief"`
+				Draft     store.BriefDraft `json:"draft"`
+				Dismissed bool             `json:"dismissed"`
 			} `json:"input"`
 			Text string `json:"text"`
 		} `json:"brief"`
@@ -53,7 +54,11 @@ func TestBriefReplyIsTheOneTheFeedReads(t *testing.T) {
 		}
 		checked++
 		t.Run(fmt.Sprintf("%s/%d", sample.Input.Brief.ID, i), func(t *testing.T) {
-			if got := briefReply(&sample.Input.Brief, sample.Input.Draft); got != sample.Text {
+			got := briefReply(&sample.Input.Brief, sample.Input.Draft)
+			if sample.Input.Dismissed {
+				got = briefDismissal(&sample.Input.Brief, *sample.Input.Draft.DecisionAnswers)
+			}
+			if got != sample.Text {
 				t.Errorf("the brief is answered as\n%q\nand the feed reads\n%q", got, sample.Text)
 			}
 		})
@@ -304,9 +309,11 @@ func TestADraftHoldsAnAnswerForEveryDecisionADocumentMayCarry(t *testing.T) {
 // test swaps the way a session removes its brief and publishes it again: the
 // collector serves both and never tells the panel which happened.
 type shelfAgent struct {
-	path string
-	mu   sync.Mutex
-	doc  *chat.Brief
+	path  string
+	mu    sync.Mutex
+	doc   *chat.Brief
+	stuck bool // the document cannot be taken off
+	drops int
 }
 
 func startShelf(t *testing.T, doc *chat.Brief) *shelfAgent {
@@ -329,8 +336,8 @@ func startShelf(t *testing.T, doc *chat.Brief) *shelfAgent {
 				var req chat.Req
 				_ = json.Unmarshal(body, &req)
 				a.mu.Lock()
+				defer a.mu.Unlock()
 				doc := *a.doc
-				a.mu.Unlock()
 				var reply any = map[string]any{"ok": false, "error": "the fake shelf answers the shelf and a brief"}
 				switch {
 				case req.Briefs != nil:
@@ -339,6 +346,11 @@ func startShelf(t *testing.T, doc *chat.Brief) *shelfAgent {
 					reply = map[string]any{"ok": true, "briefs": []chat.BriefCard{card}}
 				case req.Brief == doc.ID:
 					reply = map[string]any{"ok": true, "brief": &doc}
+				case req.DropBrief != nil && a.stuck:
+					reply = map[string]any{"ok": false, "error": "the brief was not removed: the disk is read-only"}
+				case req.DropBrief != nil:
+					a.drops++
+					reply = map[string]any{"ok": true, "dropped": req.DropBrief.ID}
 				}
 				out, _ := json.Marshal(reply)
 				_, _ = conn.Write(out)

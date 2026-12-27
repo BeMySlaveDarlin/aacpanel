@@ -372,6 +372,99 @@
         ],
         "note": "Send the measurements\non two lines"
       }
+    },
+    {
+      "input": {
+        "brief": {
+          "id": "search-plan",
+          "sessionId": "s1",
+          "title": "Search \"plan\"",
+          "task": "Move the search.",
+          "why": "It is slow.",
+          "decisions": [
+            {
+              "id": "index",
+              "title": "Search index: where it lives",
+              "options": [
+                {
+                  "key": "A",
+                  "label": "Separate table",
+                  "recommended": true
+                },
+                {
+                  "key": "B",
+                  "label": "Column on products"
+                }
+              ]
+            }
+          ]
+        },
+        "draft": {
+          "answers": {
+            "decisions": {
+              "index": {
+                "picks": [
+                  "A"
+                ],
+                "note": "Ask me later"
+              }
+            },
+            "note": "Let us talk first"
+          }
+        },
+        "dismissed": true
+      },
+      "text": "The person dismissed the brief \"Search \\\"plan\\\"\" (search-plan): no decisions were made. They will answer in the conversation.\n\nTheir note:\n1. Search index: where it lives: Ask me later\nLet us talk first",
+      "said": {
+        "kind": "brief",
+        "dismissed": true,
+        "title": "Search \"plan\"",
+        "id": "search-plan",
+        "note": "1. Search index: where it lives: Ask me later\nLet us talk first"
+      }
+    },
+    {
+      "input": {
+        "brief": {
+          "id": "search-plan",
+          "sessionId": "s1",
+          "title": "Search \"plan\"",
+          "task": "Move the search.",
+          "why": "It is slow.",
+          "decisions": [
+            {
+              "id": "index",
+              "title": "Search index: where it lives",
+              "options": [
+                {
+                  "key": "A",
+                  "label": "Separate table",
+                  "recommended": true
+                },
+                {
+                  "key": "B",
+                  "label": "Column on products"
+                }
+              ]
+            }
+          ]
+        },
+        "draft": {
+          "answers": {
+            "decisions": {},
+            "note": ""
+          }
+        },
+        "dismissed": true
+      },
+      "text": "The person dismissed the brief \"Search \\\"plan\\\"\" (search-plan): no decisions were made. They will answer in the conversation.",
+      "said": {
+        "kind": "brief",
+        "dismissed": true,
+        "title": "Search \"plan\"",
+        "id": "search-plan",
+        "note": ""
+      }
     }
   ],
   "reading": [

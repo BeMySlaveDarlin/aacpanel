@@ -59,7 +59,8 @@ func TestShelfNamesWhoIsStillThere(t *testing.T) {
 
 // The shelf is where a stack of old briefs is put away, so removal lives on it
 // and not only inside the document: opening a dozen to close a dozen is not
-// putting them away, it is reading them again. It asks once before each.
+// putting them away, it is reading them again. It asks once before each. A brief
+// still open is dismissed, so its session hears of it; one sent is only removed.
 func TestTheShelfPutsABriefAway(t *testing.T) {
 	var got struct {
 		Removing struct {
@@ -70,6 +71,9 @@ func TestTheShelfPutsABriefAway(t *testing.T) {
 			Titles      []string `json:"titles"`
 			StillAsking int      `json:"stillAsking"`
 			Before      int      `json:"before"`
+			Toast       string   `json:"toast"`
+			Sent        string   `json:"sent"`
+			SentAsked   string   `json:"sentAsked"`
 		} `json:"removing"`
 	}
 	runFixture(t, "briefshelf.html", &got)
@@ -77,14 +81,17 @@ func TestTheShelfPutsABriefAway(t *testing.T) {
 	if !got.Removing.There {
 		t.Fatal("the shelf offers no way to put a brief away")
 	}
-	if !strings.Contains(got.Removing.First, "remove") {
+	if got.Removing.First != "dismiss?" {
 		t.Errorf("the first press says %q instead of asking", got.Removing.First)
 	}
 	if len(got.Removing.Asked) != 1 {
 		t.Fatalf("what was asked of the service: %v", got.Removing.Asked)
 	}
-	if !strings.Contains(got.Removing.Asked[0], "/api/briefs/") {
-		t.Errorf("the removal went to %q", got.Removing.Asked[0])
+	if got.Removing.Asked[0] != "POST /api/briefs/teleport/dismiss" || !strings.Contains(got.Removing.Toast, "no longer running") {
+		t.Errorf("a brief still open went by %q and said %q", got.Removing.Asked[0], got.Removing.Toast)
+	}
+	if got.Removing.Sent != "remove?" || got.Removing.SentAsked != "DELETE /api/briefs/twelve" {
+		t.Errorf("a sent brief asks %q and goes by %q", got.Removing.Sent, got.Removing.SentAsked)
 	}
 	if got.Removing.Before == 0 {
 		t.Fatal("the shelf drew no cards at all")

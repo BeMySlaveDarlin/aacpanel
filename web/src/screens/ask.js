@@ -168,13 +168,19 @@ function blankAnswer(questions) {
 // naming the question; putting it away sends that the person will answer in
 // the conversation.
 //
+// Any step of a round can be passed without an answer, and the way on from one
+// says Skip; the answer names the question skipped. A round with nothing
+// answered is not sent: that is what dismissing is for. The host cannot skip
+// one question in the dialog of a Gemini session in a terminal (agy with no
+// stream), so there the round waits for every answer and says why.
+//
 // The form always draws its own way to dismiss the question, whether or not
 // the message field under it dismisses the question too: the field does it
 // only with words typed into it, and a person with nothing to type yet
 // dismisses with a press. The press does what the field does before its words
 // go — the question dismissed by its id — and a question codex did not wait
 // for is put away as above.
-function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
+function Round({ ask, name, exec, stream, codex, agy, onSend, onDrop, onAnswered }) {
     const run = useAction();
     const [step, setStep] = useState(0);
     const [review, setReview] = useState(false);
@@ -250,7 +256,6 @@ function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
     const answered = (n) => chosen(n).length > 0 || own(n).trim() !== "";
 
     const send = async (all, words) => {
-        if (onSend && questions.some((_, n) => !all[n].length && !words[n].trim())) return;
         if (!begin()) return;
         setFail("");
         setOpen(false);
@@ -300,7 +305,8 @@ function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
     // sendAll sends the answer as the inputs left it, whatever was drawn last.
     const sendAll = () => {
         const a = latest.current;
-        send(questions.map((_, i) => a.picks[i] || []), questions.map((_, i) => a.texts[i] || ""));
+        // A field left with nothing but spaces in it is a question skipped.
+        send(questions.map((_, i) => a.picks[i] || []), questions.map((_, i) => ((a.texts[i] || "").trim() ? a.texts[i] : "")));
     };
 
     // Words of one's own stand in place of the pick of a single choice, and
@@ -348,7 +354,8 @@ function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
     };
     const nothing = !questions.some((_, n) => answered(n));
     const count = questions.filter((_, n) => answered(n)).length;
-    const incomplete = onSend && (stepped && !review ? !answered(step) : count < many);
+    const whole = Boolean(agy && !proto);
+    const skips = stepped && !review && !whole && !answered(step);
     const shown = stepped && !review ? [step] : review ? [] : [0];
 
     // Where the card stands: the step of a round and the header of the
@@ -374,6 +381,8 @@ function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
                     steps=${questions.map((q, n) => ({ key: n, title: q.header || q.text, answered: answered(n) }))} />`}
                 ${where && html`<div class="bdecision-position" role="status">${where}</div>`}
                 ${review && html`<${Review} questions=${questions} picks=${picks} texts=${texts} notes=${notes} onEdit=${jump} />`}
+                ${review && whole && count < many && html`<p class="bdecision-hint askwhole">This session runs in a terminal,
+                    where the panel cannot skip one question of a round. Answer the rest, or dismiss them all.</p>`}
                 ${shown.map((n) => {
                     const q = questions[n];
                     return html`
@@ -407,12 +416,12 @@ function Round({ ask, name, exec, stream, codex, onSend, onDrop, onAnswered }) {
                 ${stepped && html`
                     <button class="btn bdecision-prev" type="button" aria-label="Previous question"
                         disabled=${sending || (!review && step === 0)} onClick=${backward}>‹</button>
-                    <button class="btn bdecision-next" type="button" aria-label="Next question"
-                        disabled=${sending || review || incomplete} onClick=${forward}>${!review && questions[step].multi ? "Next ›" : "›"}</button>`}
+                    <button class="btn bdecision-next" type="button" aria-label=${skips ? "Skip this question" : "Next question"}
+                        disabled=${sending || review} onClick=${forward}>${skips ? "Skip ›" : !review && questions[step].multi ? "Next ›" : "›"}</button>`}
                 ${(!instant || writing >= 0) && (stepped && !review
                     ? html`<button class="btn primary bdecision-review" type="button" disabled=${sending}
                         onClick=${() => setReview(true)}>Review answers</button>`
-                    : html`<button class="btn primary bdecision-send" type="button" disabled=${!ready || sending || incomplete || nothing}
+                    : html`<button class="btn primary bdecision-send" type="button" disabled=${!ready || sending || nothing || whole && count < many}
                         onClick=${sendAll}>${sending ? "Sending…" : stepped ? "Send answers" : "Send"}</button>`)}
             </footer>
         </div>`}

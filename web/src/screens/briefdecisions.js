@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { render } from "../md.js";
-import { saveDraft, sendDecisions } from "../data/briefs.js";
+import { dismiss, drop, saveDraft, sendDecisions } from "../data/briefs.js";
 import { Icon } from "../ui/icons.js";
 import { DecisionNote, DecisionOption, DecisionSteps, DecisionSummary, OptionMore, SummaryRow } from "./decisioncard.js";
 
@@ -62,7 +62,7 @@ function Summary({ doc, answers, onDecision }) {
     })}<//>`;
 }
 
-export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove, dropping }) {
+export function BriefDecisions({ doc, draft, embedded, header, onSent, onGone }) {
     const [answers, setAnswers] = useState(() => draft?.answers || {});
     const [current, setCurrent] = useState(() => {
         if (draft?.sentAt) return doc.decisions.length;
@@ -71,6 +71,9 @@ export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove,
     });
     const [sent, setSent] = useState(Boolean(draft?.sentAt));
     const [sending, setSending] = useState(false);
+    // Taking the brief off the shelf: "asking" after the first press, "going"
+    // after the second.
+    const [leaving, setLeaving] = useState("");
     const [error, setError] = useState("");
     const phase = useRef(draft?.sentAt ? "sent" : "");
     const latest = useRef(answers);
@@ -153,6 +156,7 @@ export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove,
         if (phase.current || !done || !review) return;
         phase.current = "sending";
         setSending(true);
+        setLeaving("");
         clearTimeout(timer.current);
         try {
             if (pending.current) await put(pending.current);
@@ -169,7 +173,30 @@ export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove,
             if (mounted.current) setSending(false);
         }
     };
-    const locked = sent || sending;
+    // The document goes off the shelf of the host, and the answers to it with
+    // it. One still open is dismissed, so its session stops waiting for it and
+    // reads the note as it was typed; one already sent is only removed.
+    const leave = async () => {
+        if (phase.current && phase.current !== "sent") return;
+        if (leaving !== "asking") {
+            setLeaving("asking");
+            return;
+        }
+        const was = phase.current;
+        phase.current = "leaving";
+        setLeaving("going");
+        clearTimeout(timer.current);
+        try {
+            if (pending.current) await put(pending.current);
+            await saving.current;
+            onGone(was ? await drop(doc.id) : await dismiss(doc.id));
+        } catch (err) {
+            phase.current = was;
+            failed(err);
+            if (mounted.current) setLeaving("");
+        }
+    };
+    const locked = sent || sending || leaving === "going";
     return html`<div class=${`brief-decisions${embedded ? " embedded" : ""}`} ref=${card} tabindex="0" onKeyDown=${keydown}>
         ${header}
         <div class="bdecision-body">
@@ -198,8 +225,8 @@ export function BriefDecisions({ doc, draft, embedded, header, onSent, onRemove,
         </div>
         <footer class="bdecision-foot"><span class="bdecision-progress" role="status">${done} of ${doc.decisions.length} decided${sent ? " · sent" : ""}</span>
             ${error && html`<p class="bdecision-error" role="alert">${error}</p>`}
-            ${onRemove && html`<button type="button" class="btn bdecision-remove" disabled=${dropping === "going" || sending} onClick=${onRemove}>
-                ${dropping === "going" ? "Removing…" : dropping === "asking" ? "Remove it?" : "Remove"}</button>`}
+            ${onGone && !(sent && embedded) && html`<button type="button" class="btn bdecision-remove" disabled=${leaving === "going" || sending} onClick=${leave}>
+                ${leaving === "going" ? sent ? "Removing…" : "Dismissing…" : `${sent ? "Remove" : "Dismiss"}${leaving ? " it?" : ""}`}</button>`}
             <button class="btn bdecision-prev" type="button" aria-label="Previous decision" disabled=${current === 0} onClick=${() => move(current - 1)}>‹</button>
             <button class="btn bdecision-next" type="button" aria-label="Next decision" disabled=${review}
                 onClick=${() => doc.decisions[current]?.multi && !locked ? advance() : move(current + 1)}>${doc.decisions[current]?.multi ? "Next ›" : "›"}</button>

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -137,8 +139,31 @@ func briefReply(doc *chat.Brief, draft store.BriefDraft) string {
 	return b.String()
 }
 
-func briefMessageID(doc *chat.Brief) string {
-	sum := sha256.Sum256([]byte("brief:" + doc.ID + ":" + doc.Born()))
+// briefDismissal is what a session hears of a brief the person put away with
+// no decisions made, and the notes they had typed into it by then.
+func briefDismissal(doc *chat.Brief, answers store.BriefDecisions) string {
+	text := fmt.Sprintf("The person dismissed the brief %q (%s): no decisions were made. They will answer in the conversation.", doc.Title, doc.ID)
+	var notes []string
+	for i, d := range doc.Decisions {
+		if note := answers.Decisions[cmp.Or(d.ID, strconv.Itoa(i+1))].Note; note != "" {
+			notes = append(notes, fmt.Sprintf("%d. %s: %s", i+1, d.Title, note))
+		}
+	}
+	if answers.Note != "" {
+		notes = append(notes, answers.Note)
+	}
+	if len(notes) > 0 {
+		text += "\n\nTheir note:\n" + strings.Join(notes, "\n")
+	}
+	return text
+}
+
+func briefMessageID(doc *chat.Brief) string { return briefLetterID("brief", doc) }
+
+// briefLetterID names a letter about one publication of a brief, so one sent
+// again is the same letter and not another.
+func briefLetterID(what string, doc *chat.Brief) string {
+	sum := sha256.Sum256([]byte(what + ":" + doc.ID + ":" + doc.Born()))
 	return act.MessageID(hex.EncodeToString(sum[:16]))
 }
 
@@ -169,18 +194,14 @@ func (s *Server) briefTarget(doc *chat.Brief) string {
 	return ""
 }
 
-func (s *Server) apiBriefSend(w http.ResponseWriter, r *http.Request) {
-	doc, ok := s.briefDoc(w, r)
-	if !ok {
-		return
-	}
+// lockBrief holds the draft of a brief not sent yet while its letter goes out,
+// with the answers the document still knows. A draft it cannot hold has the
+// reason written as the answer.
+func (s *Server) lockBrief(ctx context.Context, w http.ResponseWriter, doc *chat.Brief) (*store.BriefSend, bool) {
 	if s.db == nil {
-		http.Error(w, "the draft cannot be sent: the database is not configured", http.StatusServiceUnavailable)
-		return
+		http.Error(w, "the brief cannot be settled: the database is not configured", http.StatusServiceUnavailable)
+		return nil, false
 	}
-	// A closing tab must not release the row while the executor accepts mail.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), execTimeout+5*time.Second)
-	defer cancel()
 	lease, err := s.db.LockBrief(ctx, doc.ID, doc.Born())
 	if err != nil {
 		code := http.StatusServiceUnavailable
@@ -188,19 +209,55 @@ func (s *Server) apiBriefSend(w http.ResponseWriter, r *http.Request) {
 			code = http.StatusConflict
 		}
 		http.Error(w, err.Error(), code)
-		return
+		return nil, false
 	}
-	defer lease.Close(ctx)
 	answers := store.BriefDecisions{}
 	if lease.Draft.DecisionAnswers != nil {
 		answers = *lease.Draft.DecisionAnswers
 	}
 	answers, err = cleanBriefDecisions(doc, answers)
 	if err != nil {
+		lease.Close(ctx)
 		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	lease.Draft.DecisionAnswers = &answers
+	return lease, true
+}
+
+// mailBrief sends a letter about a brief through the session.send gate and its
+// journal. A letter not delivered has its refusal written as the answer.
+func (s *Server) mailBrief(ctx context.Context, w http.ResponseWriter, r *http.Request, target, text, id string) bool {
+	raw, err := json.Marshal(map[string]any{"kind": action.SessionSend, "target": target,
+		"params": map[string]any{"text": text, "messageId": id}})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return false
+	}
+	inner := r.Clone(ctx)
+	inner.Body = io.NopCloser(bytes.NewReader(raw))
+	delivery := &actionReply{header: make(http.Header)}
+	s.runAction(delivery, inner, false)
+	if delivery.status != http.StatusOK {
+		copyClaimReply(w, delivery)
+		return false
+	}
+	return true
+}
+
+func (s *Server) apiBriefSend(w http.ResponseWriter, r *http.Request) {
+	doc, ok := s.briefDoc(w, r)
+	if !ok {
+		return
+	}
+	// A closing tab must not release the row while the executor accepts mail.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), execTimeout+5*time.Second)
+	defer cancel()
+	lease, ok := s.lockBrief(ctx, w, doc)
+	if !ok {
+		return
+	}
+	defer lease.Close(ctx)
 	if lease.Draft.Decided() == 0 {
 		http.Error(w, "decide at least one decision before sending", http.StatusBadRequest)
 		return
@@ -211,18 +268,7 @@ func (s *Server) apiBriefSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := briefReply(doc, lease.Draft)
-	raw, err := json.Marshal(map[string]any{"kind": action.SessionSend, "target": target,
-		"params": map[string]any{"text": text, "messageId": briefMessageID(doc)}})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	inner := r.Clone(ctx)
-	inner.Body = io.NopCloser(bytes.NewReader(raw))
-	delivery := &actionReply{header: make(http.Header)}
-	s.runAction(delivery, inner, false)
-	if delivery.status != http.StatusOK {
-		copyClaimReply(w, delivery)
+	if !s.mailBrief(ctx, w, r, target, text, briefMessageID(doc)) {
 		return
 	}
 	if err := lease.Finish(ctx); err != nil {
@@ -230,4 +276,43 @@ func (s *Server) apiBriefSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "draft": lease.Draft, "reply": text})
+}
+
+// apiBriefDismiss tells the session the person dismissed its brief and takes
+// the document off the shelf. With nobody left to tell, the brief goes all the
+// same and the answer says so. A brief that could not be taken off stays with
+// the mark that its session was told, and dismissing it again only removes it.
+func (s *Server) apiBriefDismiss(w http.ResponseWriter, r *http.Request) {
+	doc, ok := s.briefDoc(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), execTimeout+5*time.Second)
+	defer cancel()
+	lease, ok := s.lockBrief(ctx, w, doc)
+	if !ok {
+		return
+	}
+	defer lease.Close(ctx)
+	told := lease.Dismissed
+	if target := s.briefTarget(doc); !told && target != "" {
+		if !s.mailBrief(ctx, w, r, target, briefDismissal(doc, *lease.Draft.DecisionAnswers), briefLetterID("brief-dismissed", doc)) {
+			return
+		}
+		told = true
+		if err := lease.Dismiss(ctx); err != nil {
+			log.Printf("the session was told that brief %s is dismissed, the mark was not saved: %v", doc.ID, err)
+		}
+	}
+	// The removal takes the row of the draft, which the lease still holds.
+	lease.Close(ctx)
+	if err := s.dropBrief(ctx, doc.ID); err != nil {
+		said := "the brief was not removed: "
+		if told {
+			said = "the session was told, but the brief was not removed — dismiss it again: "
+		}
+		http.Error(w, said+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "dropped": doc.ID, "told": told})
 }

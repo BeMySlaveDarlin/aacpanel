@@ -39,6 +39,9 @@ const (
 	// Dismissed is the reply sent to close a pending ask_question when the
 	// person puts the question card away to answer in the conversation.
 	Dismissed = "The person put the question away and will answer in the conversation."
+	// Skipped stands for a question of a round the person passed: the words
+	// agy itself writes for one, so the model does not guess at a blank line.
+	Skipped = "User Skipped"
 )
 
 // Permission modes supported by agy ACP.

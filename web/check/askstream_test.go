@@ -177,6 +177,51 @@ func TestInputsFasterThanTheCardAllReachTheAnswer(t *testing.T) {
 	})
 }
 
+// A round goes on past a question with no answer: the way on says Skip while a
+// step has none, a field of spaces included, the summary marks the question and
+// the answer carries nothing for it. A round passed whole is dismissed rather
+// than sent, and a Gemini dialog in a terminal, where the host cannot skip,
+// offers no skip and says what it waits for.
+func TestARoundGoesOnPastAQuestionWithNoAnswer(t *testing.T) {
+	var got struct {
+		Skip struct {
+			Blank    string   `json:"blank"`
+			Spaces   string   `json:"spaces"`
+			Answered string   `json:"answered"`
+			Summary  []string `json:"summary"`
+			Round    fastCard `json:"round"`
+		} `json:"skip"`
+		Blank struct {
+			Off     bool `json:"off"`
+			Dismiss bool `json:"dismiss"`
+		} `json:"blank"`
+		Whole struct {
+			Step string `json:"step"`
+			Off  bool   `json:"off"`
+			Why  string `json:"why"`
+		} `json:"whole"`
+	}
+	runFixture(t, "askfast.html", &got)
+
+	s := got.Skip
+	if s.Blank != "Skip ›" || s.Spaces != "Skip ›" || s.Answered != "›" {
+		t.Errorf("the way on reads %q with no answer, %q with spaces for one and %q with an answer", s.Blank, s.Spaces, s.Answered)
+	}
+	if !reflect.DeepEqual(s.Summary, []string{"B", "Skipped", "Today"}) {
+		t.Errorf("the summary of a round with its second question skipped reads %q", s.Summary)
+	}
+	s.Round.answer(t, "a round with a question skipped", map[string]any{
+		"ask":   "toolu_ask_skip",
+		"picks": []any{[]any{2.0}, []any{}, []any{1.0}},
+	})
+	if !got.Blank.Off || !got.Blank.Dismiss {
+		t.Errorf("a round passed whole leaves %+v: nothing to send, and only Dismiss open", got.Blank)
+	}
+	if w := got.Whole; w.Step != "›" || !w.Off || !strings.Contains(w.Why, "cannot skip one question") {
+		t.Errorf("a round the host cannot skip in leaves %+v", w)
+	}
+}
+
 // What the card draws of a question beside the answer. A single question
 // stands under its header; the option the session recommends in words carries
 // the brief's mark over a label without the words, and a pick of it is the

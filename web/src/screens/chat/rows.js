@@ -51,7 +51,7 @@ export const FeedWrites = createContext(null);
 // onAct leads to an act from
 // its marker; onDock puts an open request into the
 // form at the end of the feed, and is absent where no form stands.
-export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onShell, copies, onPage, onTask, onAgent, secrets, onSecret, act, onAct, onDock, onClaimWithdraw, chain }) {
+export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCommand, onShell, copies, onPage, onTask, onAgent, secrets, onSecret, act, onAct, onDock, onClaimWithdraw, chain }) {
     const menu = useMenu();
     const writes = useContext(FeedWrites) || {};
     const full = useFullText(session, id, item, writes.stay);
@@ -119,7 +119,8 @@ export function Row({ item, session, id, onFile, onBrief, briefs, onCommand, onS
         return html`<${RequestCard} item=${item} record=${act} placed onOpen=${onDock} onRun=${writes.onRun} />`;
     }
     if (item.role === "brief") {
-        const card = (briefs || []).find((c) => c.id === item.id) || null;
+        const card = (briefs || []).find((c) => c.id === item.id)
+            || (shelved?.has(item.id) ? { id: item.id, gone: true } : null);
         return html`<${BriefDoc} item=${item} card=${card} onOpen=${onBrief} />`;
     }
 
@@ -472,12 +473,12 @@ function PanelCard({ said, item, onBrief }) {
     const gone = item.state === "withdrawn";
     // The notes of a reading are fetched by the name of its file; a file
     // named otherwise leaves the card its path alone.
-    const opens = Boolean(card.Body) && (said.kind !== "reading" || said.id !== "");
+    const opens = Boolean(card.Body) && !said.dismissed && (said.kind !== "reading" || said.id !== "");
     return html`
         <div class=${`sent pnm k-${said.kind}${wait && !gone ? " queued" : ""}${gone ? " withdrawn" : ""}`}>
             <div class="senthead">
                 <span class="sentico">${card.icon()}</span>
-                <span class="sentlabel">${said.declined ? "secret declined" : card.label}</span>
+                <span class="sentlabel">${said.declined ? "secret declined" : said.dismissed ? "brief dismissed" : card.label}</span>
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
             <${card.Gist} said=${said} />
@@ -490,7 +491,7 @@ function PanelCard({ said, item, onBrief }) {
                 `}
                 <${Unfold} open=${raw} onToggle=${() => setRaw(!raw)}
                            more="What the session got" fold="Fold the text" count=${sizeOf(item.text)} />
-                ${said.kind === "brief" && onBrief && html`
+                ${said.kind === "brief" && !said.dismissed && onBrief && html`
                     <button class="mfile pnmgo" type="button" onClick=${() => onBrief(said.id)}>
                         <span class="mfico">${Icon.file()}</span>
                         <span class="mfname">Open the brief</span>
@@ -554,6 +555,8 @@ function RequestGist({ said }) {
 
 // BriefGist is the brief and how much of it was answered.
 function BriefGist({ said }) {
+    if (said.dismissed) return html`<div class="pnmtitle">${`You dismissed the brief “${said.title}”`}</div>
+        ${said.note && html`<div class="pnmnote">${said.note}</div>`}`;
     if (said.decisions) return html`<div class="pnmtitle">${said.title}</div>
         <div class="bdecided">decided: ${said.rows.flatMap((row) => row.picks.map((pick) => pick.label)).join(", ")}</div>
         <div class="pnmmeta">${said.answered} of ${said.total} decided</div>
@@ -855,10 +858,10 @@ function PageCard({ item, copy, onOpen }) {
 // here as well.
 function BriefDoc({ item, card, onOpen }) {
     const decisions = card?.decisions || item.decisions;
-    if (decisions) return html`<div class=${`actmark briefmark${card?.sent ? " done" : " open"}`} data-act=${item.id}>
-        <button type="button" class="actmarker" disabled=${!onOpen} onClick=${() => onOpen && onOpen(item.id)}>
+    if (decisions) return html`<div class=${`actmark briefmark${card?.sent || card?.gone ? " done" : " open"}`} data-act=${item.id}>
+        <button type="button" class="actmarker" disabled=${!onOpen || card?.gone} onClick=${() => onOpen && onOpen(item.id)}>
             ${Icon.plan()}<span class="actkind">BRIEF</span><span class="acttitle">${item.title}</span>
-            <small>${decisions} decisions · ${card?.sent ? "sent" : "yours · below"}</small>
+            <small>${decisions} decisions · ${card?.gone ? briefState(card).word : card?.sent ? "sent" : "yours · below"}</small>
         </button>
     </div>`;
     const row = card ? { ...item, mark: briefState(card) } : item;
@@ -870,7 +873,7 @@ function BriefDoc({ item, card, onOpen }) {
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
             <div class="mflist">
-                <${BriefCard} item=${row} onOpen=${onOpen} named=${false} />
+                <${BriefCard} item=${row} onOpen=${card?.gone ? null : onOpen} named=${false} />
             </div>
         </div>
     `;

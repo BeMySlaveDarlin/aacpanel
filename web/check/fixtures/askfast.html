@@ -15,8 +15,9 @@
 // Then what the card draws of a question beside the answer: a single question
 // with an option the session recommends in words, gone to by an arrow and
 // taken by Enter; words of one's own a codex question keeps out of sight; a
-// round gone through by the strip of its steps; and an answer held on its way,
-// and one the host refuses.
+// round gone through by the strip of its steps; an answer held on its way,
+// and one the host refuses. And a round with a question passed without an
+// answer, one passed whole, and one where the host cannot pass any.
 import { h, render } from "preact";
 import { html } from "/src/html.js";
 import { Ask } from "/src/screens/ask.js";
@@ -242,6 +243,59 @@ window.done = (async () => {
     await until(() => /Choose the region/.test(text(root.querySelector(".bdecision-q"))));
     result.strip.push({ where: where(), question: text(root.querySelector(".bdecision-q")), current: current() });
     result.stripSent = sent.length;
+
+    // A step with no answer is passed by the way on, which says so, and a field
+    // left with spaces in it is no answer; an answered one is only gone past.
+    const next = () => root.querySelector(".bdecision-next");
+    const pass = async (to) => {
+        next().click();
+        if (!await until(() => where().startsWith(to))) throw new Error(`the round did not go on to ${to}`);
+    };
+    const step = async (index) => {
+        root.querySelector(`.bdecision-segment[data-step="${index}"]`).click();
+        await until(() => where().startsWith(`Question ${index + 1}`));
+    };
+    mount({ ask: { ...round, toolUseId: "toolu_ask_skip" }, stream: true });
+    if (!await until(() => next())) throw new Error("the round to skip in did not show");
+    await settled();
+    result.skip = { blank: text(next()) };
+    options()[1].querySelector(".bchoice-pick").click();
+    if (!await until(() => where().startsWith("Question 2"))) throw new Error("a pick did not go on");
+    root.querySelector(".askown .bchoice-pick").click();
+    if (!await until(() => root.querySelector(".askown textarea.askinput"))) throw new Error("no field for words in the round");
+    type(root.querySelector(".askown textarea.askinput"), "  ");
+    await settled();
+    result.skip.spaces = text(next());
+    await step(0);
+    result.skip.answered = text(next());
+    await step(1);
+    await pass("Question 3");
+    options()[0].querySelector(".bchoice-pick").click();
+    if (!await until(() => where() === "Summary")) throw new Error("the last pick did not end in the summary");
+    result.skip.summary = [...root.querySelectorAll(".bsummary-row > span:nth-child(2)")].map(text);
+    send().click();
+    result.skip.round = await done();
+
+    mount({ ask: { ...round, toolUseId: "toolu_ask_blank" }, stream: true });
+    if (!await until(() => next())) throw new Error("the round to leave blank did not show");
+    await settled();
+    await pass("Question 2");
+    await pass("Question 3");
+    await pass("Summary");
+    result.blank = { off: send().disabled, dismiss: !root.querySelector(".askdrop").disabled };
+
+    // Gemini in a terminal: no step offers to skip, and the summary holds the
+    // answer back until every question has one.
+    mount({ ask: { ...round, toolUseId: "toolu_ask_whole" }, agy: true });
+    if (!await until(() => next())) throw new Error("the round of a terminal did not show");
+    await settled();
+    result.whole = { step: text(next()) };
+    options()[0].querySelector(".bchoice-pick").click();
+    await until(() => where().startsWith("Question 2"));
+    await pass("Question 3");
+    await pass("Summary");
+    result.whole.off = send().disabled;
+    result.whole.why = text(root.querySelector(".askwhole"));
 
     // An answer on its way puts the card down to a bar that says so, and the
     // host refusing it brings the card back with the reason.

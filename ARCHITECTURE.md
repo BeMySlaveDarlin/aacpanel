@@ -703,6 +703,18 @@ creating another letter. The live author receives it, or a live session in the
 same directory carries the work on. Without either, the send is refused and
 the draft stays open. No new right or action is needed.
 
+**A brief not sent yet is dismissed, not just removed.** Its session may be
+waiting for the answers, so `POST /api/briefs/{id}/dismiss` first sends it a
+letter the way decisions go — no decisions were made, the person will answer in
+the conversation, and the notes they had typed — and then takes the document
+and its draft off the shelf. With no live session to tell, the brief goes all
+the same and the screen says so; a live session that did not take the letter
+keeps the brief. The document staying after the letter went leaves
+`dismissed_at` on the draft: dismissing again only removes it, and the mark
+belongs to one publication as the answers do. A sent brief is refused here and
+keeps Remove, which tells nobody. The cross on the shelf follows the same rule,
+and a document of the unsupported form is only removed.
+
 The collector accepts only the task-and-decisions form for publication.
 A question document found on the shelf still has a card, but opening or
 answering it reports that its format is unsupported. Drafts use only the
@@ -1380,6 +1392,18 @@ before its words go; for a question codex asked without waiting, that way tells
 codex the person will answer in the conversation. A note
 sent to a terminal session is refused with the answer: its dialog has no field
 for one, and an answer that silently lost it would say less than the person did.
+
+**Any question of a round can be skipped, and a whole round is dismissed.** On a
+step with no answer the way on reads "Skip ›", the review marks the question
+Skipped, and the answer goes with the rest; with nothing answered Send stays
+shut and the executor refuses the answer. What the session reads for a skipped
+question is its agent's own: claude on the stream gets no entry for it in
+`answers`, in a terminal its tab is passed with an arrow or Tab, codex gets an
+empty list of answers, Gemini on the stream reads `User Skipped` on the line of
+the question, the words agy itself writes for one. A Gemini dialog in a terminal
+is the exception: it names Esc as skip, but not whether Esc passes the question
+or closes the round, so the panel waits there for every answer, the review says
+why, and the executor refuses a skip before it presses a key.
 
 The question's prose uses the feed's Markdown renderer for Claude, Codex and
 MCP forms. An inline plan becomes a list only when consecutive `1)` and `2)`
@@ -2373,7 +2397,8 @@ third-party MCP servers wait for explicit approval, except in `auto`: there the
 person has let the session act on its own, and the holder approves every MCP
 tool, the panel's and other servers' alike. Blocking `ask_question`
 calls end the ACP turn (`stopReason: end_turn`) while leaving the pending
-question in the holder; answering (`OpAnswer`) formats the picks and starts the
+question in the holder; answering (`OpAnswer`) formats the picks, naming a
+question left without one as skipped, and starts the
 next `session/prompt` turn, and dismissing (`OpDismiss`) sends the panel's
 dismissal marker. Every panel MCP tool call from `agy` proves its conversation
 through `_meta` (`antigravity.google/conversation_id` and

@@ -560,6 +560,40 @@ func TestAgyPermissionProtocolOnlyAndAskAnswerDismiss(t *testing.T) {
 	}
 }
 
+// A question of a round passed without an answer goes to the holder with no
+// answer of its own, and the holder names it skipped; a round answered in
+// nothing never reaches the holder.
+func TestAgyRoundSkipsAQuestion(t *testing.T) {
+	f := startFakeAgyHolder(t, testAgySID, "gem")
+	e := New(nil, "")
+	f.mu.Lock()
+	f.state.Ask = &agy.Ask{SessionID: testAgySID, ToolUseID: "ask-3", Questions: []agy.AskQuestion{
+		{ID: "q1", Text: "Color?", Options: []agy.AskOption{{Label: "Red"}, {Label: "Blue"}}},
+		{ID: "q2", Text: "Size?", Options: []agy.AskOption{{Label: "S"}, {Label: "L"}}},
+		{ID: "q3", Text: "When?", Options: []agy.AskOption{{Label: "Now"}, {Label: "Later"}}},
+	}}
+	f.mu.Unlock()
+	answer := func(id string, picks [][]int) error {
+		_, err := e.Execute(t.Context(), action.Request{ID: id, Kind: action.SessionAnswer, Target: "gem",
+			Answer: &action.Answer{AskID: "ask-3", Picks: picks}})
+		return err
+	}
+	if err := answer("empty", [][]int{{}, {}, {}}); err == nil || !strings.Contains(err.Error(), "nothing to send") {
+		t.Fatalf("a round answered in nothing = %v, want a refusal", err)
+	}
+	if got := f.lastReq(); got.Op == agy.OpAnswer {
+		t.Fatalf("a round answered in nothing reached the holder: %+v", got)
+	}
+	if err := answer("skip", [][]int{{2}, {}, {1}}); err != nil {
+		t.Fatalf("a round with its second question skipped: %v", err)
+	}
+	got := f.lastReq()
+	if _, said := got.Answers["q2"]; said || got.Op != agy.OpAnswer || len(got.Answers) != 2 ||
+		!slices.Equal(got.Answers["q1"], []string{"Blue"}) || !slices.Equal(got.Answers["q3"], []string{"Now"}) {
+		t.Fatalf("answer request = %+v", got)
+	}
+}
+
 func TestAgyAskMissingOrReplaced(t *testing.T) {
 	f := startFakeAgyHolder(t, testAgySID, "gem")
 	e := New(nil, "")

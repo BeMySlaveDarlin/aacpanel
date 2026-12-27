@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -297,12 +298,25 @@ func asksOf(sessionID string) ([]storedAsk, error) {
 	return asks, nil
 }
 
+// errNothingSaid refuses a round left whole without an answer. A question of
+// it can be skipped; a person with nothing to say to any dismisses the round,
+// and the session hears they will answer in the conversation.
+var errNothingSaid = errors.New("there is nothing to send: no option was picked and not a word was written")
+
+func nothingSaid(picks [][]int, texts []string) bool {
+	return !slices.ContainsFunc(picks, func(p []int) bool { return len(p) > 0 }) &&
+		!slices.ContainsFunc(texts, func(t string) bool { return strings.TrimSpace(t) != "" })
+}
+
 func answerKeys(ask storedAsk, picks [][]int, texts []string) ([]dialogStep, error) {
 	if len(picks) != len(ask.Questions) {
 		return nil, fmt.Errorf("there are %d questions, but %d answers arrived", len(ask.Questions), len(picks))
 	}
 	if len(texts) > 0 && len(texts) != len(ask.Questions) {
 		return nil, fmt.Errorf("there are %d questions, but %d free-form answers arrived", len(ask.Questions), len(texts))
+	}
+	if nothingSaid(picks, texts) {
+		return nil, errNothingSaid
 	}
 	single := len(ask.Questions) == 1 && !ask.Questions[0].Multi
 
@@ -346,7 +360,6 @@ func answerKeys(ask storedAsk, picks [][]int, texts []string) ([]dialogStep, err
 			keys = append(keys, dialogStep{keys: strconv.Itoa(pick)})
 		}
 		switch {
-		case single && len(chosen) == 0:
 		case q.hasPreview() && len(chosen) > 0:
 			keys = append(keys, dialogStep{keys: enterKey})
 			needSubmit = needSubmit || !single
@@ -363,9 +376,6 @@ func answerKeys(ask storedAsk, picks [][]int, texts []string) ([]dialogStep, err
 	}
 	if needSubmit {
 		keys = append(keys, dialogStep{keys: submitPick})
-	}
-	if len(keys) == 0 {
-		return nil, fmt.Errorf("there is nothing to press: no option was picked and not a word was written")
 	}
 	return keys, nil
 }

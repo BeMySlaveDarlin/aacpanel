@@ -346,6 +346,35 @@ func TestAnAnswerOnTheStreamIsTheWordsOfTheOptions(t *testing.T) {
 	}
 }
 
+// A question passed without an answer is left out of the answers, and the
+// journal says it was skipped; a round answered in nothing is refused.
+func TestAStreamRoundSkipsAQuestion(t *testing.T) {
+	f := onTheStream(t, true, question())
+	e, _ := newTest(t, "")
+	r := req(action.SessionAnswer, "demo")
+	r.Answer = &action.Answer{AskID: "toolu_q", Picks: [][]int{{}, {}, {}}}
+	if _, err := e.Execute(context.Background(), r); err == nil || len(f.asked()) != 0 {
+		t.Fatalf("a round answered in nothing went to the holder: %v", err)
+	}
+	r = req(action.SessionAnswer, "demo")
+	r.Answer = &action.Answer{AskID: "toolu_q", Picks: [][]int{{2}, {}, {1}}}
+	detail, err := e.Execute(context.Background(), r)
+	if err != nil || !strings.Contains(detail, "Blue · skipped · no") {
+		t.Fatalf("a round with its second question skipped: %q, %v", detail, err)
+	}
+	var body struct {
+		UpdatedInput struct {
+			Answers map[string]string `json:"answers"`
+		} `json:"updatedInput"`
+	}
+	if err := json.Unmarshal(only(t, f).Response, &body); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"Pick a colour": "Blue", "Anything else": "no"}; !reflect.DeepEqual(body.UpdatedInput.Answers, want) {
+		t.Errorf("the round was answered %v, want %v", body.UpdatedInput.Answers, want)
+	}
+}
+
 // Words of one's own go beside the picks of a multiple choice as one more item
 // of its list.
 func TestOwnWordsGoBesideThePicksOfAMultipleChoice(t *testing.T) {

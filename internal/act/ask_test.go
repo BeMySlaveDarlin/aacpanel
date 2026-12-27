@@ -7,7 +7,9 @@ import (
 	"aacpanel/internal/question"
 )
 
-func TestAskRequiresTheWholeAnswerAndBuildsOneLetter(t *testing.T) {
+// Every question of an ask has its place in the answer, blank when it was
+// skipped; one answered in nothing is refused.
+func TestAskTakesSkippedQuestionsAndBuildsOneLetter(t *testing.T) {
 	row := Record{ID: strings.Repeat("a", 32), Kind: "ask", Body: Body{Source: "prose", Questions: []question.Question{
 		{Question: "Which checks?", Multi: true, Options: []question.Option{{Label: "Unit"}, {Label: "Integration"}}},
 		{Question: "Which branch?"},
@@ -19,7 +21,7 @@ func TestAskRequiresTheWholeAnswerAndBuildsOneLetter(t *testing.T) {
 	}
 	for _, answers := range [][]question.Answer{
 		nil, valid[:2], append(append([]question.Answer{}, valid...), question.Answer{Text: "extra"}),
-		{{Picks: []string{"Unit"}}, {Text: " "}, {Picks: []string{"Yes"}}},
+		{{}, {Text: " "}, {}},
 		{{Picks: []string{"Unit", "Other"}}, {Text: "main"}, {Picks: []string{"Yes"}}},
 		{{Picks: []string{"Unit", "Unit"}}, {Text: "main"}, {Picks: []string{"Yes"}}},
 		{{Picks: []string{"Unit"}}, {Picks: []string{"main"}}, {Picks: []string{"Yes"}}},
@@ -32,6 +34,13 @@ func TestAskRequiresTheWholeAnswerAndBuildsOneLetter(t *testing.T) {
 	want := "The person answered the questions of your last message (" + row.ID + "):\n1. Which checks?\n   Unit, Integration; include smoke\n2. Which branch?\n   main\n3. Deploy?\n   Yes"
 	if got := row.Reply("", "", valid...); got != want {
 		t.Fatalf("letter: %q, want %q", got, want)
+	}
+	valid[1] = question.Answer{Text: " "}
+	if err := row.ValidateAnswer("", "", valid...); err != nil {
+		t.Fatalf("an ask with a question skipped is refused: %v", err)
+	}
+	if got := row.Reply("", "", valid...); got != strings.Replace(want, "main", "skipped", 1) {
+		t.Fatalf("letter with a question skipped: %q", got)
 	}
 	row.Body.Source = "tool"
 	if got := row.Reply("", "", valid...); !strings.HasPrefix(got, "The person answered your ask (") {

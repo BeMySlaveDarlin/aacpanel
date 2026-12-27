@@ -808,7 +808,7 @@ func TestPeerRoutesClassified(t *testing.T) {
 		"POST /api/acts": true, "POST /api/turn": true, "POST /api/checklist/idle": true,
 		"GET /api/acts": true, "GET /api/acts/{id}": true,
 		"GET /api/briefs": true, "GET /api/briefs/{id}": true, "PUT /api/briefs/{id}": true,
-		"POST /api/briefs/{id}/send": true, "DELETE /api/briefs/{id}": true,
+		"POST /api/briefs/{id}/send": true, "POST /api/briefs/{id}/dismiss": true, "DELETE /api/briefs/{id}": true,
 		"GET /api/secrets":   true,
 		"GET /api/artifacts": true, "GET /api/artifacts/{id}": true, "GET /api/artifacts/{id}/page": true,
 		"GET /api/plugins": true, "POST /api/plugins/install": true, "GET /api/plugins/versions/{id}": true,

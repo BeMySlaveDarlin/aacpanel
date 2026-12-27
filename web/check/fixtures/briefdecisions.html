@@ -42,6 +42,7 @@ let releaseDecisionSave = null;
 let holdDecisionSave = false;
 let releaseDecisionSend = null;
 let holdDecisionSend = false;
+let dismissRefused = false;
 const decisionCalls = [];
 
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -58,6 +59,11 @@ window.fetch = async (url, init) => {
         if (decisionRefused) return new Response("The draft was refused", { status: 503 });
         decisionSaved = JSON.parse(init.body).answers;
         return json({ draft: { answers: decisionSaved } });
+    }
+    if (method === "DELETE") return json({ ok: true });
+    if (u.endsWith("/dismiss")) {
+        if (dismissRefused) return new Response("the session was told, but the brief was not removed", { status: 503 });
+        return json({ ok: true, told: false });
     }
     if (method === "POST") {
         if (holdDecisionSend) await new Promise(resolve => { releaseDecisionSend = resolve; });
@@ -76,9 +82,10 @@ const current = () => q(".bdecision")?.dataset.decision || "summary";
 const copy = () => JSON.parse(JSON.stringify(decisionSaved));
 const input = (el, value) => { el.value = value; el.dispatchEvent(new Event("input", { bubbles: true })); };
 let sent = 0;
+let gone = 0;
 const show = async () => {
     render(null, root);
-    render(h(ToastHost, null, h(GateHost, null, h(Brief, { id: "search-plan", onSession: () => { sent += 1; } }))), root);
+    render(h(ToastHost, null, h(GateHost, null, h(Brief, { id: "search-plan", onSession: () => { sent += 1; }, onGone: () => { gone += 1; } }))), root);
     await until(() => form(), "the decision form");
 };
 const jump = async (index, id) => {
@@ -220,8 +227,43 @@ window.done = (async () => {
     releaseDecisionSave();
     await until(() => q(".bdecision-send").textContent.trim() === "Sent", "the send after both saves");
     const raced = decisionSaved.decisions.index.picks;
+
+    // The button that takes the brief off asks once. A brief already sent is
+    // only removed; one still open is dismissed after the note typed a moment
+    // before is saved, and a refusal leaves it with the reason on the screen.
+    const away = () => q(".bdecision-remove");
+    const label = () => away().textContent.trim();
+    const press = async () => {
+        const asks = `${label()} it?`;
+        away().click();
+        await until(() => label() === asks, asks);
+        const before = decisionCalls.length;
+        away().click();
+        await until(() => decisionCalls.length > before, "the request behind the button");
+        return asks;
+    };
+    const leaving = { sent: await press() };
+    await until(() => gone === 1, "the sent brief removed");
+    leaving.removed = decisionCalls.at(-1);
+
+    decisionSent = false;
+    decisionSaved = {};
+    dismissRefused = true;
+    await show();
+    q(".bdecision-addnote").open = true;
+    input(q("textarea"), "Ask me later");
+    const typed = decisionCalls.length;
+    leaving.open = await press();
+    await until(() => q(".bdecision-error"), "the refused dismissal");
+    leaving.calls = decisionCalls.slice(typed);
+    leaving.note = decisionSaved.decisions?.index?.note;
+    leaving.refused = { error: q(".bdecision-error").textContent, label: label(), gone: gone - 1 };
+    dismissRefused = false;
+    await press();
+    await until(() => gone === 2, "the brief dismissed");
+    leaving.toast = root.querySelector(".toast")?.textContent || "";
     return { before, summary, summaryJump, multiStayed, stripJump, autoAdvance, typingStayed, keyboard, details,
         summaryNotes, unchanged, emptyDisabled, readonly, draftReopened, accepted, collapsed, rounding, changed, final, calls,
-        sending, locked, state, sentState, reopened, refused, raced };
+        sending, locked, state, sentState, reopened, refused, raced, leaving };
 })();
 </script>

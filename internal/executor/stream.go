@@ -3,7 +3,6 @@ package executor
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -537,7 +536,7 @@ func answersFor(in askInput, picks [][]int, texts []string) (map[string]string, 
 		said = append(said, told)
 	}
 	if len(answers) == 0 {
-		return nil, "", errors.New("there is nothing to send: no option was picked and not a word was written")
+		return nil, "", errNothingSaid
 	}
 	return answers, strings.Join(said, " · "), nil
 }

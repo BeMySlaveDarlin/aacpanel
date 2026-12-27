@@ -1200,6 +1200,9 @@ func agyTmuxPermit(ctx context.Context, ts agyTmux, pick *action.Permit) (string
 //   - Multi-select: digits toggle [x] without submitting, then Enter submits.
 //   - Free-text write-in: refused before sending any key — the person enters
 //     it directly in the Terminal tab rather than blind-typing after a digit.
+//   - A skipped question: refused before sending any key. The dialog names Esc
+//     as skip, but not whether it passes the question or closes the round, and
+//     a round closed halfway loses the answers after it.
 func agyTmuxAnswer(ctx context.Context, ts agyTmux, ans *action.Answer) (string, error) {
 	if ans == nil {
 		return "", fmt.Errorf("answer with no options picked")
@@ -1212,6 +1215,11 @@ func agyTmuxAnswer(ctx context.Context, ts agyTmux, ans *action.Answer) (string,
 	for _, text := range ans.Texts {
 		if strings.TrimSpace(text) != "" {
 			return "", fmt.Errorf("session %s runs in tmux: free-text write-in answers are entered in the Terminal tab — nothing was pressed", ts.Name)
+		}
+	}
+	for i, picks := range ans.Picks {
+		if len(picks) == 0 {
+			return "", fmt.Errorf("session %s runs in tmux, where the panel cannot skip one question of a round: question %d has no answer — nothing was pressed", ts.Name, i+1)
 		}
 	}
 	pane, err := tmuxPaneFor(ctx, ts.PID)
@@ -1239,9 +1247,6 @@ func agyTmuxAnswer(ctx context.Context, ts agyTmux, ans *action.Answer) (string,
 		picks := ans.Picks[qIdx]
 		if !q.Multi && len(picks) > 1 {
 			return "", fmt.Errorf("question %d takes one option, not %d", qIdx+1, len(picks))
-		}
-		if len(picks) == 0 {
-			return "", fmt.Errorf("question %d has no answer", qIdx+1)
 		}
 		for i, pick := range picks {
 			if pick < 1 || pick > len(q.Options) {

@@ -153,6 +153,35 @@ func TestCodexQuestionIsAnsweredAndDismissed(t *testing.T) {
 	}
 }
 
+// A question of plan mode passed without an answer goes as codex's own client
+// sends one, with no answers under it; a round answered in nothing is refused.
+func TestCodexRoundSkipsAQuestion(t *testing.T) {
+	srv, e := onCodex(t, func(srv *codextest.Server) {
+		var asked []any
+		for _, id := range []string{"indent", "width", "quotes"} {
+			asked = append(asked, map[string]any{"id": id, "header": id, "question": id + "?", "isOther": true, "isSecret": false,
+				"options": []any{map[string]any{"label": "A", "description": ""}, map[string]any{"label": "B", "description": ""}}})
+		}
+		srv.Ask(codexThread, "item/tool/requestUserInput", map[string]any{"turnId": "turn-x", "itemId": "call_3", "isBlocking": true, "questions": asked})
+	})
+	waitFor(t, "the round to reach the executor", func() bool { return len(e.codex.Find(codexName)[0].Link.Pending(codexThread)) == 1 })
+	answer := func(picks [][]int) error {
+		_, err := e.Execute(t.Context(), action.Request{Kind: action.SessionAnswer, Target: codexName,
+			Answer: &action.Answer{AskID: "call_3", Picks: picks}})
+		return err
+	}
+	if err := answer([][]int{{}, {}, {}}); err == nil || !strings.Contains(err.Error(), "nothing to send") {
+		t.Fatalf("a round answered in nothing = %v, want a refusal", err)
+	}
+	if err := answer([][]int{{2}, {}, {1}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the answer to reach the daemon", func() bool { return len(srv.Answers()) == 1 })
+	if got := string(srv.Answers()[0].Result); got != `{"answers":{"indent":{"answers":["B"]},"quotes":{"answers":["A"]},"width":{"answers":[]}}}` {
+		t.Errorf("the daemon got %s", got)
+	}
+}
+
 // A form of an MCP server is answered field by field; a note has no place in
 // it, and a decline sends no content.
 func TestCodexFormOfAnMcpServer(t *testing.T) {

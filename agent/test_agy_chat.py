@@ -249,10 +249,22 @@ class FeedParsing(AgyChatBase):
             {"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
              "created_at": "2026-10-10T10:00:06Z",
              "content": f"Created At: 2026-10-10T10:00:06Z\nA1: {agy.DISMISSED}"},
+            {"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+             "created_at": "2026-10-10T10:00:08Z",
+             "tool_calls": [{"name": "ask_question", "args": {"questions": [
+                 {"question": "Colour?", "options": ["Red", "Blue"]},
+                 {"question": "Size?", "options": ["S", "L"]},
+             ]}}]},
+            {"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+             "created_at": "2026-10-10T10:00:09Z",
+             "content": "Created At: 2026-10-10T10:00:09Z\n"
+                        "A1: 1: Red\n2: User Skipped\nA2: 1: Red\n2: User Skipped"},
         ]
         self.write_transcript(lines=lines)
         asked = [i for i in chat.answer({"session": SID, "limit": 20})["items"] if i["role"] == "asked"]
-        self.assertEqual(len(asked), 2)
+        self.assertEqual(len(asked), 3)
+        self.assertEqual(asked[2]["asked"], [{"text": "Colour?", "answer": ["Red"]}, {"text": "Size?"}],
+                         "a question skipped must not show the marker as its answer")
         self.assertEqual(asked[0]["asked"], [
             {"text": "Deploy target?", "answer": ["Staging"]},
             {"text": "Run migrations?", "answer": ["Yes"]},

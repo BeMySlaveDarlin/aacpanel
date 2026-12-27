@@ -254,6 +254,13 @@ func TestAnswerKeysRefusesImpossible(t *testing.T) {
 		picks:     [][]int{{}},
 		texts:     []string{"put it at the bottom, like a tab bar"},
 	}, {
+		name: "a batch with nothing answered: Submit would send it empty",
+		questions: []askQ{
+			{options: []string{"Porridge", "Omelette"}},
+			{multi: true, options: []string{"Coffee", "Tea"}},
+		},
+		picks: [][]int{{}, {}},
+	}, {
 		name:      "a lone question with a preview and nothing picked: Enter would pick the first option blind",
 		questions: []askQ{{options: []string{"Side menu", "Top bar"}, preview: "+---+"}},
 		picks:     [][]int{{}},

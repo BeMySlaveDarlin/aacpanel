@@ -26,7 +26,7 @@ window.fetch = async (url, init) => {
     if (url === "/api/briefs") return json({ briefs: [
         { id: legacy.id, title: legacy.title, decisions: 0 }, { id: modern.id, title: modern.title, decisions: 1 },
     ] });
-    if (method === "DELETE") return json({ ok: true });
+    if (method !== "GET") return json({ ok: true, told: true });
     if (url === "/api/briefs/legacy") {
         if (apiError) return new Response("this brief's format is not supported: publish a task with decisions", { status: 422 });
         return json({ brief: legacy });
@@ -60,10 +60,16 @@ window.done = (async () => {
     cards()[1].click();
     await until(() => document.querySelector(".bdecision-remove"), "the supported document");
     document.querySelector(".bdecision-remove").click();
-    await until(() => document.querySelector(".bdecision-remove")?.textContent.includes("Remove it?"), "the removal question");
-    const beforeConfirm = calls.filter(call => call.startsWith("DELETE")).length;
+    await until(() => document.querySelector(".bdecision-remove")?.textContent.includes("Dismiss it?"), "the dismissal question");
+    const beforeConfirm = calls.filter(call => !call.startsWith("GET")).length;
     document.querySelector(".bdecision-remove").click();
-    await until(() => cards().length === 2, "the shelf after removal");
-    return { titles, raw, fields, refusal, beforeConfirm, removed: calls.filter(call => call.startsWith("DELETE")), returned: true };
+    await until(() => cards().length === 2, "the shelf after the dismissal");
+    // Nobody can answer the old form, so its session is waiting for nothing.
+    document.querySelector(".bcard-x").click();
+    await until(() => document.querySelector(".bcard-x.asking"), "the removal question on the shelf");
+    const legacyAsks = document.querySelector(".bcard-x.asking").textContent;
+    document.querySelector(".bcard-x.asking").click();
+    await until(() => cards().length === 1, "the unsupported brief removed");
+    return { titles, raw, fields, refusal, beforeConfirm, legacyAsks, removed: calls.filter(call => !call.startsWith("GET")), returned: true };
 })();
 </script>

@@ -193,6 +193,124 @@ func TestDecisionBriefRefusalsKeepDraftOpenPG(t *testing.T) {
 	}
 }
 
+func (d *briefDesk) dismiss(t *testing.T) (code int, told bool, said string) {
+	t.Helper()
+	w := d.request(http.MethodPost, "", d.srv.apiBriefDismiss)
+	var body struct {
+		Told bool `json:"told"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	return w.Code, body.Told, w.Body.String()
+}
+
+// A brief the person puts away undecided is a letter to its session, with the
+// notes typed by then, and then a document off the shelf. The removal failing
+// leaves the brief and says so, and dismissing it again only removes it.
+func TestDismissedBriefTellsItsSessionOncePG(t *testing.T) {
+	doc := decisionBrief(t)
+	doc.ID = "dismissed-brief"
+	desk, shelf := openBriefDesk(t, doc)
+	t.Cleanup(func() { desk.srv.db.DropBriefDraft(t.Context(), doc.ID) })
+	desk.srv.host = host.NewReader(snapshotWith(t, `{"sessions":[{"session":"author","sessionId":"`+doc.SessionID+`","cwd":"/srv/proj"}]}`))
+	client, fake := startFakeExec(t, action.Response{OK: false, Error: "session unavailable"})
+	desk.srv.exec = client
+	if code := desk.save(`{"decisions":{"order":{"picks":["B"],"note":"Not now"}},"note":"Let us talk first"}`); code != http.StatusOK {
+		t.Fatalf("save: %d", code)
+	}
+
+	if code, _, _ := desk.dismiss(t); code == http.StatusOK || shelf.drops != 0 {
+		t.Fatalf("a letter the live session did not get: %d, the brief removed %d times", code, shelf.drops)
+	}
+	<-fake.got
+
+	client, fake = startFakeExec(t, action.Response{OK: true})
+	desk.srv.exec = client
+	shelf.stuck = true
+	if code, _, said := desk.dismiss(t); code == http.StatusOK || !strings.Contains(said, "the disk is read-only") {
+		t.Fatalf("a brief that stayed on the shelf: %d %s", code, said)
+	}
+	got := <-fake.got
+	want := "The person dismissed the brief \"Prepare the rollout\" (dismissed-brief): no decisions were made. They will answer in the conversation.\n\n" +
+		"Their note:\n1. Rollout order: two steps: Not now\nLet us talk first"
+	if got.Kind != action.SessionSend || got.Target != "author" || got.Text != want || got.MessageID == "" || got.MessageID == briefMessageID(doc) {
+		t.Fatalf("the letter: %+v", got)
+	}
+
+	shelf.stuck = false
+	if code, told, said := desk.dismiss(t); code != http.StatusOK || !told || shelf.drops != 1 {
+		t.Fatalf("dismissed again: %d %s, removed %d times", code, said, shelf.drops)
+	}
+	select {
+	case got := <-fake.got:
+		t.Fatalf("the session was told twice: %+v", got)
+	default:
+	}
+	if draft, err := desk.srv.db.BriefDraftOf(t.Context(), doc.ID, doc.Born()); err != nil || draft.Decided() != 0 {
+		t.Fatalf("the answers outlived the document: %+v, %v", draft, err)
+	}
+}
+
+// The mark that a session was told belongs to one publication: the brief
+// published again under the name is told of its own dismissal.
+func TestDismissalMarkStaysWithItsPublicationPG(t *testing.T) {
+	doc := decisionBrief(t)
+	doc.ID = "dismissed-again"
+	desk, shelf := openBriefDesk(t, doc)
+	t.Cleanup(func() { desk.srv.db.DropBriefDraft(t.Context(), doc.ID) })
+	desk.srv.host = host.NewReader(snapshotWith(t, `{"sessions":[{"session":"author","sessionId":"`+doc.SessionID+`","cwd":"/srv/proj"}]}`))
+	client, fake := startFakeExec(t, action.Response{OK: true})
+	desk.srv.exec = client
+	shelf.stuck = true
+	desk.dismiss(t)
+	first := <-fake.got
+
+	again := *doc
+	again.At = "2026-09-16T00:00:00Z"
+	shelf.publish(&again)
+	if code := desk.save(`{"decisions":{"order":{"note":"New"}}}`); code != http.StatusOK {
+		t.Fatalf("save: %d", code)
+	}
+	desk.dismiss(t)
+	select {
+	case got := <-fake.got:
+		if got.MessageID == first.MessageID || !strings.Contains(got.Text, "New") {
+			t.Fatalf("the letter about the second publication: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the second publication went without a letter: it took the mark of the first")
+	}
+}
+
+// With nobody left to tell, the brief goes all the same and the answer says
+// so; a brief already sent is settled and is not dismissed.
+func TestDismissedBriefWithoutASessionAndAfterSendingPG(t *testing.T) {
+	doc := decisionBrief(t)
+	doc.ID = "dismissed-alone"
+	desk, shelf := openBriefDesk(t, doc)
+	t.Cleanup(func() { desk.srv.db.DropBriefDraft(t.Context(), doc.ID) })
+	desk.srv.host = host.NewReader(snapshotWith(t, `{"sessions":[]}`))
+	if code, told, said := desk.dismiss(t); code != http.StatusOK || told || shelf.drops != 1 {
+		t.Fatalf("a brief with no session: %d %s, removed %d times", code, said, shelf.drops)
+	}
+
+	if code := desk.save(`{"decisions":{"order":{"picks":["A"]}}}`); code != http.StatusOK {
+		t.Fatalf("save: %d", code)
+	}
+	if code := desk.send(); code != http.StatusOK {
+		t.Fatalf("send: %d", code)
+	}
+	client, fake := startFakeExec(t, action.Response{OK: true})
+	desk.srv.exec = client
+	if code, _, said := desk.dismiss(t); code != http.StatusConflict || shelf.drops != 1 {
+		t.Fatalf("a sent brief was dismissed: %d %s, removed %d times", code, said, shelf.drops)
+	}
+	select {
+	case got := <-fake.got:
+		t.Fatalf("a sent brief went with a letter of its dismissal: %+v", got)
+	default:
+	}
+}
+
 func (d *briefDesk) draft(t *testing.T, born string) store.BriefDraft {
 	t.Helper()
 	draft, err := d.srv.db.BriefDraftOf(t.Context(), d.id, born)

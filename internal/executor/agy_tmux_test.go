@@ -471,6 +471,17 @@ func TestAgyTmuxSendStopDialogsAndClose(t *testing.T) {
 		t.Fatalf("write-in answer sent keys into tmux: %q", got)
 	}
 
+	// 5c. A round with a question skipped is refused before its first digit.
+	_ = os.WriteFile(stand.screenFile, []byte(strings.ReplaceAll(goldenAgyQuestionSingle, "Question 1/1", "Question 1/2")), 0o600)
+	rSkip := req(action.SessionAnswer, "gem-t")
+	rSkip.Answer = &action.Answer{AskID: "agy-ask-5", Picks: [][]int{{2}, {}}}
+	if _, err := e.Execute(context.Background(), rSkip); err == nil || !strings.Contains(err.Error(), "question 2 has no answer") {
+		t.Fatalf("a skipped question on tmux = %v, want a refusal that names it", err)
+	}
+	if got := readText(t, stand.keyLog); got != "" {
+		t.Fatalf("a round with a question skipped sent keys into tmux: %q", got)
+	}
+
 	// 6. SessionStop sends Escape.
 	_ = os.WriteFile(stand.keyLog, nil, 0o600)
 	if _, err := e.Execute(context.Background(), req(action.SessionStop, "gem-t")); err != nil {

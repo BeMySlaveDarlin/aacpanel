@@ -3,23 +3,22 @@ import { useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { BackHead, useBackClose } from "../ui/back.js";
-import { drop, one } from "../data/briefs.js";
+import { UNTOLD, one } from "../data/briefs.js";
 import { useToast } from "../ui/toasts.js";
 import { BriefDecisions } from "./briefdecisions.js";
 
-export function Brief({ id, snapshot, onBack, onSession, embedded }) {
+// onGone hears that the brief is off the shelf; the way back stands in for it.
+export function Brief({ id, snapshot, onBack, onSession, onGone = onBack, embedded }) {
     useBackClose(Boolean(onBack), onBack);
     const [doc, setDoc] = useState(null);
     const [draft, setDraft] = useState(null);
     const [error, setError] = useState("");
-    const [dropping, setDropping] = useState("");
     const toast = useToast();
 
     useEffect(() => {
         let gone = false;
         setDoc(null);
         setError("");
-        setDropping("");
         one(id)
             .then((body) => {
                 if (gone) return;
@@ -34,23 +33,9 @@ export function Brief({ id, snapshot, onBack, onSession, embedded }) {
         return () => { gone = true; };
     }, [id]);
 
-    // The document goes off the shelf of the host, and the answers to it with
-    // it: what is left otherwise is a record with nothing to open behind it.
-    const remove = async () => {
-        if (dropping === "going") return;
-        if (dropping !== "asking") {
-            setDropping("asking");
-            return;
-        }
-        setDropping("going");
-        try {
-            await drop(id);
-        } catch (e) {
-            setDropping("");
-            toast(String((e && e.message) || e));
-            return;
-        }
-        onBack();
+    const gone = (reply) => {
+        if (reply.told === false) toast(UNTOLD);
+        onGone();
     };
 
     // The screen is one layer in every state it has, so its way out is drawn
@@ -75,5 +60,5 @@ export function Brief({ id, snapshot, onBack, onSession, embedded }) {
     return html`<${BriefDecisions} key=${id} doc=${doc} draft=${draft}
         embedded=${embedded} header=${!embedded ? head(doc.title) : null}
         onSent=${() => onSession && onSession(target?.session || "")}
-        onRemove=${!embedded && onBack ? remove : null} dropping=${dropping} />`;
+        onGone=${onGone ? gone : null} />`;
 }

@@ -49,7 +49,8 @@ PENDING = "agy-pending"
 PERMITS_USED = "agy-permits-used"
 
 # Dismiss sentinel sent by the holder when the person puts an ask_question away,
-# plus agy's own skip sentinel when a headless run skips a question.
+# plus agy's own skip sentinel when a headless run skips a question, which the
+# holder also writes for a question of a round the person passed.
 DISMISSED = "The person put the question away and will answer in the conversation."
 SKIPPED = "User Skipped"
 
@@ -549,7 +550,7 @@ def _parse_ask_answers(body, questions):
                 qtext = str(q.get("question") or "").strip() if isinstance(q, dict) else ""
                 if qtext and ans.startswith(qtext + ":"):
                     ans = ans[len(qtext) + 1:].strip()
-                if ans:
+                if ans and ans != SKIPPED:
                     out[i] = [ans]
             if out:
                 return out, False

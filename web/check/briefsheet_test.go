@@ -19,6 +19,12 @@ type sheetShot struct {
 	Icon      bool   `json:"icon"`
 	Closed    bool   `json:"closed"`
 	Sent      string `json:"sent"`
+	Dismissed struct {
+		Asked    int    `json:"asked"`
+		Marker   string `json:"marker"`
+		Dead     bool   `json:"dead"`
+		Reopened string `json:"reopened"`
+	} `json:"dismissed"`
 }
 
 func TestBriefDecisionsLiveInTheMoveSlotAndTheDocumentSheet(t *testing.T) {
@@ -38,6 +44,9 @@ func TestBriefDecisionsLiveInTheMoveSlotAndTheDocumentSheet(t *testing.T) {
 			}
 			if !got.Closed || got.Sent != "/api/briefs/at-the-desk/send" {
 				t.Errorf("sending did not close the move slot: %+v", got)
+			}
+			if d := got.Dismissed; d.Asked != 1 || !strings.Contains(d.Marker, "2 decisions · off the shelf") || !d.Dead || !strings.Contains(d.Reopened, "off the shelf") {
+				t.Errorf("a brief dismissed from the move slot leaves %+v", d)
 			}
 		})
 	}

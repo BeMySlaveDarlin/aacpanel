@@ -202,7 +202,8 @@ func (s *Store) SaveBriefDecisions(ctx context.Context, id, born string, answers
 		`INSERT INTO brief_draft (brief_id, born, answers, updated_at)
 		 VALUES ($1, $2, $3, now())
 		 ON CONFLICT (brief_id) DO UPDATE SET answers = EXCLUDED.answers, updated_at = now(), born = EXCLUDED.born,
-		     sent_at = CASE WHEN brief_draft.born IN ('', EXCLUDED.born) THEN brief_draft.sent_at END
+		     sent_at = CASE WHEN brief_draft.born IN ('', EXCLUDED.born) THEN brief_draft.sent_at END,
+		     dismissed_at = CASE WHEN brief_draft.born IN ('', EXCLUDED.born) THEN brief_draft.dismissed_at END
 		 WHERE brief_draft.sent_at IS NULL OR brief_draft.born NOT IN ('', EXCLUDED.born)`,
 		id, born, raw)
 	if err == nil && tag.RowsAffected() == 0 {
@@ -214,9 +215,11 @@ func (s *Store) SaveBriefDecisions(ctx context.Context, id, born string, answers
 // BriefSend holds the row until the executor answers. A concurrent save or send
 // must wait, so the text delivered and the answers marked sent stay together.
 type BriefSend struct {
-	Draft    BriefDraft
-	tx       pgx.Tx
-	id, born string
+	Draft BriefDraft
+	// Dismissed says the session was already told the brief is dismissed.
+	Dismissed bool
+	tx        pgx.Tx
+	id, born  string
 }
 
 func (s *Store) LockBrief(ctx context.Context, id, born string) (*BriefSend, error) {
@@ -236,11 +239,11 @@ func (s *Store) LockBrief(ctx context.Context, id, born string) (*BriefSend, err
 	var raw []byte
 	var kept string
 	var updated time.Time
-	var sent *time.Time
-	err = tx.QueryRow(ctx, `SELECT answers, born, updated_at, sent_at FROM brief_draft WHERE brief_id=$1 FOR UPDATE`, id).Scan(&raw, &kept, &updated, &sent)
+	var sent, dismissed *time.Time
+	err = tx.QueryRow(ctx, `SELECT answers, born, updated_at, sent_at, dismissed_at FROM brief_draft WHERE brief_id=$1 FOR UPDATE`, id).Scan(&raw, &kept, &updated, &sent, &dismissed)
 	if err == nil && ofPublication(kept, born) {
 		err = lease.Draft.readAnswers(raw)
-		lease.Draft.UpdatedAt, lease.Draft.SentAt = updated, sent
+		lease.Draft.UpdatedAt, lease.Draft.SentAt, lease.Dismissed = updated, sent, dismissed != nil
 		if err == nil && sent != nil {
 			err = ErrBriefSent
 		}
@@ -260,6 +263,20 @@ func (b *BriefSend) Finish(ctx context.Context) error {
 		return err
 	}
 	if err := b.tx.QueryRow(ctx, `UPDATE brief_draft SET born=$2, answers=$3, sent_at=now() WHERE brief_id=$1 RETURNING sent_at`, b.id, b.born, raw).Scan(&b.Draft.SentAt); err != nil {
+		return err
+	}
+	return b.tx.Commit(ctx)
+}
+
+// Dismiss marks that the session was told the brief is dismissed. A row left
+// by an earlier publication of the same name becomes this one's, so the mark
+// that the other was sent goes.
+func (b *BriefSend) Dismiss(ctx context.Context) error {
+	raw, err := json.Marshal(b.Draft.DecisionAnswers)
+	if err != nil {
+		return err
+	}
+	if _, err := b.tx.Exec(ctx, `UPDATE brief_draft SET born=$2, answers=$3, sent_at=NULL, dismissed_at=now() WHERE brief_id=$1`, b.id, b.born, raw); err != nil {
 		return err
 	}
 	return b.tx.Commit(ctx)
