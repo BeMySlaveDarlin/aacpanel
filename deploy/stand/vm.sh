@@ -16,6 +16,9 @@ KEY=${AACP_STAND_KEY:-$HOME/.ssh/id_rsa.pub}
 # AACP_STAND_BARE leaves out docker, tmux, jq, curl and Go: the machine the
 # installer has to name them on.
 BARE=${AACP_STAND_BARE:-0}
+# AACP_STAND_DESKTOP=0 leaves out the desktop: a rented server, where nobody
+# ever logs in on the screen.
+DESKTOP=${AACP_STAND_DESKTOP:-1}
 # AACP_STAND_USER is the installing user, uid 1001, with the desktop handed
 # to them; AACP_STAND_SUDO says how they get root: nopasswd, or password
 # with AACP_STAND_PASSWORD.
@@ -143,8 +146,9 @@ EOF
 package_update: true
 packages:
 EOF
-    local pkg
-    for pkg in "$desktop" python3 git openssh-server; do
+    local pkg screen=()
+    [ "$DESKTOP" != 1 ] || screen=("$desktop")
+    for pkg in "${screen[@]}" python3 git openssh-server; do
         echo "  - $pkg"
     done
     if [ "$BARE" != 1 ]; then
@@ -168,11 +172,13 @@ EOF
         echo '  - [usermod, -aG, docker, dev]'
         [ -z "$INSTALLER" ] || echo "  - [usermod, -aG, docker, $INSTALLER]"
     fi
-    cat <<EOF
+    [ "$DESKTOP" != 1 ] || cat <<EOF
   - |
     mkdir -p /etc/gdm3
     printf '[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin=$login\nWaylandEnable=true\n' > $gdm
   - [systemctl, set-default, graphical.target]
+EOF
+    cat <<EOF
   - [touch, /var/lib/cloud/stand-ready]
 
 power_state:
@@ -233,7 +239,7 @@ do_up() {
 
 coming_up() {
     echo "the stand is coming up: ssh on port $SSH_PORT, the panel on $PANEL_PORT, the screen over vnc://127.0.0.1:$((5900 + VNC_DISPLAY))"
-    echo "the first install takes some twenty minutes - a desktop is being installed"
+    [ "$DESKTOP" != 1 ] || echo "the first install takes some twenty minutes - a desktop is being installed"
 }
 
 do_ssh() {

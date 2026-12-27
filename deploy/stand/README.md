@@ -50,6 +50,7 @@ with: cloud-init reads its seed once. Another variant is another directory.
 | `AACP_STAND_VM_DIR`, `AACP_STAND_SSH_PORT`, `AACP_STAND_PANEL_PORT`, `AACP_STAND_VNC` | where the disk lives and which ports it takes; the machine is found by its disk, so stands in different directories run side by side |
 | `AACP_STAND_OS=debian13` | Debian 13 with `gnome-core` instead of Ubuntu 24.04: its compose package is `docker-compose`, its GDM reads `daemon.conf` |
 | `AACP_STAND_BARE=1` | no docker, tmux, jq, curl or Go — the cloud images bring curl, jq and tmux along, and they are purged: the machine where the installer has to name each one |
+| `AACP_STAND_DESKTOP=0` | no desktop: a rented server nobody logs in to on the screen, installed in minutes |
 | `AACP_STAND_USER=<name>` | the installing user, uid 1001, gets the desktop, the ssh key and the docker group (unless bare) |
 | `AACP_STAND_SUDO=password`, `AACP_STAND_PASSWORD` | that user gets root by password (`stand` unless set) instead of `NOPASSWD` |
 | `AACP_STAND_FOREGROUND=1` | `up` keeps qemu in the foreground rather than detaching it, for a caller that holds the machine as a job of its own and wants it gone with that job |
