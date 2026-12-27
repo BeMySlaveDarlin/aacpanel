@@ -124,3 +124,25 @@
     margin: 0;
     padding: 0 14px 12px;
 }
+
+.peer-name { width: auto; flex: 1 1 auto; padding-bottom: 0; }
+.peer-card .btnrow, .peer-empty .btnrow { margin-top: .5rem; }
+.peer-actions, .peer-add-btn { flex-wrap: wrap; }
+.peer-add-btn { margin: .45rem 0 .25rem; }
+.peer-form { display: flex; flex-direction: column; gap: .5rem; margin-top: .35rem; }
+.peer-field { display: flex; flex-direction: column; gap: .2rem; }
+.peer-key-form { display: flex; flex-wrap: wrap; gap: .5rem; }
+.peer-key-form .search { flex: 1 1 12rem; }
+.peer-key-once {
+    display: block;
+    padding: .55rem .65rem;
+    font-family: var(--code);
+    font-size: var(--t-sm);
+    color: var(--ink);
+    background: var(--bg);
+    border: var(--hair) solid var(--edge);
+    border-radius: var(--r-small);
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+.peer-revoked-head { margin: .6rem 0 .3rem; }

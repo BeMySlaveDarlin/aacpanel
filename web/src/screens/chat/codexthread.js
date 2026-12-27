@@ -12,6 +12,7 @@ import { knows, whyNot } from "../../exec.js";
 import { share, tokens } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
 import { shownName } from "../../agent.js";
+import { stripKey } from "../../nodes.js";
 import { WRAP_UP_NOTE, finalizeWhy } from "../sessions/prepare.js";
 import { shortPath } from "./head.js";
 import { PickRow } from "./picker.js";
@@ -230,7 +231,7 @@ export function RenamePane({ name, live, exec, onBack, onDone }) {
         if (result && result.ok) onDone();
     };
     return html`
-        <${Back} title="Rename the thread" sub=${`the panel still finds it as ${name}`} onBack=${onBack} />
+        <${Back} title="Rename the thread" sub=${`the panel still finds it as ${stripKey(name)}`} onBack=${onBack} />
         <input class="rnname" type="text" aria-label="the new name of the thread" value=${value} autocomplete="off"
                onInput=${(e) => setValue(e.currentTarget.value)}
                onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }} />

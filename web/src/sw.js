@@ -23,6 +23,7 @@ const FILE_PAGE_URL = "/api/chat/file/page";
 // reading a long transcript may take longer than the five seconds the worker
 // gives an answer.
 const SEARCH_URL = "/api/chat/search";
+const NODE_BYPASS_RE = /^\/api\/n\/[1-9]\d*\/chat\/(?:file\/(?:download|page)|search)$/;
 
 let ENDPOINTS = [];
 
@@ -231,7 +232,8 @@ self.addEventListener("fetch", (event) => {
 
     const url = new URL(request.url);
 
-    if (url.pathname === DOWNLOAD_URL || url.pathname === FILE_PAGE_URL || url.pathname === SEARCH_URL) return;
+    if (url.pathname === DOWNLOAD_URL || url.pathname === FILE_PAGE_URL || url.pathname === SEARCH_URL
+        || NODE_BYPASS_RE.test(url.pathname)) return;
 
     if (request.headers.get("Accept") === "text/event-stream") return;
 

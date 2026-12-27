@@ -13,6 +13,7 @@ import { sessionsOf } from "./of.js";
 import { itemKey, kinLabel, kinOf, layoutOf, openedLabel } from "./kin.js";
 import { useFolds } from "./folds.js";
 import { shownName } from "../../agent.js";
+import { stripKey } from "../../nodes.js";
 import { listen } from "../chat/answered.js";
 import { stamp, when } from "./card.js";
 import { stateOf } from "./state.js";
@@ -276,25 +277,26 @@ export function knownOf(block) {
 // way the desktop column does — the folded heading keeps how many sessions it
 // holds and who of them waits — and the page of the project moves to a button
 // of the heading; the rows stay mounted so their own folds survive.
-export function ProjectBlock({ block, profile, profiles, exec, wait, notes, live, past, onOpen, onProject, limits, folded = false, onToggle = null, showClosed = true }) {
+export function ProjectBlock({ block, profile, profiles, exec, wait, notes, live, past, onOpen, onProject, limits, folded = false, onToggle = null, showClosed = true, offline = false }) {
     const project = block.project;
     const known = knownOf(block);
     const sessions = live || block.live;
     const closed = headed(block) && folded;
     const count = block.live.length + (block.closed ? block.closed.length : 0);
-    const waits = closed ? block.live.filter((s) => stateOf(s, limits).tone === "wait").length : 0;
+    const waits = closed && !offline ? block.live.filter((s) => stateOf(s, limits).tone === "wait").length : 0;
     const toPage = project && onProject ? () => onProject(project, block.group) : null;
+    const blockLabel = stripKey(block.name);
     return html`
         <section class=${`pjblock${block.live.length === 0 && block.ghosts.length === 0 ? " pjquiet" : ""}${closed ? " pjfolded" : ""}`}>
             ${headed(block) && html`
                 <div class="pjhead">
                     ${onToggle
                         ? html`<button class="pjname" type="button" aria-expanded=${closed ? "false" : "true"}
-                                       onClick=${onToggle}>${block.name}</button>`
+                                       onClick=${onToggle}>${blockLabel}</button>`
                         : toPage
-                        ? html`<button class="pjname" type="button" aria-label=${`project ${block.name}`}
-                                       onClick=${toPage}>${block.name}</button>`
-                        : html`<span class="pjname">${block.name}</span>`}
+                        ? html`<button class="pjname" type="button" aria-label=${`project ${blockLabel}`}
+                                       onClick=${toPage}>${blockLabel}</button>`
+                        : html`<span class="pjname">${blockLabel}</span>`}
                     ${block.group && html`<span class="pjgroup">${block.group}</span>`}
                     ${closed && html`<span class="pjgroup pjfoldcount">${count} ${plural(count, "session", "sessions")}</span>`}
                     ${closed && waits > 0 && html`<span class="waitn" role="img" aria-label=${`${waits} waiting for you`}><i></i>${waits}</span>`}
@@ -423,15 +425,16 @@ function OpenedFold({ kids, hidden, open, onToggle, limits, depth = 1, known = "
 // read its conversation a press opens it, as a closed conversation opens.
 function ParentStub({ parent, row, onOpen }) {
     const closed = row ? `closed ${when(stamp(row.lastAt))}` : "closed";
+    const shown = stripKey(parent);
     if (!row || !onOpen) {
         return html`
-            <div class="scstub"><span class="scstubname">${parent}</span><span class="scstubnote">${closed}</span></div>
+            <div class="scstub"><span class="scstubname">${shown}</span><span class="scstubnote">${closed}</span></div>
         `;
     }
     return html`
-        <button class="scstub" type="button" aria-label=${`open the closed conversation ${parent}`}
+        <button class="scstub" type="button" aria-label=${`open the closed conversation ${shown}`}
                 onClick=${() => onOpen(row)}>
-            <span class="scstubname">${parent}</span>
+            <span class="scstubname">${shown}</span>
             <span class="scstubnote">${closed}</span>
             <span class="chev">${Icon.chevron()}</span>
         </button>

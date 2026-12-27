@@ -126,7 +126,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Add("Vary", "Origin")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, "+peerOpHeader)
 		h.Set("Access-Control-Expose-Headers", panelHeader)
 		h.Set("Access-Control-Allow-Private-Network", "true")
 		h.Set("Access-Control-Max-Age", "600")

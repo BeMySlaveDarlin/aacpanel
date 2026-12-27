@@ -9,6 +9,7 @@ import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { knows } from "../../exec.js";
+import { isRemote } from "../../nodes.js";
 import { useWide } from "../../ui/wide.js";
 import { Conversation } from "./conversation.js";
 import { LOOK_NAMES } from "./look.js";
@@ -35,36 +36,43 @@ const OWN_LOOKS = new Set(["commands", "mcp", "status", "setup", "rename", "role
 
 export function ClaudeChat(props) {
     const { name, id, live, exec, snapshot, wait } = props;
+    const remote = isRemote(name);
     const wide = useWide();
     const term = useTermAvailable();
     // Which list of settings is open: the model, the effort or the mode.
     const [picking, setPicking] = useState("");
     // A claude out of the panel's reach lives in no pane of a tmux the panel
     // attaches to: there is no screen of it to attach to.
-    const canTerm = term.ok && Boolean(live) && !live.outside && live.transport !== "bg";
+    const canTerm = term.ok && Boolean(live) && !remote && !live.outside && live.transport !== "bg";
     // What to watch it with is the session's own choice on this device.
     const [picked, pickView] = useViewPick(name, canTerm, wide);
 
     // Where the session lives decides what the pair of views does: see
     // sidesOf. The window on the host is asked here, since it holds tmux.
     const transport = (live && live.transport) || "";
-    const way = useSwitchWay(live && live.transport !== "bg" ? name : "", transport);
-    const [win, askWindow] = useWindow(live && live.transport !== "bg" ? name : "", transport);
+    const queryHost = !remote && Boolean(live) && live.transport !== "bg";
+    const way = useSwitchWay(queryHost ? name : "", transport);
+    const [win, askWindow] = useWindow(queryHost ? name : "", transport);
     const sides = live
-        ? sidesOf({ live, way, held: win.kind === "open", picked, canTerm, exec })
+        ? (remote
+            ? { view: "feed", pair: false, moves: "", tip: "", why: "" }
+            : sidesOf({ live, way, held: win.kind === "open", picked, canTerm, exec }))
         : { view: picked, pair: false, moves: "", tip: "", why: "" };
     const move = useMove(wait, name, live, way);
 
     // Questions asked aside: on the stream the panel asks them itself, and
     // they reach neither the conversation nor its transcript.
-    const sideChat = useSideChat(name, id);
+    const sideChat = useSideChat(remote ? "" : name, id);
     const onStream = Boolean(live) && live.transport === "stream";
-    const asksAside = onStream;
+    const asksAside = !remote && onStream;
     const onPicker = knows(exec, "session.set") ? setPicking : null;
 
     // A command the panel answers with a screen opens it in the sheet; the
     // screens of settings share one view, told apart by their part.
-    const screenLook = (setLook) => (what) => setLook(SETUP_TITLES[what] ? { kind: "setup", part: what } : { kind: what });
+    const screenLook = (setLook) => (what) => {
+        if (remote && what !== "rename") return;
+        setLook(SETUP_TITLES[what] ? { kind: "setup", part: what } : { kind: what });
+    };
 
 
     const parts = {
@@ -72,7 +80,7 @@ export function ClaudeChat(props) {
         place: { view: sides.view, sides, win, way, move, canTerm, pickView, onWindow: askWindow },
         // A call the turn waits on goes to the background in a live session the
         // panel reaches: on the stream by its id, in the console all at once.
-        toBackground: live && !live.outside ? { name, exec, stream: onStream } : null,
+        toBackground: !remote && live && !live.outside ? { name, exec, stream: onStream } : null,
         // A message is named for the queue only on the stream: a terminal
         // session's queue is on its screen.
         takesBack: Boolean(live) && live.transport === "stream",
@@ -81,7 +89,7 @@ export function ClaudeChat(props) {
         sections: SessionSections,
         composer: ({ setLook }) => ({
             commands: true,
-            shell: true,
+            shell: !remote,
             ids: onStream,
             onPicker,
             onScreen: screenLook(setLook),
@@ -92,6 +100,7 @@ export function ClaudeChat(props) {
             : html`<${PickWords} live=${live} exec=${exec} onPick=${setPicking} />`),
         look: (look, { setLook, setInsert, work, pages }) => {
             if (!OWN_LOOKS.has(look.kind)) return null;
+            if (remote && (look.kind === "mcp" || look.kind === "status" || look.kind === "setup")) return null;
             const label = look.kind === "setup" ? SETUP_TITLES[look.part] : LOOK_NAMES[look.kind];
             const node = look.kind === "mcp"
                 ? html`<${McpSheet} name=${name} exec=${exec} />`
@@ -105,7 +114,7 @@ export function ClaudeChat(props) {
                                          onDone=${() => setLook(null)} />`
                 : look.kind === "rename"
                 ? (live ? html`<${RenameSheet} name=${name} exec=${exec} onDone=${() => setLook(null)}
-                                               taken=${takenNames(snapshot)} />`
+                                               taken=${takenNames(snapshot, name)} />`
                     : html`<p class="cmdnote">The session has ended: there is nothing to rename.</p>`)
                 : look.kind === "intent"
                 ? (live ? html`<${IntentSheet} name=${name} exec=${exec} onDone=${() => setLook(null)} />`

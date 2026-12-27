@@ -1,0 +1,257 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<script>
+const now = Math.floor(Date.now() / 1000);
+const nodes = [
+    {
+        id: 2,
+        name: "mini",
+        address: "https://mini.example",
+        status: "online",
+        lastSeen: new Date().toISOString(),
+        capabilities: {
+            actions: ["session.send", "session.stop", "session.open", "session.close", "session.restart"],
+            routes: [
+                "GET /peer/v1/host",
+                "GET /peer/v1/chat",
+                "GET /peer/v1/chat/stream",
+                "GET /peer/v1/chat/file",
+                "GET /peer/v1/chat/file/download",
+                "GET /peer/v1/chat/file/page",
+                "GET /peer/v1/sessions/archive",
+                "POST /peer/v1/actions",
+            ],
+        },
+    },
+    {
+        id: 3,
+        name: "box",
+        address: "https://box.example",
+        status: "online",
+        lastSeen: new Date().toISOString(),
+        capabilities: { actions: ["session.send"], routes: ["GET /peer/v1/host"] },
+    },
+];
+const sentActions = [];
+const shelfCalls = [];
+const blockedCalls = [];
+const archiveCalls = [];
+let dropFirstRemote = true;
+let busyNextRemote = false;
+
+window.fetch = async (url, init = {}) => {
+    const u = new URL(String(url), location.href);
+    const json = (body, status = 200) => new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json", "X-Aacpanel": "p1" },
+    });
+    if (u.pathname.startsWith("/api/repo/") || u.pathname === "/api/briefs" || u.pathname === "/api/artifacts" || u.pathname === "/api/acts") {
+        shelfCalls.push(u.pathname + u.search);
+        return json([]);
+    }
+    if (u.pathname.startsWith("/api/session/status") || u.pathname.startsWith("/api/session/mcp") || u.pathname.startsWith("/api/session/window")) {
+        blockedCalls.push(u.pathname + u.search);
+        return json({ state: "unknown" });
+    }
+    if (u.pathname === "/api/actions" && init.method === "POST") {
+        sentActions.push({ url: u.pathname, body: init.body, op: "" });
+        return json({ ok: true });
+    }
+    if (u.pathname === "/api/n/2/actions" && init.method === "POST") {
+        const op = init.headers && init.headers["X-Operation"];
+        sentActions.push({ url: u.pathname, body: init.body, op });
+        if (dropFirstRemote) {
+            dropFirstRemote = false;
+            throw new TypeError("connection dropped");
+        }
+        if (busyNextRemote) {
+            busyNextRemote = false;
+            return json({ state: "running", error: "operation is under way" }, 409);
+        }
+        return json({ ok: true });
+    }
+    if (u.pathname === "/api/nodes") return json({ nodes });
+    if (u.pathname === "/api/host") {
+        return json({
+            at: now,
+            hostName: "helios",
+            host: { agents: ["claude"] },
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [{ session: "pic", sessionId: "l-pic", status: "idle", transport: "stream", contour: 1, profile: "personal", cwd: "/srv/pic" }],
+            limits: { contours: [] },
+        });
+    }
+    if (u.pathname === "/api/n/2/host") {
+        return json({
+            at: now,
+            hostName: "mini-host",
+            agents: ["claude"],
+            profileMap: [
+                { id: 1, profile: "personal", default: true, groups: [{ name: "Core", projects: [{ id: 9, name: "App", session: "pic" }] }] },
+                { id: 2, profile: "work", groups: [] },
+            ],
+            sessions: [{ session: "pic", sessionId: "r-pic", status: "idle", transport: "stream", contour: 1, profile: "personal", project: { id: 9, name: "App", session: "pic" } }],
+            limits: [{ contour: 1, profile: "personal", agents: [{ agent: "claude", fresh: true, fiveHour: { pct: 20 } }] }],
+        });
+    }
+    if (u.pathname === "/api/n/3/host") {
+        return json({
+            at: now,
+            hostName: "box-host",
+            agents: ["claude"],
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [],
+            limits: [],
+        });
+    }
+    if (u.pathname === "/api/n/2/chat" || u.pathname === "/api/chat") {
+        return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    }
+    if (u.pathname === "/api/n/2/chat/file") {
+        return json({ name: "doc.pdf", form: "pdf", size: 1200, media: "application/pdf" });
+    }
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ panel: "p1", here: "public", endpoints: [] });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: ["session.send", "session.stop", "session.open", "session.close", "session.restart", "session.kill"] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname.startsWith("/api/settings/sessions")) return json({ showClosed: false, listCards: 30 });
+    if (u.pathname.endsWith("/sessions/archive")) {
+        archiveCalls.push(u.pathname + u.search);
+        return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    }
+    return new Response("", { status: 404 });
+};
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.setItem("aacpanel.drafts", JSON.stringify({
+    "l-pic": { text: "local draft", at: Date.now() },
+    "r-pic": { text: "remote draft", at: Date.now() },
+}));
+localStorage.removeItem("aacpanel.sessions.profile");
+</script>
+<div id="root"></div>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost, useAction } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { FileBody } from "/src/screens/chat/filebody.js";
+import { feedKey } from "/src/screens/chat/feedwindow.js";
+import * as api from "/src/api.js";
+
+api.install();
+let runRef = null;
+function Probe() {
+    runRef = useAction();
+    return null;
+}
+render(h(ToastHost, null, h(GateHost, null, h(Probe, null), h(App, {}))), document.getElementById("root"));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 10000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !fn()) await sleep(10);
+    return fn();
+};
+
+const PREFIX_RE = /\b[1-9]\d*~/;
+function prefixLeaks(where) {
+    const leaks = [];
+    for (const el of document.querySelectorAll("*")) {
+        for (const attr of el.attributes) {
+            if (attr.name.startsWith("data-")) continue;
+            if (PREFIX_RE.test(attr.value)) leaks.push(`${where}:${el.tagName}[${attr.name}]=${attr.value}`);
+        }
+    }
+    const text = document.body.textContent || "";
+    const m = PREFIX_RE.exec(text);
+    if (m) leaks.push(`${where}:text:${text.slice(Math.max(0, m.index - 20), m.index + 30)}`);
+    return leaks;
+}
+
+window.done = (async () => {
+    // Wait for node 2's adapted snapshot to arrive (2 contours: mini · personal, mini · work).
+    await until(() => document.querySelectorAll(".pftab").length === 4);
+    await until(() => archiveCalls.some((u) => u.startsWith("/api/sessions/archive")));
+    const tabs = [...document.querySelectorAll(".pftab")].map((b) => b.textContent.replace(/\d+$/, "").trim());
+    [...document.querySelectorAll(".pftab")][1].click();
+    await until(() => document.querySelector(".pfpage:nth-child(2) .pfopen"));
+    await until(() => archiveCalls.some((u) => u.startsWith("/api/n/2/sessions/archive")));
+    const listLeaks = prefixLeaks("list");
+    const openLink = document.querySelector(".pfpage:nth-child(2) .pfopen")?.textContent.trim() || "";
+    const hasFooter = Boolean(document.querySelector(".pfpage:nth-child(2) .scfoot"));
+
+    // Trigger disallowed URL via api.install() interception.
+    let blockedErr = "";
+    try { await fetch("/api/session/status?name=2~pic"); } catch (e) { blockedErr = String(e.message || e); }
+    const killPromise = runRef("session.kill", "2~pic", {});
+    await until(() => document.querySelector(".sheet.on button.btn.danger"));
+    document.querySelector(".sheet.on button.btn.danger").click();
+    await until(() => document.querySelector(".sheet.on button.btn.danger")?.textContent.includes("kill -9"));
+    document.querySelector(".sheet.on button.btn.danger").click();
+    await killPromise;
+    await runRef("session.pin", "2~pic", { on: true });
+    await runRef("session.send", "2~pic", { act: "a1", answer: "yes" });
+    await runRef("session.send", "pic", { text: "local" });
+    await runRef("session.send", "2~pic", { text: "remote" });
+    busyNextRemote = true;
+    const busyRes = await runRef("session.send", "2~pic", { text: "again" });
+
+    // Open remote chat and verify drafts, bookmarks, and empty shelves.
+    document.querySelector('.pfpage:nth-child(2) .sc[data-name="2~pic"] .scopen').click();
+    await until(() => document.querySelector(".composerbox textarea"));
+    const chatLeaks = prefixLeaks("chat");
+    const remoteDraft = document.querySelector(".composerbox textarea").value;
+    const remoteShelves = shelfCalls.length;
+    const localDraft = JSON.parse(localStorage.getItem("aacpanel.drafts") || "{}")["l-pic"]?.text || "";
+    const bookmarksApart = feedKey("pic", "l-pic") !== feedKey("2~pic", "r-pic") && feedKey("pic", null) !== feedKey("2~pic", null);
+
+    // Open session tools sheet and verify no prefix leaks there either.
+    document.querySelector(".phead.talk .pmore").click();
+    await until(() => document.querySelector(".sheet.on"));
+    const menuLeaks = prefixLeaks("menu");
+
+    // Verify FileBody renders Download for remote PDF/audio/video and sandboxed remote page route for HTML.
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    render(h(FileBody, { state: { name: "doc.pdf", form: "pdf", size: 100 }, look: { path: "doc.pdf" }, open: "/api/n/2/chat/file/download?session=pic&path=doc.pdf&inline=1", remote: true, more: {} }), box);
+    const pdfDownload = box.querySelector("a.btn")?.textContent.trim() || "";
+    render(h(FileBody, { state: { name: "clip.mp3", form: "audio", size: 100 }, look: { path: "clip.mp3" }, open: "/api/n/2/chat/file/download?session=pic&path=clip.mp3&inline=1", remote: true, more: {} }), box);
+    const audioDownload = box.querySelector("a.btn")?.textContent.trim() || "";
+    const hasAudioEl = Boolean(box.querySelector("audio"));
+    render(h(FileBody, { state: { name: "clip.mp4", form: "video", size: 100 }, look: { path: "clip.mp4" }, open: "/api/n/2/chat/file/download?session=pic&path=clip.mp4&inline=1", remote: true, more: {} }), box);
+    const videoDownload = box.querySelector("a.btn")?.textContent.trim() || "";
+    const hasVideoEl = Boolean(box.querySelector("video"));
+    render(h(FileBody, { state: { name: "index.html", text: "<h1>hi</h1>" }, look: { path: "index.html" }, open: "/api/n/2/chat/file/download?session=pic&path=index.html&inline=1", remote: true, more: {} }), box);
+    const pageSrc = box.querySelector("iframe.filehtml")?.getAttribute("src") || "";
+
+    const localAct = sentActions.find((a) => a.url === "/api/actions");
+    const remoteTries = sentActions.filter((a) => a.url === "/api/n/2/actions");
+    return {
+        tabs,
+        openLink,
+        hasFooter,
+        blockedErr,
+        localAction: localAct?.url || "",
+        remoteAction: remoteTries[0]?.url || "",
+        remoteOpMatch: remoteTries.length >= 2 && remoteTries[0].op === remoteTries[1].op && Boolean(remoteTries[0].op),
+        remoteBody: remoteTries[0]?.body || "",
+        blockedCalls: blockedCalls.length,
+        remoteActionCount: remoteTries.length,
+        busyError: busyRes.error || "",
+        draftsApart: remoteDraft === "remote draft" && localDraft === "local draft",
+        bookmarksApart,
+        remoteShelves,
+        pdfDownload,
+        mediaDownloadOnly: audioDownload === "Download" && videoDownload === "Download" && !hasAudioEl && !hasVideoEl,
+        pageSrc,
+        archiveCalls,
+        prefixLeaks: [...listLeaks, ...chatLeaks, ...menuLeaks],
+    };
+})();
+</script>

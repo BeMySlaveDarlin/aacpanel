@@ -323,7 +323,7 @@ func TestCORSAnswersOnlyPanelOrigins(t *testing.T) {
 		r := httptest.NewRequest(http.MethodOptions, "/api/actions", nil)
 		r.Header.Set("Origin", "https://panel.example")
 		r.Header.Set("Access-Control-Request-Method", "POST")
-		r.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
+		r.Header.Set("Access-Control-Request-Headers", "authorization, content-type, x-operation")
 		rec := httptest.NewRecorder()
 		l.mux.ServeHTTP(rec, r)
 		if rec.Code != http.StatusNoContent {
@@ -332,9 +332,19 @@ func TestCORSAnswersOnlyPanelOrigins(t *testing.T) {
 		h := rec.Header()
 		if h.Get("Access-Control-Allow-Origin") != "https://panel.example" || h.Get("Vary") != "Origin" ||
 			!strings.Contains(h.Get("Access-Control-Allow-Headers"), "Authorization") ||
+			!strings.Contains(h.Get("Access-Control-Allow-Headers"), "X-Operation") ||
 			!strings.Contains(h.Get("Access-Control-Allow-Methods"), "POST") ||
 			h.Get("Access-Control-Allow-Private-Network") != "true" {
 			t.Errorf("%s: preflight headers: %v", l.name, h)
+		}
+		nr := httptest.NewRequest(http.MethodOptions, "/api/n/2/actions", nil)
+		nr.Header.Set("Origin", "https://panel.example")
+		nr.Header.Set("Access-Control-Request-Method", "POST")
+		nr.Header.Set("Access-Control-Request-Headers", "authorization, content-type, x-operation")
+		nrec := httptest.NewRecorder()
+		l.mux.ServeHTTP(nrec, nr)
+		if nrec.Code != http.StatusNoContent || !strings.Contains(nrec.Header().Get("Access-Control-Allow-Headers"), "X-Operation") {
+			t.Errorf("%s: /api/n/2/actions preflight %d ACAH=%q", l.name, nrec.Code, nrec.Header().Get("Access-Control-Allow-Headers"))
 		}
 		r = bearerRequest(http.MethodGet, "/api/endpoints", token)
 		r.Header.Set("Origin", "https://panel.example")

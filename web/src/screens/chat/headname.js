@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { isAgy, isCodex, shownName } from "../../agent.js";
+import { nodeIdOf, prefixKey } from "../../nodes.js";
 import { Icon } from "../../ui/icons.js";
 import { MidName } from "./head.js";
 import { renameTrouble } from "./codexthread.js";
@@ -28,10 +29,12 @@ export function HeadName({ name, live, exec, taken }) {
         queueMicrotask(() => { if (button.current) button.current.focus(); });
     };
     if (!live || renameWhy(live, exec)) return html`<${MidName} text=${title} />`;
+    const remoteNodeId = live ? nodeIdOf(live.session) : 0;
+    const renameTarget = codex || agy ? live.session : (remoteNodeId ? prefixKey(remoteNodeId, saved) : saved);
     return html`
         <span class="headrename">
             ${editing
-                ? html`<${HeadRename} name=${codex || agy ? live.session : saved} current=${saved}
+                ? html`<${HeadRename} name=${renameTarget} current=${saved}
                                      check=${codex ? renameTrouble : undefined} exec=${exec} taken=${taken}
                                      onCancel=${close} onDone=${(next) => { setSaved(next); close(); }} />`
                 : html`<button class="headrename-open" type="button" ref=${button} aria-label="rename the session"

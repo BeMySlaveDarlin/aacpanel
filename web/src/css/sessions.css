@@ -927,3 +927,15 @@ button.scstub { cursor: pointer; }
 .pausedays .pieword b { display: inline-block; font-size: var(--t-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
 .piedesk .piebar .pauseapply { flex: none; padding: .3rem 1.2rem; }
 .piedesk .piebar .pausechange { max-width: none; padding: .3rem 1rem; }
+
+.pfaction.pfopen {
+    width: auto;
+    padding: 0 .55rem;
+    gap: .3rem;
+    text-decoration: none;
+    font-size: var(--t-xs);
+    white-space: nowrap;
+}
+.pfaction.pfopen svg { width: var(--i-sm); height: var(--i-sm); }
+.node-muted { opacity: .55; filter: saturate(.25); }
+.pftab.node-offline { opacity: .6; }

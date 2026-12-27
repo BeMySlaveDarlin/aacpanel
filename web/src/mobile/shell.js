@@ -42,10 +42,12 @@ function lastTab() {
 }
 
 export function MobileShell({
-    snapshot, tree, treeError, hostError, ageSec, history, faults, alerts, openAlerts,
+    snapshot, sessionsSnapshot = null, nodesLoading = false,
+    tree, treeError, hostError, ageSec, history, faults, alerts, openAlerts,
     exec, onRefresh, wait, conn, theme, onTheme, updateReady, updating, onApplyUpdate, installable, onInstall,
     route, jump, onJumped,
 }) {
+    const viewSnapshot = sessionsSnapshot || snapshot;
     const [tab, setTab] = useState(lastTab);
     const [filters, setFilters] = useState({ host: "all", sessions: "all" });
     const [open, setOpen] = useState(() => new Set());
@@ -416,6 +418,8 @@ export function MobileShell({
                     tab=${tab}
                     tree=${tree}
                     snapshot=${snapshot}
+                    sessionsSnapshot=${viewSnapshot}
+                    nodesLoading=${nodesLoading}
                     filter=${filter}
                     onFilter=${setFilter}
                     open=${open}
@@ -504,12 +508,12 @@ export function MobileShell({
 }
 
 function Screen({
-    tab, tree, snapshot, filter, onFilter, open, onToggle, onLogs, onDone, wait, exec, treeError, hostError, ageSec,
+    tab, tree, snapshot, sessionsSnapshot, nodesLoading, filter, onFilter, open, onToggle, onLogs, onDone, wait, exec, treeError, hostError, ageSec,
     history, faults, onLayer, onChat, want, onWanted, onUsage, terms, wantTerm, onWantedTerm, onTerm, onSession, onAccount,
     onContour, onPlugins,
 }) {
     if (tab === "sessions") {
-        return html`<${Sessions} snapshot=${snapshot} error=${hostError} ageSec=${ageSec} filter=${filter}
+        return html`<${Sessions} snapshot=${sessionsSnapshot || snapshot} nodesLoading=${nodesLoading} error=${hostError} ageSec=${ageSec} filter=${filter}
             exec=${exec} wait=${wait} faults=${faults} onLayer=${onLayer} onChat=${onChat}
             want=${want} onWanted=${onWanted} onUsage=${onUsage} onTerm=${onTerm} onAccount=${onAccount}
             onContour=${onContour} onPlugins=${onPlugins} />`;

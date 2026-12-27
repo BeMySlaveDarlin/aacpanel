@@ -396,3 +396,33 @@ process.stdout.write(JSON.stringify(said));
 			"none for the same version again, once for the next, once more where a file is missing", got)
 	}
 }
+
+func TestWorkerLetsRemoteNodeFilesAndSearchPastIt(t *testing.T) {
+	const origin = "https://panel.example"
+	cases := []struct {
+		name  string
+		path  string
+		asked []string
+		body  string
+	}{
+		{"remote download", "/api/n/2/chat/file/download?session=pic&path=a.pdf", []string{}, "past the worker"},
+		{"remote inline download", "/api/n/2/chat/file/download?session=pic&path=a.pdf&inline=1", []string{}, "past the worker"},
+		{"remote file page", "/api/n/2/chat/file/page?session=pic&path=index.html", []string{}, "past the worker"},
+		{"remote search", "/api/n/2/chat/search?session=pic&q=needle", []string{}, "past the worker"},
+		{"remote host cached", "/api/n/2/host", []string{origin + "/api/n/2/host"}, "code from " + origin},
+		{"remote chat cached", "/api/n/2/chat?session=pic&limit=40", []string{origin + "/api/n/2/chat?session=pic&limit=40"}, "code from " + origin},
+	}
+	worlds := make([]swWorld, 0, len(cases))
+	for _, c := range cases {
+		worlds = append(worlds, swWorld{Name: c.name, Requests: []string{c.path}})
+	}
+	got := runWorker(t, worlds)
+	for i, c := range cases {
+		if strings.Join(got[i].Asked, " ") != strings.Join(c.asked, " ") {
+			t.Errorf("%s: asked %v, want %v", c.name, got[i].Asked, c.asked)
+		}
+		if strings.Join(got[i].Bodies, " ") != c.body {
+			t.Errorf("%s: body %v, want %q", c.name, got[i].Bodies, c.body)
+		}
+	}
+}

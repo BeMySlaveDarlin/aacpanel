@@ -7,6 +7,7 @@ import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { merge } from "./feed.js";
 import { idParam, parentParam } from "./api.js";
+import { explainRemote, nodeIdOf, nodeOf, onNodeOnline } from "../../nodes.js";
 
 export const PAGE = 40;
 
@@ -308,6 +309,18 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         setAtEnd(true);
     }, [name, id]);
 
+    const remoteNode = nodeOf(name);
+    const remoteNodeId = nodeIdOf(name);
+    const stateKindRef = useRef(state.kind);
+    stateKindRef.current = state.kind;
+    const [retryTick, setRetryTick] = useState(0);
+    useEffect(() => {
+        if (!remoteNodeId) return undefined;
+        return onNodeOnline((id) => {
+            if (id === remoteNodeId && stateKindRef.current === "failed") setRetryTick((n) => n + 1);
+        });
+    }, [remoteNodeId]);
+
     useEffect(() => {
         let alive = true;
         let waiting = null;
@@ -316,7 +329,9 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         const load = () => fetch(`/api/chat?${base}&limit=${PAGE}`)
             .then(async (r) => {
                 if (!r.ok) {
-                    const err = new Error((await r.text()).trim() || `response ${r.status}`);
+                    const text = (await r.text()).trim();
+                    const msg = (remoteNode && explainRemote(r.status, text, remoteNode.name)) || text || `response ${r.status}`;
+                    const err = new Error(msg);
                     err.status = r.status;
                     throw err;
                 }
@@ -350,13 +365,14 @@ export function useFeedWindow({ name, id, parent = "", live }) {
             alive = false;
             if (waiting) clearInterval(waiting);
         };
-    }, [name, id, parent]);
+    }, [name, id, parent, retryTick]);
 
     const isLive = Boolean(live);
     useEffect(() => {
         if (!isLive || state.kind !== "ready") return undefined;
         let es = null;
         const open = () => {
+            if (es) es.close();
             const from = lastRef.current == null ? "" : `&after=${lastRef.current}`;
             es = new EventSource(`/api/chat/stream?${base}${from}`);
             wire(es);
@@ -388,13 +404,17 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         const wake = () => {
             if (wakeNeeded(document.visibilityState, es && es.readyState)) open();
         };
+        const offOnline = remoteNodeId
+            ? onNodeOnline((nid) => { if (nid === remoteNodeId) open(); })
+            : () => {};
         document.addEventListener("visibilitychange", wake);
 
         return () => {
+            offOnline();
             document.removeEventListener("visibilitychange", wake);
             if (es) es.close();
         };
-    }, [name, id, parent, isLive, state.kind]);
+    }, [name, id, parent, isLive, state.kind, remoteNodeId]);
 
     // The box of the feed comes and goes under a window that stays: the screen builds
     // it anew every time it returns from the terminal or from an agent. A new box

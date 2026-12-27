@@ -44,6 +44,9 @@ export function useEffect(fn, deps) {
     slots[i] = { deps };
     if (!same) queue.push(fn);
 }
+export function useCallback(fn) { return fn; }
+export function useRef(v) { return { current: v }; }
+export function useState(v) { return [typeof v === "function" ? v() : v, () => {}]; }
 `
 	const probe = `
 import { loadHost, useViewing } from %BUNDLE%;

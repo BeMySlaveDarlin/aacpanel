@@ -14,6 +14,7 @@ import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { closeParams, convertTargets, hostLabel } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
+import { isRemote, nodeOf, stripKey } from "../../nodes.js";
 import { share, tokens } from "../../format.js";
 import { claudeResetWhy, isAgy, isCodex } from "../../agent.js";
 import { copyText } from "./copy.js";
@@ -57,7 +58,7 @@ export function SessionTools(props) {
     return html`
         <div class="cmdsheet tools">
             <div class="shead cmdtitle">
-                <span class="cmdhead toolname">${name}</span>
+                <span class="cmdhead toolname">${stripKey(name)}</span>
             </div>
             ${where && html`
                 <div class="toolpath">
@@ -159,9 +160,9 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides = {}, w
         <section class="toolsec">
             <div class="cmdsechead"><span>Where it lives</span></div>
             <ul class="mcplist toollist">
-                <${Place} live=${live} win=${win} />
-                <${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
-                               run=${run} onDone=${onDone} onChange=${onWindow} />
+                <${Place} name=${name} live=${live} win=${win} />
+                ${!isRemote(name) && html`<${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
+                               run=${run} onDone=${onDone} onChange=${onWindow} />`}
             </ul>
             ${moveSides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${moveSides} work=${work}
                                                lost=${lost} win=${win} way=${way} run=${run} onDone=${onDone} />`}
@@ -197,11 +198,12 @@ export function SessionSections({ name, live, exec, snapshot, cwd, sides = {}, w
 }
 
 // Place says where the session lives now.
-function Place({ live, win }) {
+function Place({ name = "", live, win }) {
     const stream = live.transport === "stream";
+    const whereHost = (nodeOf(name || live.session) && nodeOf(name || live.session).name) || hostLabel();
     const note = live.outside ? outsideNote(live)
-        : stream ? `claude -p held by the panel: no terminal and no window on ${hostLabel()}`
-        : `a terminal on ${hostLabel()}${win.kind === "open" ? " · a window shows it" : ""}`;
+        : stream ? `claude -p held by the panel: no terminal and no window on ${whereHost}`
+        : `a terminal on ${whereHost}${win.kind === "open" ? " · a window shows it" : ""}`;
     const label = live.outside ? "Outside the panel" : stream ? "On the stream" : "In tmux";
     return html`<${PlaceLine} label=${label} note=${note} />`;
 }
@@ -374,6 +376,7 @@ export function sessionItems({ name, live, exec, snapshot, cwd = "", run, toast 
     const asleep = live.sleeping ? "sleeping" : "";
     const id = live.sessionId || "";
     const resume = codex ? codexResumeOf(live, snapshot) : agy ? agyResumeOf(live, snapshot) : resumeOf(id, cwd);
+    const remote = isRemote(name);
     const parent = openedBy(live);
     return [
         !codex && { key: "rename", icon: Icon.pencil, label: "Rename…", off: asleep || renameWhy(live, exec), look: "rename" },
@@ -381,11 +384,11 @@ export function sessionItems({ name, live, exec, snapshot, cwd = "", run, toast 
         { key: "intent", icon: Icon.pencil, label: "Session messages…", note: "the first message and the message after a restart",
           off: asleep || intentWhy(exec), look: "intent" },
         !codex && !agy && { key: "status", icon: Icon.info, label: "Session info", note: "the model, the context, the tokens in and out",
-                            aside: "/status", off: asleep, look: "status" },
+                            aside: "/status", off: asleep || (remote ? whyNot(exec, "session.status") : ""), look: "status" },
         id && { key: "id", icon: Icon.copy, label: "Copy the session ID", aside: id.slice(0, 8), copy: () => copyId(id, toast) },
         resume && { key: "resume", icon: Icon.copy, label: "Copy the resume command",
                     note: codex || agy ? resume : `claude --resume ${id.slice(0, 8)}…`, copy: () => copyResume(resume, toast) },
-        parent && { key: "detach", icon: Icon.flow, label: "Detach from parent", note: `under ${parent} · ${DETACH}`,
+        parent && { key: "detach", icon: Icon.flow, label: "Detach from parent", note: `under ${stripKey(parent)} · ${DETACH}`,
                     off: asleep || detachWhy(exec), act: () => detach(run, name) },
         !live.outside && { key: "parent", icon: Icon.flow, label: PARENT_LABEL, note: PARENT_NOTE, more: true,
                            off: asleep || parentWhy(exec, live, snapshot), look: "parent" },

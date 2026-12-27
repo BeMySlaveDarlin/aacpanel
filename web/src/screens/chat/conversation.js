@@ -71,6 +71,7 @@ import { useViewing } from "../../viewing.js";
 import { useWide } from "../../ui/wide.js";
 import { useAsOf } from "../../ui/asof.js";
 import { agentKey, agentName, isAgy, isCodex, shownName, spoke } from "../../agent.js";
+import { isRemote, nodeIdOf, prefixKey, stripKey } from "../../nodes.js";
 import { PathRoot } from "../../md.js";
 import { PlaceContext } from "./place.js";
 import { useHeld } from "./hold.js";
@@ -106,6 +107,8 @@ const ON_THE_WAY = new Set(["waiting", "held", "sending", "queued"]);
 // at every tap, so the same act asked for twice is shown twice.
 export function Conversation({ name, id, live, archive, exec, snapshot, wait = null, onBack, onUsage, onOpenChat, onTerm, toAct, parts }) {
     const toast = useToast();
+    const remote = isRemote(name);
+    const remoteNodeId = nodeIdOf(name);
     useViewing(live ? name : "");
     const [sub, setSub] = useState(null);
     const {
@@ -144,7 +147,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const openClaims = live?.claims?.length || live?.claims?.in?.length || live?.claims?.out?.length ? live.claims : null;
     const actCards = [...state.items, ...(away ? shown : [])].filter((item) => ["request", "secret", "ask"].includes(item.role) || item.claim || item.re).map((item) => item.id || item.claim || item.re).join("|");
     useEffect(() => {
-        if (!id) return;
+        if (!id || remote) return;
         let active = true;
         actList(id).then((list) => {
             if (!active) return;
@@ -154,7 +157,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             for (const row of list) if (!actOpen(row)) settleWaiting(live, row.kind === "do" ? "request" : row.kind, row.id);
         }).catch((err) => { if (active) { setActError(String(err.message || err)); setActsReady(true); } });
         return () => { active = false; };
-    }, [id, actCards, openWaiting, openClaims, actRefresh]);
+    }, [id, remote, actCards, openWaiting, openClaims, actRefresh]);
     useEffect(() => {
         if (!actRunning) return;
         const timer = setInterval(() => refreshActs((n) => n + 1), 2000);
@@ -240,8 +243,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // Everything a conversation made is filtered by the directory it worked in.
     // A session that has ended leaves its pages and its briefs to the next one
     // in the same place, which is the session that carries the work on.
-    const here = (live && live.cwd) || (archive && archive.cwd) || "";
-    const pathRoot = here || (live && live.project && live.project.path) || "";
+    const here = remote ? "" : ((live && live.cwd) || (archive && archive.cwd) || "");
+    const pathRoot = remote ? "" : (here || (live && live.project && live.project.path) || "");
     const repo = useRepo({ cwd: here, name, onFile: () => pickView("feed") });
     // Without a directory there is nothing to match on, and showing everything
     // would put the documents of other projects into this conversation.
@@ -265,8 +268,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // directory is carried on by whoever sits there next. What belongs to this
     // conversation is decided below, by the directory rather than by the id.
     useEffect(() => {
-        if (!id) {
+        if (!id || remote) {
             setCopies(null);
+            setPages([]);
+            setBriefs([]);
             return undefined;
         }
         let alive = true;
@@ -288,7 +293,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
 
     const feedBriefs = state.items.filter((item) => item.role === "brief").map((item) => item.id).join("|");
     useEffect(() => {
-        if (!id) return undefined;
+        if (!id || remote) return undefined;
         let alive = true;
         briefShelf()
             .then((cards) => {
@@ -298,7 +303,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             })
             .catch(() => alive && setBriefs([]));
         return () => { alive = false; };
-    }, [id, feedBriefs]);
+    }, [id, remote, feedBriefs]);
 
     // Answers sent from here mark their card at once: the shelf was read when
     // the conversation opened, and its own mark is written after the send.
@@ -320,8 +325,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         secretShelf().then(setSecrets).catch(() => setSecrets(null));
     }, []);
     useEffect(() => {
-        if (asksSecret) loadSecrets();
-    }, [asksSecret, id, loadSecrets]);
+        if (asksSecret && !remote) loadSecrets();
+    }, [asksSecret, remote, id, loadSecrets]);
     const openSecret = useCallback((card) => {
         if (card.id) setSelected(moveKey({ ...card, kind: "secret" }));
         else setLook({ kind: "secret", item: card });
@@ -427,8 +432,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const openAgent = (agent) => {
         if (agent.kind === "session") {
             if (!agent.session || !onOpenChat) return;
+            const targetName = remoteNodeId ? prefixKey(remoteNodeId, stripKey(agent.session)) : agent.session;
             setLook(null);
-            onOpenChat({ name: agent.session, id: agent.id || null, live: true });
+            onOpenChat({ name: targetName, id: agent.id || null, live: true });
             return;
         }
         const feedId = agentFeedId(id, agent);
@@ -550,15 +556,15 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const staleAsk = Boolean(askOpen && !goesOn && live && !live.outside && askedBefore(ask, live));
     const asksTurn = Boolean(askOpen && !staleAsk
         && !(goesOn && (permits || pending.some((row) => row.asked === ask.toolUseId))));
-    const onRequestAnswer = !live?.outside && knows(exec, "session.send") ? steadyAnswerRequest : null;
-    const requestUnavailable = "This session cannot receive an answer.";
+    const onRequestAnswer = !remote && !live?.outside && knows(exec, "session.send") ? steadyAnswerRequest : null;
+    const requestUnavailable = remote ? whyNot(exec, "act.run") : "This session cannot receive an answer.";
     // What an open chain is worked with in its own row. The rows are drawn
     // again only when what they are handed changes, so every hand keeps its
     // identity, and only the rows of requests are handed it.
     const steadyRunChain = useSteady(runChain);
     const steadyCancelChain = useSteady(cancelChain);
     const steadyChainTerm = useSteady((term) => onTerm({ id: term, place: live?.cwd || "" }));
-    const answerable = !live?.outside;
+    const answerable = !remote && !live?.outside;
     const chainHands = useMemo(() => (answerable ? {
         onAnswer: onRequestAnswer,
         onChainRun: writable && knows(exec, "act.run") ? (act, step) => steadyRunChain("act.run", act, step) : null,
@@ -582,7 +588,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         ...(asksTurn ? [{ kind: "asked", id: ask.toolUseId, blocking: !goesOn, at: ask.at || live?.statusUpdatedAt, pos: ask.pos }] : []),
         ...(permits && !asksTurn ? [{ kind: "permit", id: livePermitUse, blocking: true, at: live.statusUpdatedAt, pos: state.items.findLast((row) => row.role === "permitted")?.pos }] : []),
     ]);
-    const yourMoves = moves.some(personsMove);
+    const yourMoves = (!remote || still === null) && moves.some(personsMove);
     // A chain is never docked in the form: it stays open for hours, and what
     // the agent writes meanwhile would pile up above it. It is answered in its
     // row, which the pill and a push lead to. It is told by its act, its row
@@ -758,8 +764,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // The terminal of the session's project: the root the map knows it by,
     // or the directory it works in. A listener without the terminal route
     // has no such button at all.
-    const termPlace = (live && live.project && live.project.path) || here;
-    const termJump = onTerm && term.route && live && termPlace && knows(exec, "term.start")
+    const termPlace = remote ? "" : ((live && live.project && live.project.path) || here);
+    const termJump = !remote && onTerm && term.route && live && termPlace && knows(exec, "term.start")
         ? html`<${TermJump} place=${termPlace} exec=${exec} onTerm=${onTerm} />`
         : null;
     const work = parts.work(ctx);
@@ -769,8 +775,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             <${CommandsChip} onOpen=${setQuick} />
             ${termJump}
             ${work}
-            <div class="deckright"><${WorkRefs} work=${state.work} pages=${myPages} briefs=${myBriefs}
-                onOpen=${(look) => look.kind === "brief" ? openBrief(look.id) : setLook(look)} /></div>
+            ${!remote && html`<div class="deckright"><${WorkRefs} work=${state.work} pages=${myPages} briefs=${myBriefs}
+                onOpen=${(look) => look.kind === "brief" ? openBrief(look.id) : setLook(look)} /></div>`}
         </div>
     `;
 
@@ -779,7 +785,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         <${PlaceContext.Provider} value=${placeActions}>
         ${wide
             ? html`<${DeskHead} limits=${snapshot && snapshot.limits} name=${shownName(live, name)} live=${standing} archive=${archive} pct=${pct} spent=${spent}
-                                move=${move} yours=${yourMoves} tools=${deskTools} exec=${exec} taken=${takenNames(snapshot)} />`
+                                move=${move} yours=${yourMoves} tools=${deskTools} exec=${exec} taken=${takenNames(snapshot, name)} />`
             : html`
         <${BackHead} kind="talk" onBack=${onBack} label="to sessions"
                      foot=${html`
@@ -790,7 +796,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             <div class="chathead">
                 <h2>
                     <span class="talkdot" data-tone=${stand.tone} title=${stand.say}></span>
-                    <${HeadName} key=${name} name=${shownName(live, name)} live=${live} exec=${exec} taken=${takenNames(snapshot)} />
+                    <${HeadName} key=${name} name=${shownName(live, name)} live=${live} exec=${exec} taken=${takenNames(snapshot, name)} />
                 </h2>
                 <div class="chatsub">
                     ${live && html`
@@ -834,8 +840,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             ${state.kind === "loading" && html`<p class="hint">Reading the conversation…</p>`}
             ${state.kind === "failed" && html`
                 <p class="hint crit">${state.error}</p>
-                <p class="hint">The feed is parsed by aacpanel-agent on the host: without it the chat is
-                unavailable, while the other screens work.</p>
+                ${!remote && html`<p class="hint">The feed is parsed by aacpanel-agent on the host: without it the chat is
+                unavailable, while the other screens work.</p>`}
             `}
             ${state.kind === "fresh" && html`
                 <p class="empty">The conversation has not started yet — the feed appears with the first message.</p>
@@ -862,14 +868,14 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                         session=${name}
                         id=${id}
                         copies=${copies}
-                        onPage=${onPage}
+                        onPage=${remote ? null : onPage}
                         onFile=${onFile}
-                        onBrief=${openBrief}
+                        onBrief=${remote ? null : openBrief}
                         briefs=${briefs}
                         shelved=${shelved}
                         act=${acts[item.claim || item.re || item.actReplyID || item.id]}
-                        onClaimWithdraw=${knows(exec, "act.withdraw") ? withdrawClaim : null}
-                        onAct=${selectAct}
+                        onClaimWithdraw=${!remote && knows(exec, "act.withdraw") ? withdrawClaim : null}
+                        onAct=${remote ? null : selectAct}
                         onDock=${answerable ? selectAct : null}
                         chain=${item.role === "request" ? chainHands : null}
                         secrets=${secrets}

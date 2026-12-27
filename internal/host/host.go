@@ -13,6 +13,7 @@ import (
 type state struct {
 	BootID       string          `json:"bootId"`
 	At           int64           `json:"at"`
+	AtMs         int64           `json:"atMs"`
 	Host         json.RawMessage `json:"host"`
 	Sessions     json.RawMessage `json:"sessions"`
 	SessionNotes json.RawMessage `json:"sessionNotes"`
@@ -115,6 +116,9 @@ func (h *Reader) JSON() ([]byte, error) {
 		"codexReleases":  st.CodexReleases,
 		"agyReleases":    st.AgyReleases,
 		"programs":       st.Programs,
+	}
+	if st.AtMs > 0 {
+		out["atMs"] = st.AtMs
 	}
 	payload, err := json.Marshal(out)
 	if err != nil {

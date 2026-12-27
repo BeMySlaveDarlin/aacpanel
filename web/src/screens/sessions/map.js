@@ -56,8 +56,8 @@ export function contoursOf(profiles, sessions) {
 // puts it: taken for the first instead, it lands in a work contour on a
 // machine whose map lists the personal one second. null for an empty map.
 export function personalOf(profiles) {
-    const list = profiles || [];
-    const found = list.find((p) => p.default) || list[0];
+    const local = (profiles || []).filter((p) => !p.remote);
+    const found = local.find((p) => p.default) || local[0];
     return found ? found.profile : null;
 }
 
@@ -78,7 +78,8 @@ export function pagesOf(profiles, sessions, names) {
     const pages = names && names.length ? names : profiles.map((p) => p.profile);
     const out = new Map(pages.map((name) => [name, []]));
     const personal = personalOf(profiles);
-    const fallback = out.has(personal) ? personal : pages.length > 0 ? pages[0] : null;
+    const localPage = contourName("");
+    const fallback = out.has(personal) ? personal : out.has(localPage) ? localPage : (pages.length > 0 ? pages[0] : null);
     for (const s of sessions) {
         const page = out.get(where.get(s.session)) || (fallback !== null ? out.get(fallback) : null);
         if (page) page.push(s);

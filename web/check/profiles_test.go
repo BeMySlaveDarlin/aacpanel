@@ -702,6 +702,14 @@ func TestPermitAsksTheHostOnDemand(t *testing.T) {
 			strings.HasSuffix(path, "sessions/state.js") {
 			continue
 		}
+		// nodes.js only lists "session/permission" in the peer route allowlist.
+		if path == "src/nodes.js" {
+			if strings.Contains(stripComments(body), ".permission") {
+				t.Errorf("%s: the permission is read from the shared snapshot — the session screen would be "+
+					"captured on every collection cycle", path)
+			}
+			continue
+		}
 		if strings.Contains(stripComments(body), "permission") && strings.Contains(body, "snapshot") {
 			t.Errorf("%s: the permission is read from the shared snapshot — the session screen would be "+
 				"captured on every collection cycle", path)

@@ -1,4 +1,5 @@
 // Routes every /api/* request through the base address chosen by the router.
+import { nodeURL } from "./nodes.js";
 
 export const TOKEN_MS = 60 * 60 * 1000;
 export const TOKEN_WAIT_MS = 5000;
@@ -70,8 +71,16 @@ export function unhush() {
 // request sends a panel API call through window.fetch while honoring hush()
 // even when called before install() or under a fixture fetch stub.
 export function request(path, init) {
-    const send = () => window.fetch(path, init);
-    if (hushed && apiPath(path)) return hushed.done.then(send);
+    let target = path;
+    if (apiPath(path)) {
+        try {
+            target = nodeURL(path);
+        } catch (err) {
+            return Promise.reject(err);
+        }
+    }
+    const send = () => window.fetch(target, init);
+    if (hushed && apiPath(target)) return hushed.done.then(send);
     return send();
 }
 
@@ -79,8 +88,15 @@ export function request(path, init) {
 export function install() {
     if (!nativeFetch) return;
     const send = (input, init) => {
-        const path = apiPath(input);
-        return base && path ? routed(path, init) : nativeFetch(input, init);
+        const raw = apiPath(input);
+        if (!raw) return nativeFetch(input, init);
+        let path;
+        try {
+            path = nodeURL(raw);
+        } catch (err) {
+            return Promise.reject(err);
+        }
+        return base ? routed(path, init) : nativeFetch(path, init);
     };
     window.fetch = (input, init) => {
         if (hushed && apiPath(input)) return hushed.done.then(() => send(input, init));
@@ -89,8 +105,9 @@ export function install() {
     if (NativeEventSource) {
         window.EventSource = class extends NativeEventSource {
             constructor(url, opts) {
-                const path = apiPath(url);
-                super(base && path ? streamURL(path) : url, opts);
+                const raw = apiPath(url);
+                const path = raw ? nodeURL(raw) : "";
+                super(path ? (base ? streamURL(path) : path) : url, opts);
             }
         };
     }

@@ -5580,6 +5580,54 @@ node never stalls the others; a failed initial node-list read is retried after
 the check interval. When no nodes are configured, no background workers or
 timers run.
 
+**Shared session list in the PWA.** The browser keeps all remote-panel rules in
+`web/src/nodes.js` and never merges remote data into the main `snapshot` read
+by host controls, terminals, tasks, accounts, usage, or input completions.
+Instead, a separate combined snapshot feeds only the session lists, card menus,
+and conversation screen. Remote sessions, contours, projects, parent links,
+archive rows, and session-addressed notes carry the prefix `<nodeId>~<name>`
+strictly against configured nodes returned by `/api/nodes`; a name holding `~`
+whose prefix is not a known node stays local. Filesystem paths (`cwd`, `home`,
+`path`) are stripped from remote rows so the browser never opens local
+repositories, pages, or briefs under a matching path. `nodeURL` rewrites
+`/api/*` requests carrying a remote key in `session`, `name`, `contour`,
+`project`, or `profile` to `/api/n/{id}/*` without the prefix and refuses
+addresses outside the relay whitelist before any request leaves the page; the
+service worker bypasses cache and deadlines for remote downloads, HTML pages,
+and search just as it does for local ones.
+
+Remote contours omit plugins, tasks, settings, and archive bars and show one
+`Open <machine>` link to the node's own address instead. Actions use the node's
+`exec` descriptor (`available`, `capabilities.actions`) and carry a per-press
+`X-Operation` UUID retried once with the same ID on network drop; remote
+conversations also close `act` replies, `Kill right now`, terminals (including
+desktop tmux defaults), `/btw`, host windows, status/mcp/setup/skills sheets,
+repository/pages/briefs shelves, and inline PDF/audio/video players (offered as
+downloads instead). On `503` offline or `502` revoked, the last successful node
+snapshot stays visible muted with a timestamped banner (including the date when
+not today) or revoked-key notice, remote sessions are excluded from attention
+counters, the conversation header shows `AsOf`, and SSE streams reopen
+automatically once the node comes back online. Service worker cache fallbacks
+(`X-From-Cache: 1`) also keep the node offline with the cached or snapshot
+timestamp, adopting the cached snapshot only when no snapshot is held yet; a
+failed initial `/api/nodes` load retries at the 15 s cadence while keeping
+`nodesLoading` set until the first answer. When a node is reachable but its
+collector reports `ageSec` or `sessionsAgeSec` of 60 s or more, the contour
+banner names that machine as silent.
+
+Settings manages both directions: `Connected machines` connects nodes, replaces
+keys, and runs probes directly against `/api/nodes` (never passing peer keys
+through gate state, history, `localStorage`, or toasts), while renaming,
+disconnecting, issuing keys, and revoking keys in `Keys for other panels` pass
+through the confirmation gate with their consequences stated. A newly issued
+key lives only in the open panel's state until dismissed. After any node
+mutation, `reloadNodes()` refreshes the session list immediately without
+reloading the page. Viewing marks from `/peer/v1/host?viewing=` are kept per
+peer key in `peer_session_views` so they clear `called` and `seenAt` without
+touching the device-keyed `session_views` foreign key. The cost is a separate
+view snapshot and independent 15 s poll per configured node; when no nodes
+exist, only one `/api/nodes` request runs per page start and tab return.
+
 **Trust boundary.** The `conversations` scope is not a sandbox: through
 `session.send` an agent executes arbitrary commands under its host account, and
 `chat/file` returns any file the collector can open. A stolen peer key equals

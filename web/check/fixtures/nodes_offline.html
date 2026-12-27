@@ -1,0 +1,223 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<script>
+const now = Math.floor(Date.now() / 1000);
+const lastSeen = new Date((now - 120) * 1000).toISOString();
+let miniOnline = true;
+const streams = [];
+const archiveCalls = [];
+let chatCalls = 0;
+window.__streams = streams;
+const nodes = [
+    {
+        id: 2,
+        name: "mini",
+        address: "https://mini.example",
+        status: "online",
+        lastSeen,
+        capabilities: { actions: ["session.send"], routes: ["GET /peer/v1/host", "GET /peer/v1/chat", "GET /peer/v1/chat/stream", "GET /peer/v1/sessions/archive"] },
+    },
+    {
+        id: 3,
+        name: "box",
+        address: "https://box.example",
+        status: "revoked",
+        lastSeen,
+        capabilities: { actions: ["session.send"], routes: ["GET /peer/v1/host"] },
+    },
+];
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    const json = (body, status = 200) => new Response(JSON.stringify(body), {
+        status,
+        headers: { "Content-Type": "application/json", "X-Aacpanel": "p1" },
+    });
+    if (u.pathname === "/api/nodes") return json({ nodes });
+    if (u.pathname === "/api/host") {
+        return json({
+            at: now,
+            hostName: "helios",
+            host: { agents: ["claude"] },
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [{ session: "local", sessionId: "l-1", status: "idle", transport: "stream", contour: 1, profile: "personal" }],
+            limits: { contours: [] },
+        });
+    }
+    if (u.pathname === "/api/n/2/host") {
+        if (!miniOnline) {
+            return json({ node: 2, offline: true, lastSeen, error: "dial tcp 10.0.0.2:443: i/o timeout" }, 503);
+        }
+        return json({
+            at: now,
+            hostName: "mini-host",
+            agents: ["claude"],
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [{ session: "pic", sessionId: "r-pic", status: "waiting", waitingFor: "permission", transport: "tmux", contour: 1, profile: "personal" }],
+            limits: [{ contour: 1, profile: "personal", agents: [{ agent: "claude", fresh: true, fiveHour: { pct: 25, resetsAt: now + 3600 } }] }],
+        });
+    }
+    if (u.pathname === "/api/n/3/host") return json({ node: 3, revoked: true }, 502);
+    if (u.pathname === "/api/n/2/chat") {
+        chatCalls += 1;
+        return json({ items: [], first: 0, last: 0, total: 0, moreBefore: false, state: null });
+    }
+    if (u.pathname === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u.pathname === "/api/endpoints") return json({ panel: "p1", here: "public", endpoints: [] });
+    if (u.pathname === "/api/exec") return json({ available: true, kinds: ["session.send"] });
+    if (u.pathname === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u.pathname === "/api/faults") return json({ faults: [] });
+    if (u.pathname === "/api/term") return json({ available: true });
+    if (u.pathname.startsWith("/api/settings/sessions")) return json({ showClosed: false, listCards: 30 });
+    if (u.pathname.endsWith("/sessions/archive")) {
+        archiveCalls.push(u.pathname + u.search);
+        return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    }
+    return new Response("", { status: 404 });
+};
+window.EventSource = class {
+    constructor(url) {
+        this.url = String(url);
+        this.readyState = 1;
+        streams.push(this.url);
+    }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+const wide = matchMedia("(min-width:1100px)").matches;
+if (wide) localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: null }));
+else localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.removeItem("aacpanel.sessions.profile");
+</script>
+<div id="root"></div>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { pollRemoteNode } from "/src/nodes.js";
+import * as api from "/src/api.js";
+
+api.install();
+render(h(ToastHost, null, h(GateHost, null, h(App, {}))), document.getElementById("root"));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 10000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !fn()) await sleep(10);
+    return fn();
+};
+// A poll asked for while another is out is dropped, so the node is asked until
+// the screen shows what it said.
+const heard = (id, fn) => until(() => {
+    pollRemoteNode(id);
+    return fn();
+});
+
+const PREFIX_RE = /\b[1-9]\d*~/;
+function prefixLeaks(where) {
+    const leaks = [];
+    for (const el of document.querySelectorAll("*")) {
+        for (const attr of el.attributes) {
+            if (attr.name.startsWith("data-")) continue;
+            if (PREFIX_RE.test(attr.value)) leaks.push(`${where}:${el.tagName}[${attr.name}]=${attr.value}`);
+        }
+    }
+    const text = document.body.textContent || "";
+    const m = PREFIX_RE.exec(text);
+    if (m) leaks.push(`${where}:text:${text.slice(Math.max(0, m.index - 20), m.index + 30)}`);
+    return leaks;
+}
+
+window.done = (async () => {
+    const wide = matchMedia("(min-width:1100px)").matches;
+    if (wide) {
+        await until(() => document.querySelectorAll(".dkpickbtn").length === 3 && document.querySelectorAll(".dkpickbtn")[1].querySelector(".dkpickn")?.textContent === "1");
+        await until(() => archiveCalls.some((u) => u.startsWith("/api/sessions/archive")));
+        const tabs = [...document.querySelectorAll(".dkpickbtn")].map((b) => b.querySelector(".dkpickname")?.textContent.trim() || "");
+        document.querySelectorAll(".dkpickbtn")[1].click();
+        await until(() => document.querySelector('.dkleft .sc[data-name="2~pic"]'));
+        await until(() => archiveCalls.some((u) => u.startsWith("/api/n/2/sessions/archive")));
+        const listLeaks = prefixLeaks("desk-list");
+        document.querySelector('.dkleft .sc[data-name="2~pic"] .scopen').click();
+        await until(() => document.querySelector(".dkchat .chatfeed"));
+        const chatLeaks = prefixLeaks("desk-chat");
+        const card = document.querySelector('.dkleft .sc[data-name="2~pic"]');
+        const rect = card.getBoundingClientRect();
+        card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: rect.left + 60, clientY: rect.top + 30, button: 2 }));
+        await until(() => document.querySelector('[role="menu"]'));
+        const menuLeaks = prefixLeaks("desk-menu");
+        const deskFeedOnly = Boolean(document.querySelector(".dkchat .chatfeed")) && !document.querySelector(".dkchat .xterm");
+        const deskArchive = Boolean(document.querySelector(".dkleft .dkshelf"));
+        const deskFooter = document.querySelector(".dkstatuscontour")?.textContent.trim() || "";
+        miniOnline = false;
+        await heard(2, () => document.querySelector(".dkstatus .limit-chip-group.old"));
+        return {
+            tabs,
+            deskFeedOnly,
+            deskArchive,
+            deskFooter,
+            deskLimitsStale: Boolean(document.querySelector(".dkstatus .limit-chip-group.old")),
+            archiveCalls,
+            deskPrefixLeaks: [...listLeaks, ...chatLeaks, ...menuLeaks],
+        };
+    }
+
+    await until(() => document.querySelectorAll(".pftab").length === 3 && document.querySelector('.pfpage:nth-child(2) .sc[data-name="2~pic"]'));
+    const tabs = [...document.querySelectorAll(".pftab")].map((b) => b.textContent.replace(/\d+$/, "").trim());
+    // Open remote chat so its EventSource connects, then drop and recover node 2.
+    document.querySelectorAll(".pftab")[1].click();
+    await until(() => document.querySelector('.pfpage:nth-child(2) .sc[data-name="2~pic"]'));
+    document.querySelector('.pfpage:nth-child(2) .sc[data-name="2~pic"] .scopen').click();
+    await until(() => window.__streams.some((u) => u.includes("/api/n/2/chat/stream")) && document.querySelector(".chatfeed"));
+    const streamsBefore = window.__streams.filter((u) => u.includes("/api/n/2/chat/stream")).length;
+    const feedEl = document.querySelector(".chatfeed");
+    const chatsBefore = chatCalls;
+
+    miniOnline = false;
+    await heard(2, () => Boolean(document.querySelector('.talkword')?.textContent.includes("as of")));
+    const sameFeedOffline = document.querySelector(".chatfeed") === feedEl;
+    miniOnline = true;
+    await heard(2, () => window.__streams.filter((u) => u.includes("/api/n/2/chat/stream")).length > streamsBefore);
+    const sameFeedAfterReconnect = document.querySelector(".chatfeed") === feedEl;
+    const chatRefetches = chatCalls - chatsBefore;
+    const reopened = window.__streams.filter((u) => u.includes("/api/n/2/chat/stream")).length > streamsBefore;
+
+    // Leave chat, drop node 2 again and inspect banner + muted state + excluded needs-you dot.
+    document.querySelector('.phead.talk .pclose[aria-label="close"]').click();
+    await until(() => document.querySelectorAll(".pftab").length === 3);
+    miniOnline = false;
+    await heard(2, () => document.querySelector(".pfpage:nth-child(2) .stale-note"));
+    const banner = document.querySelector(".pfpage:nth-child(2) .stale-note")?.textContent.trim() || "";
+    const muted = Boolean(document.querySelector(".pfpage:nth-child(2) .node-muted"));
+    const openNotMuted = !Boolean(document.querySelector(".pfpage:nth-child(2) .pfopen")?.closest(".node-muted"));
+    const needsYou = document.querySelectorAll(".pftab")[1].querySelectorAll(".waitn").length;
+    const needsYouSection = document.querySelectorAll(".pfpage:nth-child(2) .pjwaits").length;
+    const rawErrorLeak = /dial tcp|i\/o timeout/i.test(document.body.textContent || "");
+
+    // Check revoked node 3 placeholder tab.
+    document.querySelectorAll(".pftab")[2].click();
+    await until(() => document.querySelector(".pfpage:nth-child(3) .stale-note"));
+    const revoked = document.querySelector(".pfpage:nth-child(3) .stale-note")?.textContent.trim() || "";
+    const localAlive = Boolean(document.querySelector('.pfpage:nth-child(1) .sc[data-name="local"]'));
+
+    return {
+        tabs,
+        banner,
+        muted,
+        openNotMuted,
+        needsYou,
+        needsYouSection,
+        revoked,
+        placeholder: tabs[2] || "",
+        localAlive,
+        reopened,
+        sameFeedOffline,
+        sameFeedAfterReconnect,
+        chatRefetches,
+        rawErrorLeak,
+    };
+})();
+</script>

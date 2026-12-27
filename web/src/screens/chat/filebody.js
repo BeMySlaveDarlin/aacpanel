@@ -15,14 +15,18 @@ import { filePageURL, PAGE_WHOLE, pickView, sheet } from "./kinds.js";
 // the browser shows the file in place: as a document of its own, for the kinds
 // the screen does not draw itself, and as the source a view takes a file past
 // the ceiling of the viewer from.
-export function FileBody({ state, look, open, more, onMore, gallery }) {
+export function FileBody({ state, look, open, remote = false, more = {}, onMore, gallery }) {
     const name = state.name || look.path || "";
     const view = pickView(state, name);
+    const remoteFile = Boolean(remote) || String(open || "").startsWith("/api/n/");
     if (view === "exec") return html`<${ExecPlate} state=${state} name=${name} />`;
     if (view === "toobig") {
         return html`
             <p class="hint warn">Too large to show in the panel: ${bytes(state.size)}.</p>
         `;
+    }
+    if (remoteFile && (view === "pdf" || view === "video" || view === "audio" || (view === "image" && !state.data))) {
+        return html`<${RemoteDownload} name=${name} href=${downloadHref(open)} />`;
     }
     if (view === "image") {
         return html`<${Picture} state=${state} name=${name} open=${open} gallery=${gallery} />`;
@@ -157,6 +161,25 @@ function PaperOpen({ open }) {
         <div class="fileopen">
             <p class="hint">A PDF opens outside the panel, in the viewer the phone has for it.</p>
             <a class="btn primary" href=${open} target="_blank" rel="noopener">open</a>
+        </div>
+    `;
+}
+
+function downloadHref(open) {
+    const raw = String(open || "");
+    const qAt = raw.indexOf("?");
+    if (qAt < 0) return raw;
+    const query = new URLSearchParams(raw.slice(qAt + 1));
+    query.delete("inline");
+    const qs = query.toString();
+    return `${raw.slice(0, qAt)}${qs ? `?${qs}` : ""}`;
+}
+
+function RemoteDownload({ name, href }) {
+    return html`
+        <div class="fileopen">
+            <p class="hint">This file from a connected machine is available as a download.</p>
+            <a class="btn primary" href=${href}>Download</a>
         </div>
     `;
 }

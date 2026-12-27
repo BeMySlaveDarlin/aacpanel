@@ -13,6 +13,7 @@ import { byGroup, clash, costOf, SOURCE, valueText, valueTone } from "./settings
 import { SecretsShelf } from "./secrets.js";
 import { BriefGuide } from "./settings/briefguide.js";
 import { SessionListPrefs } from "./settings/sessions.js";
+import { ConnectedPanels } from "./settings/peers.js";
 
 const SETTINGS_URL = "/api/settings";
 
@@ -85,6 +86,8 @@ function List({ state, exec }) {
         <${Device} />
 
         <${SessionListPrefs} />
+
+        <${ConnectedPanels} />
 
         <${BriefGuide} />
 

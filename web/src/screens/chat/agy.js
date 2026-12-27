@@ -8,6 +8,7 @@ import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { knows, whyNot } from "../../exec.js";
+import { isRemote, nodeOf } from "../../nodes.js";
 import { Icon } from "../../ui/icons.js";
 import { useWide } from "../../ui/wide.js";
 import { useAction } from "../../actions/gate.js";
@@ -40,6 +41,7 @@ const OWN_LOOKS = {
 
 export function AgyChat(props) {
     const { name, live, exec, snapshot, wait } = props;
+    const remote = isRemote(name);
     const wide = useWide();
     const term = useTermAvailable();
     const run = useAction();
@@ -54,14 +56,16 @@ export function AgyChat(props) {
         ? run("session.finalize", name, {})
         : Promise.resolve({ ok: false }));
 
-    const canTerm = term.ok && Boolean(live) && !live.outside;
+    const canTerm = term.ok && Boolean(live) && !remote && !live.outside;
     const [picked, pickView] = useViewPick(name, canTerm, wide);
     const transport = (live && live.transport) || "";
-    const managed = Boolean(live) && !live.outside;
+    const managed = !remote && Boolean(live) && !live.outside;
     const way = useSwitchWay(managed ? name : "", transport);
     const [win, askWindow] = useWindow(managed ? name : "", transport);
     const sides = live
-        ? sidesOf({ live, way, held: win.kind === "open", picked, canTerm, exec })
+        ? (remote
+            ? { view: "feed", pair: false, moves: "", tip: "", why: "" }
+            : sidesOf({ live, way, held: win.kind === "open", picked, canTerm, exec }))
         : { view: picked, pair: false, moves: "", tip: "", why: "" };
     const move = useMove(wait, name, live, way);
     const onStream = Boolean(live) && live.transport === "stream";
@@ -90,13 +94,14 @@ export function AgyChat(props) {
                                                           catalog=${catalog} commands=${commands} set=${pick.set} />`,
         look: (look, { setLook, setInsert }) => {
             if (!OWN_LOOKS[look.kind]) return null;
+            if (remote && look.kind === "mcp") return null;
             const close = () => setLook(null);
             const node = look.kind === "role"
                 ? html`<${RoleSheet} name=${name} live=${live} exec=${exec} onDone=${close} />`
                 : look.kind === "intent"
                 ? html`<${IntentSheet} name=${name} exec=${exec} onDone=${close} />`
                 : look.kind === "rename"
-                ? html`<${RenameSheet} name=${name} exec=${exec} taken=${takenNames(snapshot)} onDone=${close} />`
+                ? html`<${RenameSheet} name=${name} exec=${exec} taken=${takenNames(snapshot, name)} onDone=${close} />`
                 : look.kind === "commands"
                 ? html`<${AgyCommandsSheet} name=${name} live=${live} exec=${exec}
                                             onCompact=${() => { close(); compact(); }}
@@ -151,11 +156,14 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
             `}
         `;
     }
+    const remote = isRemote(name);
+    const whereHost = (nodeOf(name) && nodeOf(name).name) || hostLabel();
     const asleep = live.sleeping ? "sleeping" : "";
+    const mcpOff = asleep || (remote ? whyNot(exec, "session.mcp") : "");
     const inTmux = live.transport === "tmux";
     const placeLabel = inTmux ? "In tmux" : "With Gemini";
     const placeNote = inTmux
-        ? `a Gemini terminal on ${hostLabel()}${win && win.kind === "open" ? " · a window shows it" : ""}${live.remoteControl ? " · Remote Control on" : ""}`
+        ? `a Gemini terminal on ${whereHost}${win && win.kind === "open" ? " · a window shows it" : ""}${live.remoteControl ? " · Remote Control on" : ""}`
         : AGY_NOTE;
     const stopWhy = asleep || noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
     const resetWhy = asleep || agyResetWhy(live) || restarting || closing
@@ -176,7 +184,7 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
             <div class="cmdsechead"><span>Where it lives</span></div>
             <ul class="mcplist toollist">
                 <${PlaceLine} label=${placeLabel} note=${placeNote} />
-                ${inTmux && html`<${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
+                ${inTmux && !remote && html`<${WindowLine} name=${name} live=${live} work=${work} exec=${exec} win=${win} way=${way}
                                                 run=${run} onDone=${onDone} onChange=${onWindow} />`}
             </ul>
             ${moveSides && moveSides.moves && html`<${Move} name=${name} live=${live} exec=${exec} sides=${moveSides}
@@ -186,7 +194,7 @@ export function AgySections({ name, live, exec, snapshot, cwd, sides = {}, win =
             <div class="cmdsechead"><span>What it has</span></div>
             <ul class="mcplist toollist">
                 <${ToolRow} icon=${Icon.plug} label="MCP servers" note="from config/mcp_config.json; reconnect reloads the session"
-                            off=${asleep} more onPress=${() => { onDone(); onLook("mcp"); }} />
+                            off=${mcpOff} more onPress=${() => { onDone(); onLook("mcp"); }} />
             </ul>
         </section>
         <section class="toolsec">

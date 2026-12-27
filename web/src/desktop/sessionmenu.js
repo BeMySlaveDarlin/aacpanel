@@ -8,6 +8,7 @@ import { html } from "../html.js";
 import { whyNot } from "../exec.js";
 import { useAction } from "../actions/gate.js";
 import { useToast } from "../ui/toasts.js";
+import { isRemote } from "../nodes.js";
 import { MenuItem, MenuList, useMenuDone, useMenuLayer, useMenuSheet } from "../ui/menu.js";
 import { isAgy, isCodex, shownName } from "../agent.js";
 import { AgySections } from "../screens/chat/agy.js";
@@ -56,14 +57,15 @@ function SessionCardTools({ s, exec, snapshot, wait, onOpen, onTerm, profile, lo
     const codex = isCodex(s);
     const agy = isAgy(s);
     const name = s.session;
-    const queryHost = !codex && !s.outside && !s.sleeping && s.transport !== "bg";
+    const remote = isRemote(name);
+    const queryHost = !remote && !codex && !s.outside && !s.sleeping && s.transport !== "bg";
     const way = useSwitchWay(queryHost ? name : "", s.transport);
     const [win, askWindow] = useWindow(queryHost ? name : "", s.transport);
     const sides = queryHost
         ? sidesOf({ live: s, way, held: win.kind === "open", picked: "feed", canTerm: false, exec })
         : { view: "feed", pair: false, moves: "", tip: "", why: "" };
-    const place = (s.project && s.project.path) || s.cwd || "";
-    const jump = useTermJump(place, exec, onTerm);
+    const place = remote ? "" : ((s.project && s.project.path) || s.cwd || "");
+    const jump = useTermJump(place, exec, remote ? null : onTerm);
     const project = s.project && s.project.id ? s.project : null;
     const sections = codex ? CodexSections : agy ? AgySections : SessionSections;
     const closeMenu = done || (() => {});
@@ -74,7 +76,7 @@ function SessionCardTools({ s, exec, snapshot, wait, onOpen, onTerm, profile, lo
         case "rename":
             sheet(LOOK_NAMES.rename, (close) => (codex
                 ? html`<div class="cmdsheet"><${RenamePane} name=${name} live=${s} exec=${exec} onDone=${close} /></div>`
-                : html`<${RenameSheet} name=${name} exec=${exec} onDone=${close} taken=${takenNames(snapshot)} />`));
+                : html`<${RenameSheet} name=${name} exec=${exec} onDone=${close} taken=${takenNames(snapshot, name)} />`));
             break;
         case "role":
             sheet(LOOK_NAMES.role, (close) => html`
@@ -129,12 +131,12 @@ function SessionCardTools({ s, exec, snapshot, wait, onOpen, onTerm, profile, lo
             restarting=${restarting}
             sections=${sections}
             onWindow=${askWindow}
-            onTerm=${onTerm}
+            onTerm=${remote ? null : onTerm}
             onLook=${openLook}
             onDone=${closeMenu}
             card=${{
                 onOpen,
-                onTerm: onTerm && place && !codex ? jump.press : null,
+                onTerm: !remote && onTerm && place && !codex ? jump.press : null,
                 wait,
                 profile,
                 onPause,

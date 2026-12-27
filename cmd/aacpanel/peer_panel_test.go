@@ -23,6 +23,7 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/auth"
 	"aacpanel/internal/chat"
+	"aacpanel/internal/notify"
 	"aacpanel/internal/store"
 	"aacpanel/internal/testdb"
 )
@@ -388,7 +389,7 @@ func TestPeerSnapshotTrimmedPG(t *testing.T) {
 		"programs":      map[string]any{"claude": "/usr/local/bin/claude"},
 		"codexReleases": map[string]any{"work": "1.0"},
 		"agyReleases":   map[string]any{"work": "2.0"},
-		"sessionNotes":  []map[string]any{{"sessionId": "11111111-1111-4111-8111-111111111111", "text": "ping", "at": "2026-12-27T09:00:00Z"}},
+		"sessionNotes":  []string{"app: stalled", "collector warning"},
 		"limits": map[string]any{
 			"contours": []map[string]any{
 				{
@@ -489,11 +490,8 @@ func TestPeerSnapshotTrimmedPG(t *testing.T) {
 		HostName string           `json:"hostName"`
 		Agents   []string         `json:"agents"`
 		Sessions []map[string]any `json:"sessions"`
-		Notes    []struct {
-			SessionID string `json:"sessionId"`
-			Text      string `json:"text"`
-		} `json:"sessionNotes"`
-		Limits []struct {
+		Notes    []string         `json:"sessionNotes"`
+		Limits   []struct {
 			Contour int    `json:"contour"`
 			Profile string `json:"profile"`
 			Agents  []struct {
@@ -513,7 +511,8 @@ func TestPeerSnapshotTrimmedPG(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.HostName != "NODE-01" || len(got.Agents) != 2 || len(got.Sessions) != 1 || len(got.Notes) != 1 {
+	if got.HostName != "NODE-01" || len(got.Agents) != 2 || len(got.Sessions) != 1 || len(got.Notes) != 2 ||
+		got.Notes[0] != "app: stalled" || got.Notes[1] != "collector warning" {
 		t.Fatalf("missing required snapshot fields: %+v", got)
 	}
 	if got.Sessions[0]["session"] != "app" || got.Sessions[0]["status"] != "idle" || got.Sessions[0]["pct"] != float64(34) {
@@ -1193,5 +1192,161 @@ func TestPeerHelloActionsReachablePG(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Errorf("hello action %q did not reach executor", kind)
 		}
+	}
+}
+
+func TestTrimPeerSnapshotSessionNotes(t *testing.T) {
+	raw, err := json.Marshal(map[string]any{
+		"at":           1700000000,
+		"sessionNotes": []string{"app: stalled", "", "the session collector crashed: boom"},
+		"sessions":     []map[string]any{{"session": "app"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimmed, err := trimPeerSnapshot(raw)
+	if err != nil {
+		t.Fatalf("trimPeerSnapshot rejected string sessionNotes: %v", err)
+	}
+	var got struct {
+		Notes []string `json:"sessionNotes"`
+	}
+	if err := json.Unmarshal(trimmed, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Notes) != 2 || got.Notes[0] != "app: stalled" || got.Notes[1] != "the session collector crashed: boom" {
+		t.Fatalf("unexpected trimmed sessionNotes: %+v", got.Notes)
+	}
+}
+
+func TestPeerHostViewingClearsCalledAndMarksSeenPG(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	srv, ownerCookie, _ := newPeerPanelServer(t)
+	srv.host = hostWith(t, liveSnapshot)
+	h := srv.handler(srv.publicGate())
+	keyID, plainKey, _ := createPeerKeyViaAPI(t, h, ownerCookie, "viewer-key", store.PeerScopeConversations)
+
+	pool, err := srv.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup := func() {
+		pool.Exec(context.Background(), `DELETE FROM peer_session_views WHERE key_id = $1`, keyID)
+		pool.Exec(context.Background(), `DELETE FROM acts WHERE conversation = $1 AND kind = 'call'`, sentinelID)
+		pool.Exec(context.Background(), `DELETE FROM session_seen WHERE conversation = $1`, sentinelID)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	poll := func(path string) []byte {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+plainKey)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s returned %d: %s", path, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	first := at.Format(time.RFC3339)
+	w := &watcher{srv: srv}
+	sessions := []notify.Session{{ID: sentinelID, Name: "sentinel"}}
+	w.markCalls(ctx, []chat.SessionNote{{SessionID: sentinelID, Text: "Need input", At: first}}, sessions)
+
+	if got := calledOf(t, poll("/peer/v1/host")); got != first {
+		t.Fatalf("expected called=%q before viewing, got %q", first, got)
+	}
+
+	if got := calledOf(t, poll("/peer/v1/host?viewing=sentinel")); got != "" {
+		t.Fatalf("viewing via peer host did not clear called: %q", got)
+	}
+	peerSeen, err := srv.db.SessionViews().WatchingPeer(ctx, "sentinel", time.Minute)
+	if err != nil || len(peerSeen) != 1 || peerSeen[0] != keyID {
+		t.Fatalf("WatchingPeer returned %v (%v), want [%d]", peerSeen, err, keyID)
+	}
+	seenAt := seenOf(t, poll("/peer/v1/host?viewing=sentinel"))
+	if _, err := time.Parse(time.RFC3339Nano, seenAt); err != nil {
+		t.Fatalf("peer viewing did not record seenAt: %q (%v)", seenAt, err)
+	}
+
+	// A call arriving while the peer key has the session open is recorded as seen.
+	second := at.Add(5 * time.Minute).Format(time.RFC3339)
+	w.markCalls(ctx, []chat.SessionNote{{SessionID: sentinelID, Text: "Second call", At: second}}, sessions)
+	if got := calledOf(t, poll("/peer/v1/host")); got != "" {
+		t.Fatalf("call arriving while peer was viewing stayed marked: %q", got)
+	}
+
+	peerSeen, err = srv.db.SessionViews().WatchingPeer(ctx, "sentinel", time.Minute)
+	if err != nil || len(peerSeen) != 0 {
+		t.Fatalf("poll without viewing did not clear peer view: %v (%v)", peerSeen, err)
+	}
+}
+
+func TestTrimPeerSnapshotPreservesAtMs(t *testing.T) {
+	withMs, err := json.Marshal(map[string]any{
+		"at":       1700000000,
+		"atMs":     1700000000123,
+		"sessions": []map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimmed, err := trimPeerSnapshot(withMs)
+	if err != nil {
+		t.Fatalf("trimPeerSnapshot failed: %v", err)
+	}
+	var got struct {
+		At   int64  `json:"at"`
+		AtMs *int64 `json:"atMs"`
+	}
+	if err := json.Unmarshal(trimmed, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AtMs == nil || *got.AtMs != 1700000000123 {
+		t.Fatalf("atMs = %v, want 1700000000123", got.AtMs)
+	}
+
+	withoutMs, err := json.Marshal(map[string]any{
+		"at":       1700000000,
+		"sessions": []map[string]any{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimmed, err = trimPeerSnapshot(withoutMs)
+	if err != nil {
+		t.Fatalf("trimPeerSnapshot without atMs failed: %v", err)
+	}
+	if strings.Contains(string(trimmed), `"atMs"`) {
+		t.Fatalf("zero atMs should be omitted, got %s", trimmed)
+	}
+}
+
+func TestPeerHostAtMsThroughReader(t *testing.T) {
+	srv := &Server{
+		host:     hostWith(t, `{"at":1700000000,"atMs":1700000000789,"sessions":[]}`),
+		hostName: "NODE-MS",
+	}
+	payload, err := srv.hostSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("hostSnapshot failed: %v", err)
+	}
+	trimmed, err := trimPeerSnapshot(payload)
+	if err != nil {
+		t.Fatalf("trimPeerSnapshot failed: %v", err)
+	}
+	var got struct {
+		AtMs int64 `json:"atMs"`
+	}
+	if err := json.Unmarshal(trimmed, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AtMs != 1700000000789 {
+		t.Fatalf("atMs through host.Reader + trimPeerSnapshot = %d, want 1700000000789", got.AtMs)
 	}
 }

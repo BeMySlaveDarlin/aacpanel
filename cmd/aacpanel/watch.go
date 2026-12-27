@@ -198,11 +198,11 @@ func (w *watcher) markCalls(ctx context.Context, board []chat.SessionNote, sessi
 			log.Printf("notify: the call of %s has no time it was made (%q): %v", name, n.At, err)
 			continue
 		}
-		watching, err := views.Watching(ctx, name, notify.ViewFresh)
+		watching, err := views.AnyWatching(ctx, name, notify.ViewFresh)
 		if err != nil {
 			log.Printf("notify: who is looking at %s is unknown, its call is marked: %v", name, err)
 		}
-		if err := w.srv.db.CallAct(ctx, n.SessionID, name, at, len(watching) > 0); err != nil {
+		if err := w.srv.db.CallAct(ctx, n.SessionID, name, at, watching); err != nil {
 			log.Printf("notify: the call of %s is not marked in the lists: %v", name, err)
 		}
 	}

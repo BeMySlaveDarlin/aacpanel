@@ -11,6 +11,7 @@ import {
     ACCOUNT_AGENTS, accountsOn, agentLabel, contourAccounts, markOf, sessionsOf, windowsOf,
 } from "../../accounts.js";
 import { Icon } from "../../ui/icons.js";
+import { knows } from "../../exec.js";
 import { Popover } from "../../ui/popover.js";
 import { Sheet } from "../../ui/sheet.js";
 import { NewSessionList } from "./new.js";
@@ -183,13 +184,13 @@ export function LimitNotes({ contour, groups, stale, compact }) {
 // available without taking the list's room for the full columns. A contour
 // with accounts reads them in place of its own windows, a column an account
 // (see accountGroups); onAccount opens one in the page of the accounts.
-export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot, exec, onTasks, onSettings, onAccount, onPlugins }) {
+export function ProfileLimits({ limits, profile, label = "", contour, stale, entry, snapshot, exec, remote = null, onTasks, onSettings, onAccount, onPlugins }) {
     const [newSession, setNewSession] = useState(false);
     const [opened, setOpened] = useState(null);
     const box = useRef(null);
     const bar = useRef(null);
     const { tucked, stuck } = useFold(box, bar, profile);
-    const pluginChips = useContourChips(contour, profile, { passive: true });
+    const pluginChips = useContourChips(remote ? 0 : contour, remote ? "" : profile, { passive: true });
     const hasPluginAlert = pluginChips.some((chip) => chip.tone === "bad");
     // Folding moves and shrinks the controls, so a bubble cannot keep its anchor.
     useEffect(() => setOpened(null), [tucked, stuck, profile]);
@@ -199,35 +200,44 @@ export function ProfileLimits({ limits, profile, contour, stale, entry, snapshot
         setOpened((current) => current && current.key === key ? null : { key, x: reading.left + reading.width / 2 - row.left });
     };
     const closeLimit = () => setOpened(null);
-    const accounts = accountsOn(snapshot) ? contourAccounts(entry, limits) : [];
+    const accounts = !remote && accountsOn(snapshot) ? contourAccounts(entry, limits) : [];
     const c = accounts.length > 0 ? null : contourOf(limits, profile, contour);
     const groups = accounts.length > 0 ? accountGroups(accounts, snapshot && snapshot.sessions, stale) : limitGroups(c, stale);
+    const shownLabel = label || profile;
+    const canNew = Boolean(entry && !entry.placeholder && (!remote || knows(exec, "session.open")));
     return html`
         <div class=${`pflimits${tucked ? " tucked" : ""}${stuck ? " stuck" : ""}`} ref=${box}>
             <div class="pfbar" ref=${bar}>
                 <div class="pflimitrow" role="group" aria-label="Contour limits and actions">
                     ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group}
                         opened=${opened} onToggle=${toggleLimit} onClose=${closeLimit} onAccount=${onAccount} />`)}
-                    <div class="pfactions" role="group" aria-label=${`${profile} actions`}>
-                        <button class="pfaction plg-btn" type="button" aria-label="Plugins" title="Plugins"
-                                onClick=${() => onPlugins && onPlugins({ contour, name: profile })}>
-                            ${Icon.plug()}
-                            ${hasPluginAlert && html`<span class="plg-dot-alert" aria-hidden="true"></span>`}
-                        </button>
-                        <button class="pfaction" type="button" aria-label="Tasks" title="Tasks" disabled=${!contour}
-                                onClick=${onTasks}>${Icon.checklist()}</button>
-                        <button class="pfaction" type="button" aria-label="Profile" title="Profile" disabled=${!contour}
-                                onClick=${() => onSettings(contour)}>${Icon.badge()}</button>
-                        <button class="pfaction" type="button" aria-label="New session" title="New session" disabled=${!entry}
+                    <div class="pfactions" role="group" aria-label=${`${shownLabel} actions`}>
+                        ${remote
+                            ? html`<a class="pfaction pfopen" href=${remote.address} target="_blank" rel="noopener noreferrer"
+                                      aria-label=${`Open ${remote.name}`} title=${`Open ${remote.name}`}>
+                                ${Icon.globe()}<span>Open ${remote.name}</span>
+                            </a>`
+                            : html`
+                                <button class="pfaction plg-btn" type="button" aria-label="Plugins" title="Plugins"
+                                        onClick=${() => onPlugins && onPlugins({ contour, name: profile })}>
+                                    ${Icon.plug()}
+                                    ${hasPluginAlert && html`<span class="plg-dot-alert" aria-hidden="true"></span>`}
+                                </button>
+                                <button class="pfaction" type="button" aria-label="Tasks" title="Tasks" disabled=${!contour}
+                                        onClick=${onTasks}>${Icon.checklist()}</button>
+                                <button class="pfaction" type="button" aria-label="Profile" title="Profile" disabled=${!contour}
+                                        onClick=${() => onSettings(contour)}>${Icon.badge()}</button>
+                            `}
+                        <button class="pfaction" type="button" aria-label="New session" title="New session" disabled=${!canNew}
                                 onClick=${() => setNewSession(true)}>${Icon.plus()}</button>
                     </div>
                 </div>
             </div>
         </div>
-        ${!c && accounts.length === 0 && html`<p class="limits-note calm">nobody has worked in this profile yet</p>`}
+        ${!c && accounts.length === 0 && !(entry && entry.placeholder) && html`<p class="limits-note calm">nobody has worked in this profile yet</p>`}
         <${LimitNotes} contour=${c} groups=${groups} stale=${stale} />
         <${Sheet} open=${newSession} onClose=${() => setNewSession(false)} label="New session">
-            <div class="shead"><span class="stitle">A new session in ${profile}</span></div>
+            <div class="shead"><span class="stitle">A new session in ${shownLabel}</span></div>
             <${NewSessionList} entry=${entry} snapshot=${snapshot} exec=${exec} onClose=${() => setNewSession(false)} />
         <//>
     `;

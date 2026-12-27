@@ -28,6 +28,7 @@ import { routeChip } from "../ui/route.js";
 import { useToast, useToastHide } from "../ui/toasts.js";
 import { Home } from "./home.js";
 import { accountsOn, contourAccounts } from "../accounts.js";
+import { contourLabel, contourOnline, isRemote, looksRemoteKey } from "../nodes.js";
 import { JOURNAL, PANELS, RightPanel } from "./panels.js";
 import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
@@ -175,9 +176,11 @@ function YouButton({ onDevices, theme, onTheme }) {
 }
 
 export function DesktopShell({
-    snapshot, tree, treeError, hostError, ageSec, history, faults, alerts, openAlerts,
+    snapshot, sessionsSnapshot = null, nodesLoading = false,
+    tree, treeError, hostError, ageSec, history, faults, alerts, openAlerts,
     exec, onRefresh, wait, theme, onTheme, updateReady, updating, onApplyUpdate, route, jump, onJumped,
 }) {
+    const viewSnapshot = sessionsSnapshot || snapshot;
     // Read once, as the shell starts: afterwards the state is the truth and
     // storage only follows it.
     const [start] = useState(lastPlace);
@@ -257,9 +260,10 @@ export function DesktopShell({
     // renamed, to a new conversation when it is restarted.
     useEffect(() => {
         if (!chat) return;
-        const next = follow((snapshot && snapshot.sessions) || [], chat);
+        if (looksRemoteKey(chat.name) && nodesLoading) return;
+        const next = follow((viewSnapshot && viewSnapshot.sessions) || [], chat);
         if (next !== chat) setChat(next);
-    }, [snapshot, chat]);
+    }, [viewSnapshot, chat, nodesLoading]);
     const [names, setNames] = useState([]);
     // The contour the sessions column stands on: the settings of the map open
     // on it.
@@ -470,8 +474,8 @@ export function DesktopShell({
             return html`<${MachineCats} snapshot=${snapshot} probes=${probes} current=${cat} onPick=${setCat} />`;
         }
         return html`<${SessionColumn}
-            snapshot=${snapshot}
-            limits=${snapshot && snapshot.limits}
+            snapshot=${viewSnapshot}
+            limits=${viewSnapshot && viewSnapshot.limits}
             current=${chat && chat.name}
             currentId=${chat && chat.id}
             onPick=${showChat}
@@ -664,20 +668,24 @@ export function DesktopShell({
             </div></div>`;
         }
         if (!chat) return html`<${ChatEmpty} />`;
-        const live = liveOf((snapshot && snapshot.sessions) || [], chat);
+        if (looksRemoteKey(chat.name) && nodesLoading) {
+            return html`<section class="dkcenter dkchat"><p class="hint">Connecting…</p></section>`;
+        }
+        const live = liveOf((viewSnapshot && viewSnapshot.sessions) || [], chat);
+        const remoteChat = isRemote(chat.name);
         return html`<section class="dkcenter dkchat">
             <${Chat}
                 name=${chat.name}
                 id=${chat.id}
                 live=${live}
-                snapshot=${snapshot}
+                snapshot=${viewSnapshot}
                 exec=${exec}
                 wait=${wait}
                 archive=${chat.archived ? chat.row : null}
                 toAct=${chat.toAct || null}
                 onBack=${() => setChat(null)}
                 onUsage=${() => { setChat(null); goSection("home"); }}
-                onTerm=${term.route ? openTerm : null}
+                onTerm=${term.route && !remoteChat ? openTerm : null}
                 onOpenChat=${(talk) => openChat(talk.live
                     ? { name: talk.name, id: null }
                     : { name: talk.name, id: talk.id, archived: true, row: null })}
@@ -781,7 +789,7 @@ export function DesktopShell({
                                     active=${it.layer ? mapOpen : panel === it.id}
                                     onClick=${() => (it.layer ? setMapOpen(true) : setPanel((cur) => (cur === it.id ? null : it.id)))} />
                             `)}
-                            ${section === "sessions" && html`
+                            ${section === "sessions" && !isRemote(shown) && html`
                                 <${NavButton}
                                     item=${PLUGINS_PANEL}
                                     tipSide="left"
@@ -799,10 +807,12 @@ export function DesktopShell({
                 </div>
                 <footer class="dkstatus">
                     ${shown && html`
-                        <span class="dkstatuscontour" title=${shown}>${shown}</span>
-                        <${ContourLimits} key=${shown} limits=${snapshot && snapshot.limits} name=${shown}
-                            profiles=${snapshot && snapshot.profileMap} accounts=${footAccounts}
-                            sessions=${snapshot && snapshot.sessions} onAccount=${openAccount} />
+                        <span class="dkstatuscontour" title=${contourLabel(shown, viewSnapshot && viewSnapshot.profileMap)}>${contourLabel(shown, viewSnapshot && viewSnapshot.profileMap)}</span>
+                        <${ContourLimits} key=${shown} limits=${viewSnapshot && viewSnapshot.limits} name=${shown}
+                            profiles=${viewSnapshot && viewSnapshot.profileMap} accounts=${isRemote(shown) ? [] : footAccounts}
+                            sessions=${viewSnapshot && viewSnapshot.sessions}
+                            stale=${isRemote(shown) && !contourOnline(shown, viewSnapshot)}
+                            onAccount=${isRemote(shown) ? null : openAccount} />
                     `}
                     <div class="dkstatusalerts">
                         ${snapshot && snapshot.cookieInsecure && html`

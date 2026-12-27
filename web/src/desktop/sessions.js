@@ -35,6 +35,7 @@ import { useSessionPrefs } from "../data/sessionprefs.js";
 import { Popover } from "../ui/popover.js";
 import { useMenu } from "../ui/menu.js";
 import { plural } from "../format.js";
+import { contourLabel, contourOnline, isRemote, nodeExec, nodeIdOf, nodeStateForContour, orderContourNames, stripKey } from "../nodes.js";
 import { ClosedMenu, ProjectMenu, liveMenuOf } from "./sessionmenu.js";
 
 // Minimum rows fetched from archive when closed cards are hidden so closed
@@ -45,19 +46,21 @@ const ARCHIVE_MIN_ASK = 20;
 // a contour, and the column shows the one pressed. live and waits, maps by
 // name, give how many of a contour's sessions are open, said after its name,
 // and how many of them wait for the person, a dot before it.
-export function ContourTabs({ names, current, onPick, live, waits }) {
+export function ContourTabs({ names, current, onPick, live, waits, label = (n) => n, offline = null }) {
     return html`
         <div class="dkpick" role="tablist" aria-label="contours">
             ${names.map((name) => {
                 const open = live.get(name) || 0;
                 const waiting = waits.get(name) || 0;
-                const said = [name, open > 0 && `${open} open`, waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ");
+                const title = label(name);
+                const down = Boolean(offline && offline.has(name));
+                const said = [title, down && "no connection", open > 0 && `${open} open`, waiting > 0 && `${waiting} waiting for you`].filter(Boolean).join(", ");
                 return html`
-                    <button class="dkpickbtn" key=${name} type="button" role="tab" title=${said} aria-label=${said}
+                    <button class=${`dkpickbtn${down ? " node-offline" : ""}`} key=${name} type="button" role="tab" title=${said} aria-label=${said}
                             aria-selected=${name === current ? "true" : "false"}
                             onClick=${() => onPick(name)}>
                         ${waiting > 0 && html`<span class="waitn" aria-hidden="true"><i></i></span>`}
-                        <span class="dkpickname">${name}</span>
+                        <span class="dkpickname">${title}</span>
                         <span class="dkpickn" aria-hidden="true">${open}</span>
                     </button>
                 `;
@@ -115,7 +118,7 @@ export function orderOf(sessions, map, wait = null) {
 // details, so adding a provider needs no separate layout. A contour with
 // accounts has a chip an account (see accountGroups), and a chip opens its
 // account in the page of the accounts (onAccount).
-export function ContourLimits({ limits, name, profiles, accounts = [], sessions, onAccount }) {
+export function ContourLimits({ limits, name, profiles, accounts = [], sessions, stale = false, onAccount }) {
     const [opened, setOpened] = useState(null);
     const close = useCallback(() => setOpened(null), []);
     const toggle = (key, event) => {
@@ -127,12 +130,12 @@ export function ContourLimits({ limits, name, profiles, accounts = [], sessions,
     const c = accounts.length > 0 ? null : contourOf(limits, name, id);
     const rank = { ok: 0, warn: 1, crit: 2 };
     const worst = (group) => Math.max(...group.windows.map((window) => rank[windowTone(window.data)]));
-    const groups = (accounts.length > 0 ? accountGroups(accounts, sessions) : limitGroups(c)).sort((a, b) => worst(b) - worst(a));
+    const groups = (accounts.length > 0 ? accountGroups(accounts, sessions, stale) : limitGroups(c, stale)).sort((a, b) => worst(b) - worst(a));
     const missing = [c?.codex && !c.codex.sevenDay && CODEX_NO_WEEK,
         c?.codex?.reached && CODEX_REACHED].filter(Boolean).join(" · ");
     return html`
         <div class="dklimitsummary">
-            <div class="dklimitrow" role="group" aria-label=${`the limits of contour ${name}`}>
+            <div class="dklimitrow" role="group" aria-label=${`the limits of contour ${contourLabel(name, profiles)}`}>
                 ${groups.map((group) => html`<${LimitGroup} key=${group.agent} group=${group} chip
                     opened=${opened} onToggle=${toggle} onClose=${close} onAccount=${onAccount} />`)}
                 ${groups.length === 0 && html`<span class="dklimitnone" title=${missing || undefined}>no numbers yet</span>`}
@@ -146,19 +149,20 @@ export function ContourLimits({ limits, name, profiles, accounts = [], sessions,
 // heading drops the projects of its map, grouped as the map groups them, and
 // a press starts the session the way the projects panel does. The home
 // project is left out while its session lives: the host has one.
-function NewSession({ name, entry, snapshot, exec }) {
+function NewSession({ name, label = "", entry, snapshot, exec }) {
     const [open, setOpen] = useState(false);
     const close = useCallback(() => setOpen(false), []);
     const groups = newSessionGroups(entry, snapshot);
     if (groups.length === 0) return null;
+    const shown = label || name;
     return html`
         <span class="dknewctl">
             <button class=${`dknew${open ? " on" : ""}`} type="button" aria-expanded=${open ? "true" : "false"}
-                    aria-label=${`a new session in contour ${name}`} data-tip="New session"
+                    aria-label=${`a new session in contour ${shown}`} data-tip="New session"
                     onClick=${() => setOpen(!open)}><${Icon.plus} /></button>
-            <${Popover} open=${open} onClose=${close} label=${`a new session in contour ${name}`}>
+            <${Popover} open=${open} onClose=${close} label=${`a new session in contour ${shown}`}>
                 <div class="dknewpop">
-                    <div class="dknewhead">A new session in ${name}</div>
+                    <div class="dknewhead">A new session in ${shown}</div>
                     <${NewSessionList} entry=${entry} snapshot=${snapshot} exec=${exec} onClose=${close} desktop />
                 </div>
             <//>
@@ -182,16 +186,17 @@ function ProjectHead({ block, entry, snapshot, exec, wait, onTerm, onSettings, f
         return run("session.open", p.session || p.name, { project: p.id });
     } : null;
     const total = block.live.length + (block.closed ? block.closed.length : 0);
+    const blockLabel = stripKey(block.name);
     return html`
         <div class="dkproj" onClick=${(event) => { if (!event.target.closest("button")) onToggle(); }}
              onContextMenu=${menu && p && menu(ProjectMenu, {
             project: p, profile: entry, sessions, exec, onNew: start, onTerm,
             onSettings: onSettings && entry ? () => onSettings({ contour: entry.id, project: p.id }) : null,
-        }, `project ${block.name}`)}>
-            <button class="dkprojname" type="button" data-tip=${block.name}
+        }, `project ${blockLabel}`)}>
+            <button class="dkprojname" type="button" data-tip=${blockLabel}
                     aria-expanded=${folded ? "false" : "true"} onClick=${onToggle}>
                 <span class="dkprojchev" aria-hidden="true"><${Icon.chevron} /></span>
-                <span class="dkprojlabel">${block.name}</span>
+                <span class="dkprojlabel">${blockLabel}</span>
             </button>
             ${block.group && html`<span class="dkprojgroup">${block.group}</span>`}
             ${folded && html`<span class="dkprojcount">${total} ${plural(total, "session", "sessions")}</span>`}
@@ -211,68 +216,90 @@ function ProjectHead({ block, entry, snapshot, exec, wait, onTerm, onSettings, f
 // their live sessions, the sessions those opened and the runs they started
 // under them, and the sessions being raised in them. blocks holds the
 // projects as the column lays them out.
-function ContourSection({ name, entry, list, blocks, archive, folds, projectFolds, limits, map, snapshot, current, currentId, showClosed, onPick, onTerm, onSettings, onTasks, onPlugins, onOpenPlugin, activePlugin, exec, wait }) {
+function ContourSection({ name, label = "", entry, list, blocks, archive, folds, projectFolds, limits, map, snapshot, current, currentId, showClosed, onPick, onTerm, onSettings, onTasks, onPlugins, onOpenPlugin, activePlugin, exec, wait }) {
     const menu = useMenu();
-    const waits = list.filter((s) => stateOf(s, snapshot && snapshot.limits).tone === "wait").length;
-    const pluginChips = useContourChips(entry ? entry.id : 0, name);
+    const remoteState = nodeStateForContour(name, entry, snapshot);
+    const isOffline = Boolean(remoteState && remoteState.status !== "online");
+    const pageExec = remoteState ? nodeExec(remoteState.node, remoteState) : exec;
+    const shownLabel = label || name;
+    const waits = isOffline ? 0 : list.filter((s) => stateOf(s, snapshot && snapshot.limits).tone === "wait").length;
+    const pluginChips = useContourChips(remoteState ? 0 : (entry ? entry.id : 0), remoteState ? "" : name);
     const hasPluginAlert = pluginChips.some((c) => c.tone === "bad");
     const open = (session, id) => onPick({ name: session, id });
     const openClosed = (row) => onPick({ name: row.name, id: row.sessionId, archived: true, row });
     const menuOf = (s) => menu && menu(...liveMenuOf(s, {
-        exec, snapshot, wait, onOpen: () => open(s.session, s.sessionId), onTerm, profile: entry,
+        exec: pageExec, snapshot, wait, onOpen: () => open(s.session, s.sessionId),
+        onTerm: remoteState ? null : onTerm, profile: entry,
     }));
     const closedMenuOf = (row) => menu && menu(ClosedMenu, {
-        row, exec, onOpen: () => openClosed(row), snapshot,
-    }, `conversation ${row.name}`);
+        row, exec: pageExec, onOpen: () => openClosed(row), snapshot,
+    }, `conversation ${stripKey(row.name)}`);
     const notes = splitNotes((snapshot && snapshot.sessionNotes) || [], (snapshot && snapshot.sessions) || []).own;
     const [folded, toggle] = projectFolds;
     return html`
         <section>
             <div class="dkcontour dklimhead">
                 <div class="dkcontourrow">
-                    <span class="dkcontourname">${name}</span>
+                    <span class="dkcontourname">${shownLabel}</span>
                     ${waits > 0 && html`
                         <span class="waitn dkwaitn" data-tip=${`${waits} ${plural(waits, "session waits", "sessions wait")} for you`}>
                             <i></i>${waits}
                         </span>
                     `}
-                    <span class="dkcontouracts" role="group" aria-label=${`the actions of contour ${name}`}>
-                        ${onPlugins && html`
-                            <button class="dknew plg-dknew-btn" type="button" aria-label="Plugins" data-tip="Plugins"
-                                    onClick=${() => onPlugins({ contour: entry ? entry.id : 0, name })}>
-                                <${Icon.plug} />
-                                ${hasPluginAlert && html`<span class="plg-dot-alert" aria-hidden="true"></span>`}
-                            </button>
-                        `}
-                        ${onTasks && html`
-                            <button class="dknew" type="button" aria-label="Tasks" data-tip="Tasks" disabled=${!entry}
-                                    onClick=${() => onTasks(entry)}><${Icon.checklist} /></button>
-                        `}
-                        ${onSettings && html`
-                            <button class="dknew" type="button" aria-label="Profile" data-tip="Profile" disabled=${!entry}
-                                    onClick=${() => onSettings({ contour: entry.id })}><${Icon.badge} /></button>
-                        `}
-                        <${NewSession} name=${name} entry=${entry} snapshot=${snapshot} exec=${exec} />
+                    <span class="dkcontouracts" role="group" aria-label=${`the actions of contour ${shownLabel}`}>
+                        ${remoteState
+                            ? html`
+                                <a class="dkopen" href=${remoteState.node.address} target="_blank" rel="noopener noreferrer"
+                                   data-tip=${`Open ${remoteState.node.name}`} aria-label=${`Open ${remoteState.node.name}`}>
+                                    <${Icon.globe} /><span>Open ${remoteState.node.name}</span>
+                                </a>
+                                ${entry && !entry.placeholder && html`
+                                    <${NewSession} name=${name} label=${shownLabel} entry=${entry} snapshot=${snapshot} exec=${pageExec} />
+                                `}
+                            `
+                            : html`
+                                ${onPlugins && html`
+                                    <button class="dknew plg-dknew-btn" type="button" aria-label="Plugins" data-tip="Plugins"
+                                            onClick=${() => onPlugins({ contour: entry ? entry.id : 0, name })}>
+                                        <${Icon.plug} />
+                                        ${hasPluginAlert && html`<span class="plg-dot-alert" aria-hidden="true"></span>`}
+                                    </button>
+                                `}
+                                ${onTasks && html`
+                                    <button class="dknew" type="button" aria-label="Tasks" data-tip="Tasks" disabled=${!entry}
+                                            onClick=${() => onTasks(entry)}><${Icon.checklist} /></button>
+                                `}
+                                ${onSettings && html`
+                                    <button class="dknew" type="button" aria-label="Profile" data-tip="Profile" disabled=${!entry}
+                                            onClick=${() => onSettings({ contour: entry.id })}><${Icon.badge} /></button>
+                                `}
+                                <${NewSession} name=${name} label=${shownLabel} entry=${entry} snapshot=${snapshot} exec=${pageExec} />
+                            `}
                     </span>
                 </div>
-                <${PluginStrip}
+                ${!remoteState && html`<${PluginStrip}
                     chips=${pluginChips}
                     variant="dk-contour-strip"
                     active=${activePlugin}
                     onOpen=${(chip, seg) => onOpenPlugin && onOpenPlugin({ contour: entry ? entry.id : 0, name, plugin: chip, view: (seg && seg.view) || "" })}
-                />
+                />`}
             </div>
+            ${remoteState && remoteState.banner && html`
+                <p class="stale-note"><span class="dot warn"></span>${remoteState.banner}</p>
+            `}
+            ${remoteState && remoteState.commonNotes.map((note) => html`<p class="hint warn" key=${note}>${note}</p>`)}
+            <div class=${isOffline ? "node-muted" : undefined}>
             ${blocks.map((block) => {
                 const known = knownOf(block);
                 const closed = headed(block) && folded.has(block.key);
                 return html`
                     <div class="dkblock" key=${block.key}>
-                        ${headed(block) && html`<${ProjectHead} block=${block} entry=${entry} snapshot=${snapshot} exec=${exec} wait=${wait}
-                                                                onTerm=${onTerm} onSettings=${onSettings} folded=${closed}
+                        ${headed(block) && html`<${ProjectHead} block=${block} entry=${entry} snapshot=${snapshot} exec=${pageExec} wait=${wait}
+                                                                onTerm=${remoteState ? null : onTerm} onSettings=${remoteState ? null : onSettings} folded=${closed}
                                                                 onToggle=${() => toggle(block.key)} />`}
                         <div class="dkprojectrows" hidden=${closed}>
                         <${LiveLines} list=${blockItems(block)} live=${snapshot?.sessions || []} past=${archive} limits=${limits} wait=${wait} notes=${notes}
-                                      exec=${exec} profile=${entry} profiles=${map} project=${block.project} known=${known}
+                                      exec=${pageExec} profile=${entry} profiles=${map} project=${block.project} known=${known}
                                       folds=${folds} desk current=${current} currentId=${currentId} showClosed=${showClosed}
                                       menuOf=${menuOf} closedMenuOf=${closedMenuOf} onOpen=${open} onStub=${openClosed} />
                         ${block.ghosts.map((task) => html`<${GhostCard} key=${`+${task.target}`} task=${task} known=${known} />`)}
@@ -280,7 +307,8 @@ function ContourSection({ name, entry, list, blocks, archive, folds, projectFold
                     </div>
                 `;
             })}
-            ${blocks.length === 0 && html`<p class="dkempty">nothing live</p>`}
+            ${blocks.length === 0 && !isOffline && html`<p class="dkempty">nothing live</p>`}
+            </div>
         </section>
     `;
 }
@@ -344,7 +372,7 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     const map = (snapshot && snapshot.profileMap) || [];
     const names = useMemo(() => {
         const known = pageNames(map, limits);
-        return known.length ? known : [...new Set(all.map((s) => contourName(s.profile)))];
+        return orderContourNames(known.length ? known : [...new Set(all.map((s) => contourName(s.profile)))], map, all);
     }, [map, limits, all]);
 
     // A session that names no contour and that no contour of the map claims
@@ -382,10 +410,14 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     // and those of them that wait for the person.
     const live = new Map();
     const waits = new Map();
+    const offline = new Set();
+    for (const n of names) {
+        if (!contourOnline(n, snapshot)) offline.add(n);
+    }
     for (const s of all) {
         const key = pageOf(s);
         live.set(key, (live.get(key) || 0) + 1);
-        if (stateOf(s, snapshot && snapshot.limits).tone === "wait") waits.set(key, (waits.get(key) || 0) + 1);
+        if (!offline.has(key) && stateOf(s, snapshot && snapshot.limits).tone === "wait") waits.set(key, (waits.get(key) || 0) + 1);
     }
 
     // A session being raised stands in its contour, and one the map does not
@@ -399,13 +431,15 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     // open. The arrow keys go down the same rows, block after block; a run and
     // a session still being raised are not among them.
     const entry = map.find((p) => p.profile === shown) || null;
+    const isRemoteShown = isRemote(shown);
     const { prefs, kind: prefsKind } = useSessionPrefs();
     // Closed conversations are fetched for the contour shown, in snapshot order
     // for skip, so live sessions are never duplicated as closed cards. The ask
     // waits for the settings: its size depends on them.
-    const skip = all.map((s) => s.sessionId).filter(Boolean);
+    const shownNodeId = nodeIdOf(shown);
+    const skip = all.filter((s) => nodeIdOf(s.session) === shownNodeId).map((s) => s.sessionId).filter(Boolean);
     const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : ARCHIVE_MIN_ASK;
-    const held = prefsKind === "idle";
+    const held = prefsKind === "idle" || (isRemoteShown && offline.has(shown)) || Boolean(entry && entry.placeholder);
     const contour = entry && entry.id;
     const { state: past, rowsOf } = useRecentTalks({ limit: archiveAsk, contour, profile: shown, skip, held });
     const archive = rowsOf(contour, shown);
@@ -433,18 +467,19 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
         if (onOrder) onOrder(flat.map((s) => ({ name: s.session, id: s.sessionId })));
     }, [flat.map((s) => s.session).join("\n")]);
 
+    const labelOf = (n) => contourLabel(n, map);
     return html`
         <aside class="dkleft">
-            <${ContourTabs} names=${names} current=${shown} onPick=${show} live=${live} waits=${waits} />
-            <div class="dkscroll" ref=${keep} role=${shown ? "tabpanel" : undefined} aria-label=${shown || undefined}>
+            <${ContourTabs} names=${names} current=${shown} onPick=${show} live=${live} waits=${waits} label=${labelOf} offline=${offline} />
+            <div class="dkscroll" ref=${keep} role=${shown ? "tabpanel" : undefined} aria-label=${shown ? labelOf(shown) : undefined}>
                 ${shown && html`
-                    <${ContourSection} key=${shown} name=${shown} entry=${entry} list=${list} blocks=${blocks}
+                    <${ContourSection} key=${shown} name=${shown} label=${labelOf(shown)} entry=${entry} list=${list} blocks=${blocks}
                                        archive=${archive} folds=${folds} projectFolds=${projectFolds} limits=${limits} map=${map}
                                        snapshot=${snapshot} current=${current} currentId=${currentId} showClosed=${prefs.showClosed}
                                        onPick=${onPick} onTerm=${onTerm} onSettings=${onSettings} onTasks=${onTasks}
                                        onPlugins=${onPlugins} onOpenPlugin=${onOpenPlugin} activePlugin=${activePlugin}
                                        exec=${exec} wait=${wait} />
-                    <${ArchiveBar} past=${past} onArchive=${onArchive} />
+                    ${!isRemoteShown && html`<${ArchiveBar} past=${past} onArchive=${onArchive} />`}
                 `}
                 ${!shown && ghosts.map((task) => html`<${GhostCard} key=${`+${task.target}`} task=${task} />`)}
                 ${!shown && ghosts.length === 0 && html`<p class="dkempty">there are no live sessions</p>`}

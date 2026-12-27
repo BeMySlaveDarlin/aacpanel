@@ -21,6 +21,7 @@ import { Sheet } from "../../ui/sheet.js";
 import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { whyNot } from "../../exec.js";
+import { execForSession, isRemote } from "../../nodes.js";
 import { canCloseOutside, isCodex, shownName } from "../../agent.js";
 import { LOOK_NAMES } from "../chat/look.js";
 import { IntentSheet } from "../chat/intent.js";
@@ -52,7 +53,7 @@ function sheetOf(kind, { s, profile, snapshot, exec, onDone }) {
     const name = s.session;
     switch (kind) {
     case "rename":
-        return { label: LOOK_NAMES.rename, node: html`<${RenameSheet} name=${name} exec=${exec} taken=${takenNames(snapshot)} onDone=${onDone} />` };
+        return { label: LOOK_NAMES.rename, node: html`<${RenameSheet} name=${name} exec=${exec} taken=${takenNames(snapshot, name)} onDone=${onDone} />` };
     case "role":
         return { label: LOOK_NAMES.role, node: html`<${RoleSheet} name=${name} live=${s} exec=${exec} onDone=${onDone} />` };
     case "intent":
@@ -107,18 +108,20 @@ export function CardPieHost({ snapshot, exec, wait, onTerm, children }) {
         if (sheet && !of) closeSheet();
     }, [sheet, of, closeSheet]);
 
-    const shown = sheet && of ? sheetOf(sheet.kind, { s: of, profile: sheet.profile, snapshot, exec, onDone: closeSheet }) : null;
+    const sessionExec = s ? execForSession(s.session, snapshot, exec) : exec;
+    const sheetExec = of ? execForSession(of.session, snapshot, exec) : exec;
+    const shown = sheet && of ? sheetOf(sheet.kind, { s: of, profile: sheet.profile, snapshot, exec: sheetExec, onDone: closeSheet }) : null;
     return html`
         <${CardPieContext.Provider} value=${host}>
             ${children}
             ${pie && s && !s.outside && html`
                 <${CardPie} key=${pie.key} s=${s} profile=${pie.profile} card=${pie.card} press=${pie.press}
-                            snapshot=${snapshot} exec=${exec} wait=${wait} onTerm=${onTerm} onClose=${close}
+                            snapshot=${snapshot} exec=${sessionExec} wait=${wait} onTerm=${isRemote(s.session) ? null : onTerm} onClose=${close}
                             onSheet=${(kind) => setSheet({ kind, name: s.session, profile: pie.profile })} />
             `}
             ${pie && s && canCloseOutside(s) && html`
                 <${OutsideCardPie} key=${pie.key} s=${s} card=${pie.card} press=${pie.press}
-                                   exec=${exec} wait=${wait} onClose=${close} />
+                                   exec=${sessionExec} wait=${wait} onClose=${close} />
             `}
             ${shown && html`
                 <${Sheet} open tall=${Boolean(shown.tall)} onClose=${closeSheet} label=${shown.label}>${shown.node}<//>
@@ -144,10 +147,11 @@ function CardPie({ s, profile, card, press, snapshot, exec, wait, onTerm, onClos
     const pause = usePauseDial({ project, profile, sessions, session: s, exec, onClose });
     const end = sessionEndSectors({ name, live: s, exec, snapshot, run, ends });
 
-    const way = useSwitchWay(codex ? "" : name, s.transport);
-    const [win] = useWindow(codex ? "" : name, s.transport);
+    const remoteNode = isRemote(name);
+    const way = useSwitchWay(codex || remoteNode ? "" : name, s.transport);
+    const [win] = useWindow(codex || remoteNode ? "" : name, s.transport);
     const remote = useRemote({ name, live: s, exec, snapshot });
-    const place = (s.project && s.project.path) || s.cwd || "";
+    const place = remoteNode ? "" : ((s.project && s.project.path) || s.cwd || "");
     const jump = useTermJump(place, exec, onTerm);
 
     const tools = sessionSectors({ name, live: s, exec, snapshot, cwd: s.cwd || "", run, toast,

@@ -1,5 +1,5 @@
 // Application data and the choice of shell by screen width.
-import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "./html.js";
 import { loadHost, loadTree } from "./data.js";
@@ -17,7 +17,8 @@ import { DesktopShell } from "./desktop/shell.js";
 import { failed, pick } from "./router.js";
 import * as api from "./api.js";
 import { tellEndpoints, watchOpen } from "./pwa.js";
-import { tellViewing } from "./viewing.js";
+import { tellViewing, viewing } from "./viewing.js";
+import { mergeSnapshots, parseKey, useNodes } from "./nodes.js";
 import { useWindowTimer, windowMoments } from "./commandwindow.js";
 
 
@@ -241,17 +242,27 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
         return () => clearInterval(timer);
     }, [repick]);
 
+    const cluster = useNodes({ onUnauthorized: toLogin });
+    const sessionsSnapshot = useMemo(() => mergeSnapshots(snapshot, cluster.states), [snapshot, cluster.states]);
+
     // A feed opening is told to the host at once: it is what clears the
     // mark of a call on every device.
     useEffect(() => {
-        tellViewing(refresh);
+        tellViewing(() => {
+            const remote = parseKey(viewing());
+            if (remote) cluster.pollNode(remote.nodeId);
+            else refresh();
+        });
         return () => tellViewing(null);
-    }, [refresh]);
+    }, [refresh, cluster.pollNode]);
 
     useEffect(() => {
         refresh();
         const timer = setInterval(() => {
-            if (document.visibilityState === "visible") load({ withTree: !streamFresh() });
+            if (document.visibilityState === "visible") {
+                load({ withTree: !streamFresh() });
+                cluster.pollAll();
+            }
         }, REFRESH_MS);
         const onVisible = () => document.visibilityState === "visible" && refresh();
         document.addEventListener("visibilitychange", onVisible);
@@ -261,7 +272,7 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
             document.removeEventListener("visibilitychange", onVisible);
             window.removeEventListener("online", refresh);
         };
-    }, [load, refresh]);
+    }, [load, refresh, cluster.pollAll]);
 
     const onTreeFrame = useCallback(() => {
         streamAt.current = Date.now();
@@ -311,7 +322,8 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
     }, []);
 
     const shared = {
-        snapshot, tree, treeError, hostError, ageSec, history: hostHistory, faults,
+        snapshot, sessionsSnapshot, nodesLoading: cluster.loading,
+        tree, treeError, hostError, ageSec, history: hostHistory, faults,
         alerts, openAlerts, exec, onRefresh: refresh, wait, theme, onTheme,
         updateReady, updating, onApplyUpdate, jump, onJumped,
         route: { here, via, why: routeWhy, onRecheck, onOpen: openRoute },

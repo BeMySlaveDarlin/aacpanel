@@ -9,6 +9,7 @@ import { useState } from "preact/hooks";
 import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
+import { nodeIdOf, remoteSessions, stripKey } from "../../nodes.js";
 
 const NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
 
@@ -24,21 +25,24 @@ export function nameTrouble(value, current, taken) {
 
 // takenNames are the names the live sessions of the snapshot answer to, the
 // ones a new name is refused for.
-export function takenNames(snapshot) {
-    return ((snapshot && snapshot.sessions) || []).map((s) => s.session);
+export function takenNames(snapshot, name = "") {
+    const nid = nodeIdOf(name);
+    const all = (snapshot && snapshot.sessions) || (nid ? remoteSessions() : []);
+    return all.filter((s) => nodeIdOf(s.session) === nid).map((s) => stripKey(s.session));
 }
 
 // useRename renames the session called name. current is what the field
 // starts from and check what it is held to: the session's name by default,
 // a codex thread's title with its own check.
-export function useRename({ name, current = name, check, exec, taken, onDone }) {
+export function useRename({ name, current = stripKey(name), check, exec, taken, onDone }) {
     const run = useAction();
+    const cleanName = stripKey(name);
     const [value, setValue] = useState(current);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const can = knows(exec, "session.rename");
     const next = value.trim();
-    const trouble = check ? check(value) : nameTrouble(value, name, (taken || []).filter((n) => n !== name));
+    const trouble = check ? check(value) : nameTrouble(value, cleanName, (taken || []).filter((n) => n !== cleanName));
     const ready = can && !busy && !trouble && next !== current;
 
     const save = async () => {

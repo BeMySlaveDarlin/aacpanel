@@ -4,6 +4,7 @@ import { useCallback, useContext, useMemo, useRef, useState } from "preact/hooks
 
 import { ACTIONS, known } from "./registry.js";
 import { answerAction, noteAction } from "../catchup.js";
+import { explainRemote, nodeIdOf, operationID, prefixKey, prepareRemoteAction, stripKey } from "../nodes.js";
 import { html } from "../html.js";
 import { Choice } from "../ui/choice.js";
 import { Sheet } from "../ui/sheet.js";
@@ -27,15 +28,59 @@ async function send(id, target, params, keepalive = false) {
     const watch = ACTIONS[id].watch;
     noteAction(watch, target, params);
     const result = await post(id, target, params, keepalive);
-    answerAction(watch, target, result.ok, result.ok && result.data ? result.data.session : "");
+    const nid = nodeIdOf(target) || nodeIdOf(params && params.project);
+    const rawNamed = result.ok && result.data ? result.data.session : "";
+    const named = nid && rawNamed ? prefixKey(nid, rawNamed) : rawNamed;
+    answerAction(watch, target, result.ok, named);
     return result;
+}
+
+async function fetchRemote(url, request, nodeName) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+            const response = await fetch(url, request);
+            if (response.status === 401) {
+                return { ok: false, error: "the session has ended", status: 401 };
+            }
+            const text = await response.text();
+            if (!response.ok) {
+                return {
+                    ok: false,
+                    error: explainRemote(response.status, text, nodeName) || explain(text.trim(), response.status),
+                    status: response.status,
+                };
+            }
+            const body = text.trim();
+            try {
+                return { ok: true, data: body ? JSON.parse(body) : null };
+            } catch {
+                return { ok: true, data: null };
+            }
+        } catch (err) {
+            if (attempt === 1) {
+                return { ok: false, error: `No connection to ${nodeName}`, status: 503 };
+            }
+        }
+    }
+    return { ok: false, error: `No connection to ${nodeName}`, status: 503 };
 }
 
 async function post(id, target, params, keepalive) {
     const spec = ACTIONS[id].send;
-    const url = spec ? spec.path(target, params) : ENDPOINT;
+    const remote = prepareRemoteAction(id, target, params, undefined, Boolean(spec));
+    if (remote && remote.error) {
+        return { ok: false, error: remote.error, status: 403 };
+    }
+    const url = remote ? remote.url : (spec ? spec.path(target, params) : ENDPOINT);
 
-    const request = spec
+    const request = remote
+        ? {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json", "X-Operation": operationID() },
+            body: JSON.stringify({ kind: id, target: remote.target, params: remote.params }),
+        }
+        : spec
         ? {
             method: spec.verb,
             credentials: "same-origin",
@@ -54,6 +99,14 @@ async function post(id, target, params, keepalive) {
     if (kept) {
         request.keepalive = true;
         keptBytes += size;
+    }
+
+    if (remote) {
+        try {
+            return await fetchRemote(url, request, remote.node.name || `machine ${remote.nodeId}`);
+        } finally {
+            if (kept) keptBytes -= size;
+        }
     }
 
     let response;
@@ -138,7 +191,7 @@ export function GateHost({ children }) {
             const result = await send(id, target, params, options.keepalive);
             const onField = ACTIONS[id].fieldConflict && result.status === 409;
             if (!result.ok && !onField) toast("Not done", result.error, true);
-            if (result.ok && ACTIONS[id].told) toast(ACTIONS[id].done(target, params), result.data?.detail || undefined);
+            if (result.ok && ACTIONS[id].told) toast(ACTIONS[id].done(stripKey(target), params), result.data?.detail || undefined);
             return result;
         }
 
@@ -199,7 +252,7 @@ export function GateHost({ children }) {
         const hideToast = !result.ok && action.fieldConflict && result.status === 409;
         const note = result.ok
             ? {
-                text: action.done(target, params),
+                text: action.done(stripKey(target), params),
                 sub: detail && journal ? `${detail} · ${journal}` : (detail || journal || undefined),
             }
             : hideToast ? null : { text: "Not done", sub: result.error, bad: true };
@@ -224,7 +277,7 @@ export function GateHost({ children }) {
                     <div class="shead">
                         <span class="dot ${danger ? "crit" : "warn"}"></span>
                         <div>
-                            <div class="stitle">${screen.title(pending.target, pending.params)}</div>
+                            <div class="stitle">${screen.title(stripKey(pending.target), pending.params)}</div>
                             <div class="ssub">${action.journaled === false ? "the action is not journalled" : "the action goes into the journal"}</div>
                         </div>
                     </div>

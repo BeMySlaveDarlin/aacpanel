@@ -861,7 +861,7 @@ function BriefDoc({ item, card, onOpen }) {
     if (decisions) return html`<div class=${`actmark briefmark${card?.sent || card?.gone ? " done" : " open"}`} data-act=${item.id}>
         <button type="button" class="actmarker" disabled=${!onOpen || card?.gone} onClick=${() => onOpen && onOpen(item.id)}>
             ${Icon.plan()}<span class="actkind">BRIEF</span><span class="acttitle">${item.title}</span>
-            <small>${decisions} decisions · ${card?.gone ? briefState(card).word : card?.sent ? "sent" : "yours · below"}</small>
+            <small>${decisions} decisions · ${card?.gone ? briefState(card).word : card?.sent ? "sent" : onOpen ? "yours · below" : "answered on its machine"}</small>
         </button>
     </div>`;
     const row = card ? { ...item, mark: briefState(card) } : item;

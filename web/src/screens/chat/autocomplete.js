@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 
 import { completionSources } from "../../actions/registry.js";
 import { agentName, shownName } from "../../agent.js";
+import { isRemote } from "../../nodes.js";
 import { fuzzyScore } from "../../fuzzy.js";
 import { sessionsOf } from "../sessions/of.js";
 
@@ -45,11 +46,12 @@ function nameHints(query, profiles, sessions, live) {
 }
 
 export function useCompletions(name, at) {
+    const remote = isRemote(name);
     const sources = completionSources();
     const [fallback, setFallback] = useState(null);
     const mapRequest = useRef(null);
     const profiles = sources.profiles || fallback;
-    const want = Boolean(at);
+    const want = !remote && Boolean(at);
     useEffect(() => {
         if (!want || profiles !== null || mapRequest.current) return;
         const controller = new AbortController();
@@ -77,7 +79,7 @@ export function useCompletions(name, at) {
             }
         }
     }
-    const query = at?.kind === "#" && project ? at.query : null;
+    const query = !remote && at?.kind === "#" && project ? at.query : null;
     const key = query === null ? "" : `${project}:${query}`;
     const [tasks, setTasks] = useState({ key: "", rows: [] });
     useEffect(() => {
@@ -103,6 +105,6 @@ export function useCompletions(name, at) {
         return () => { clearTimeout(timer); controller.abort(); };
     }, [project, query]);
 
-    if (!at) return [];
+    if (!at || remote) return [];
     return at.kind === "@" ? nameHints(at.query, profiles, sources.sessions, live) : tasks.key === key ? tasks.rows : [];
 }

@@ -17,6 +17,7 @@ import { useHold } from "../../ui/pie.js";
 import { WIDE } from "../../ui/wide.js";
 import { modelTitle } from "./head.js";
 import { isAgy, isCodex } from "../../agent.js";
+import { isRemote } from "../../nodes.js";
 import { freshPages } from "./work.js";
 import { effortName, modeName } from "./picker.js";
 
@@ -38,9 +39,9 @@ function commandRows(ids, stream) {
 // panelCommands lays out what the panel does itself for a session, by group.
 // A screen claude keeps to its own keys is left out of a session in tmux,
 // and so is a command the stream does not take.
-export function panelCommands({ stream, live, pick, side }) {
+export function panelCommands({ stream, live, pick, side, remote = false }) {
     const screens = Object.keys(SCREENS)
-        .filter((id) => stream || SCREENS[id].console)
+        .filter((id) => (stream || SCREENS[id].console) && (!remote || id === "rename"))
         .map((id) => ({ id, line: `/${id}`, note: SCREENS[id].name, kind: "screen" }));
     const session = pick ? [
         { id: "model", line: "/model", note: live && live.model ? modelTitle(live.model) : "Model", kind: "pick" },
@@ -83,13 +84,14 @@ export function CommandsChip({ onOpen }) {
 // send commands shows those rows with the reason instead.
 export function CommandsSheet({ name, live, exec, onScreen, onPicker, onSide, onDone, work, pages, onWork }) {
     const run = useAction();
+    const remote = isRemote(name);
     const stream = Boolean(live) && live.transport === "stream";
     const canSend = knows(exec, "session.command");
     const why = canSend ? "" : whyNot(exec, "session.command");
     const fresh = freshPages(work, pages);
-    const groups = isCodex(live) || isAgy(live) ? [] : panelCommands({ stream, live, pick: Boolean(onPicker), side: Boolean(onSide) });
+    const groups = isCodex(live) || isAgy(live) ? [] : panelCommands({ stream, live, pick: Boolean(onPicker), side: Boolean(onSide), remote });
 
-    if (onWork) groups.unshift({ title: "Work", rows: [
+    if (onWork && !remote) groups.unshift({ title: "Work", rows: [
         { id: "arts", line: "Pages", note: fresh ? `${fresh} unread` : "All opened", kind: "work" },
         { id: "workflows", line: "Workflows", note: `${(work?.workflows || []).filter((flow) => flow.status === "running").length} running`, kind: "work" },
     ] });

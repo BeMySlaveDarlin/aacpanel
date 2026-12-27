@@ -1,6 +1,7 @@
 // Waiting for an action to show up in the host snapshot.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { isCodex } from "./agent.js";
+import { isRemote, nodeIdOf, pollRemoteNode, remoteAt, remoteSessions, useNodeTick } from "./nodes.js";
 import { openedBy } from "./screens/sessions/kin.js";
 
 export const CATCH_UP_MS = 750;
@@ -117,33 +118,46 @@ export function settled(task, names, at = 0, ids = {}, pins = {}, sessions = [])
 export function useCatchUp(snapshot, refresh) {
     const [waits, setWaits] = useState({});
     const [ticks, tick] = useState(0);
-    const alive = (snapshot && snapshot.sessions) || [];
+    const nodeTick = useNodeTick();
+    const alive = [...((snapshot && snapshot.sessions) || []), ...remoteSessions()];
     // A snapshot the executor woke the collector for comes within the second
     // of the one before it: the milliseconds tell them apart.
-    const at = (snapshot && (snapshot.atMs || (snapshot.at || 0) * 1000)) || 0;
+    const localAt = (snapshot && (snapshot.atMs || (snapshot.at || 0) * 1000)) || 0;
 
     const latest = useRef(null);
-    latest.current = { alive, at, refresh };
+    latest.current = { alive, localAt, refresh };
+    const waitsRef = useRef(waits);
+    waitsRef.current = waits;
+
+    const pollFor = (target) => {
+        const nid = nodeIdOf(target);
+        if (nid) pollRemoteNode(nid);
+        else if (latest.current.refresh) latest.current.refresh();
+    };
 
     useEffect(() => {
         const start = (kind, target, params) => {
             const now = latest.current;
             const live = now.alive.find((s) => s.session === target);
+            const nid = nodeIdOf(target) || nodeIdOf(params && params.project);
+            const seen = nid ? remoteAt(nid) : now.localAt;
             setWaits((prev) => ({
                 ...prev,
                 [waitKey(kind, target)]: {
                     kind,
                     target,
+                    nodeId: nid,
                     params: params || {},
                     since: Date.now(),
                     flying: true,
-                    seen: now.at,
+                    seen,
                     before: now.alive.map((s) => s.session),
                     was: identity(live),
                     replacing: kind === "restart" && isCodex(live) ? live : null,
                 },
             }));
-            if (now.refresh) now.refresh();
+            if (nid) pollRemoteNode(nid);
+            else if (now.refresh) now.refresh();
         };
         const answer = (kind, target, ok, named) => {
             const key = waitKey(kind, target);
@@ -151,12 +165,13 @@ export function useCatchUp(snapshot, refresh) {
                 const task = prev[key];
                 if (!task || !task.flying) return prev;
                 const next = { ...prev };
+                const seen = task.nodeId ? remoteAt(task.nodeId) : latest.current.localAt;
                 if (ok) next[key] = { ...task, flying: false, answered: Date.now(), ...(named ? { named } : {}),
-                    ...(task.params.prepare ? { seen: latest.current.at } : {}) };
+                    ...(task.params.prepare ? { seen } : {}) };
                 else delete next[key];
                 return next;
             });
-            if (ok && latest.current.refresh) latest.current.refresh();
+            if (ok) pollFor(target);
         };
         const hooks = { start, answer };
         held = hooks;
@@ -168,7 +183,15 @@ export function useCatchUp(snapshot, refresh) {
         if (!busy) return undefined;
         const timer = setInterval(() => {
             tick((n) => n + 1);
-            if (refresh) refresh();
+            const active = Object.values(waitsRef.current);
+            const remoteNodes = new Set();
+            let needLocal = false;
+            for (const task of active) {
+                if (task.nodeId || isRemote(task.target)) remoteNodes.add(task.nodeId || nodeIdOf(task.target));
+                else needLocal = true;
+            }
+            if (needLocal && refresh) refresh();
+            for (const nid of remoteNodes) if (nid) pollRemoteNode(nid);
         }, CATCH_UP_MS);
         return () => clearInterval(timer);
     }, [busy, refresh]);
@@ -183,6 +206,7 @@ export function useCatchUp(snapshot, refresh) {
             const next = {};
             let changed = false;
             for (const [key, task] of Object.entries(prev)) {
+                const at = task.nodeId ? remoteAt(task.nodeId) : localAt;
                 if (settled(task, names, at, ids, pins, alive) || expired(task, Date.now())) {
                     changed = true;
                     continue;
@@ -191,7 +215,7 @@ export function useCatchUp(snapshot, refresh) {
             }
             return changed ? next : prev;
         });
-    }, [snapshot, ticks]);
+    }, [snapshot, nodeTick, ticks]);
 
     return {
         of: (kind, target) => waits[waitKey(kind, target)] || null,

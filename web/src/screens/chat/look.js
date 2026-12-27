@@ -17,6 +17,7 @@ import { isPage, PAGE_WHOLE, PAGE_WINDOW, pickView } from "./kinds.js";
 import { bytes } from "../../format.js";
 import { idParam } from "./api.js";
 import { stampText } from "./labels.js";
+import { isRemote, nodeURL } from "../../nodes.js";
 
 export const LOOK_NAMES = {
     tasks: "background work",
@@ -59,11 +60,11 @@ export function pageLook(look) {
 function fileURL(base, path, offset, name) {
     const at = offset > 0 ? `&offset=${offset}` : "";
     const span = isPage(name) ? `&bytes=${PAGE_WINDOW}` : "";
-    return `/api/chat/file?${base}&path=${encodeURIComponent(path)}${at}${span}`;
+    return nodeURL(`/api/chat/file?${base}&path=${encodeURIComponent(path)}${at}${span}`);
 }
 
 function saveURL(base, path) {
-    return `/api/chat/file/download?${base}&path=${encodeURIComponent(path)}`;
+    return nodeURL(`/api/chat/file/download?${base}&path=${encodeURIComponent(path)}`);
 }
 
 // baseOf is how the routes of the files of a conversation name it.
@@ -221,7 +222,7 @@ export function Look({ session, id, look, onBack, onClose, onFile, back = false 
             ${photo && html`<${PhotoView} url=${picture.url} error=${picture.error} name=${look.name}
                 onImage=${setImage} onClose=${onClose} onPrevious=${previous} onNext=${next} />`}
             ${state.kind === "ready" && file && !photo && html`<${FileBody} state=${state} look=${look}
-                open=${openURL(base, look.path)} more=${more} onMore=${loadMore}
+                open=${openURL(base, look.path)} remote=${isRemote(session)} more=${more} onMore=${loadMore}
                 gallery=${gallery ? { onClose, onPrevious: previous, onNext: next } : undefined} />`}
             ${state.kind === "ready" && !task && !file && (letters.length === 0
                 ? html`<p class="hint">The agent is working and has not reported yet.</p>`

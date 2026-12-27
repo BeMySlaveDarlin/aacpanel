@@ -56,6 +56,7 @@ export function knows(exec, kind) {
 export function whyNot(exec, kind) {
     if (!exec || !exec.available) return (exec && exec.reason) || "the executor is unavailable";
     if (exec.kinds && !exec.kinds.includes(kind)) {
+        if (exec.missing) return exec.missing;
         return `the host does not know the action “${kind}” — update aacpanel-exec on the host ` +
             "or deliver what it is missing (sessions need tmux)";
     }

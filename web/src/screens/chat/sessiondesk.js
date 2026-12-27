@@ -12,6 +12,7 @@ import { useToast } from "../../ui/toasts.js";
 import { useAction } from "../../actions/gate.js";
 import { closeParams, convertTargets, hostLabel } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
+import { isRemote, nodeOf, stripKey } from "../../nodes.js";
 import {
     AGY_CLOSE, AGY_OUTSIDE_CLOSE, AGY_RESET, AGY_RESTART, AGY_STOP,
     CODEX_CLOSE, CODEX_NOTE, CODEX_RESET, CODEX_RESTART, CODEX_STOP,
@@ -93,6 +94,9 @@ export function DesktopSessionPanel(props) {
     const agy = isAgy(live);
     const claude = !codex && !agy;
     const asleep = live.sleeping ? "sleeping" : "";
+    const remote = isRemote(name);
+    const mcpOff = asleep || (remote ? whyNot(exec, "session.mcp") : "");
+    const statusOff = asleep || (remote ? whyNot(exec, "session.status") : "");
     const stopped = lost || stops(work);
     const withStops = (note) => (stopped ? `stops ${stopped} · ${note}` : note);
 
@@ -244,14 +248,14 @@ export function DesktopSessionPanel(props) {
                             <li>
                                 <button type="button" class="dkp-row"
                                         aria-label="MCP servers"
-                                        title=${asleep || mcpNote}
-                                        data-why=${asleep || undefined}
-                                        disabled=${Boolean(asleep)}
+                                        title=${mcpOff || mcpNote}
+                                        data-why=${mcpOff || undefined}
+                                        disabled=${Boolean(mcpOff)}
                                         onClick=${() => { onDone(); onLook("mcp"); }}>
                                     <span class="dkp-ico">${Icon.plug()}</span>
                                     <span class="dkp-grow">
                                         <span class="dkp-lbl">MCP servers</span>
-                                        ${asleep && html`<span class="dkp-val why">${asleep}</span>`}
+                                        ${mcpOff && html`<span class="dkp-val why">${mcpOff}</span>`}
                                     </span>
                                     <span class="dkp-chev">${Icon.chevron()}</span>
                                 </button>
@@ -260,14 +264,14 @@ export function DesktopSessionPanel(props) {
                                 <li>
                                     <button type="button" class="dkp-row"
                                             aria-label="Skills"
-                                            title=${asleep || "read-only: set in codex's config"}
-                                            data-why=${asleep || undefined}
-                                            disabled=${Boolean(asleep)}
+                                            title=${mcpOff || "read-only: set in codex's config"}
+                                            data-why=${mcpOff || undefined}
+                                            disabled=${Boolean(mcpOff)}
                                             onClick=${() => { onDone(); onLook("skills"); }}>
                                         <span class="dkp-ico">${Icon.skill()}</span>
                                         <span class="dkp-grow">
                                             <span class="dkp-lbl">Skills</span>
-                                            <span class=${`dkp-val${asleep ? " why" : ""}`}>${asleep || "read-only"}</span>
+                                            <span class=${`dkp-val${mcpOff ? " why" : ""}`}>${mcpOff || "read-only"}</span>
                                         </span>
                                         <span class="dkp-chev">${Icon.chevron()}</span>
                                     </button>
@@ -277,14 +281,14 @@ export function DesktopSessionPanel(props) {
                                 <li>
                                     <button type="button" class="dkp-row"
                                             aria-label="Session info"
-                                            title=${asleep || "the model, the context, the tokens in and out"}
-                                            data-why=${asleep || undefined}
-                                            disabled=${Boolean(asleep)}
+                                            title=${statusOff || "the model, the context, the tokens in and out"}
+                                            data-why=${statusOff || undefined}
+                                            disabled=${Boolean(statusOff)}
                                             onClick=${() => { onDone(); onLook("status"); }}>
                                         <span class="dkp-ico">${Icon.info()}</span>
                                         <span class="dkp-grow">
                                             <span class="dkp-lbl">Session info</span>
-                                            ${asleep && html`<span class="dkp-val why">${asleep}</span>`}
+                                            ${statusOff && html`<span class="dkp-val why">${statusOff}</span>`}
                                         </span>
                                         <span class="toolaside">/status</span>
                                         <span class="dkp-chev">${Icon.chevron()}</span>
@@ -328,7 +332,7 @@ export function DesktopSessionPanel(props) {
                                 <span class="dkp-grow">
                                     <span class="dkp-lbl">${pin.on ? "Pinned" : "Pin"}</span>
                                     <span class=${`dkp-val${pinOff ? " why" : pin.on ? " on" : ""}`}>
-                                        ${pinOff || (pin.root !== live ? `group of ${pin.root.session}` : pin.on ? "first in contour" : "off")}
+                                        ${pinOff || (pin.root !== live ? `group of ${stripKey(pin.root.session)}` : pin.on ? "first in contour" : "off")}
                                     </span>
                                 </span>
                                 <span class=${`dkp-tag${pin.on ? " on" : ""}`}>${pin.on ? "Unpin" : "Pin"}</span>
@@ -346,14 +350,14 @@ export function DesktopSessionPanel(props) {
                                         <span class="dkp-ico">${Icon.flow()}</span>
                                         <span class="dkp-grow">
                                             <span class="dkp-lbl">Parent</span>
-                                            <span class=${`dkp-val${parentOff ? " why" : ""}`}>${parentOff || `under ${parent}`}</span>
+                                            <span class=${`dkp-val${parentOff ? " why" : ""}`}>${parentOff || `under ${stripKey(parent)}`}</span>
                                         </span>
                                     </button>
                                     <button type="button" class="dkp-mini"
                                             aria-label="Detach from parent"
-                                            title=${detachOff || `under ${parent} · ${DETACH}`}
+                                            title=${detachOff || `under ${stripKey(parent)} · ${DETACH}`}
                                             data-why=${detachOff || undefined}
-                                            data-note=${`under ${parent} · ${DETACH}`}
+                                            data-note=${`under ${stripKey(parent)} · ${DETACH}`}
                                             disabled=${Boolean(detachOff)}
                                             onClick=${() => { onDone(); detach(run, name); }}>Detach</button>
                                 </li>
@@ -547,6 +551,7 @@ function DeskConvert({ name, live, exec, snapshot, closing = "", restarting = ""
 function DeskHost({ name, live, exec, snapshot, sides, win, way, work, lost, claude, run, onDone, onWindow }) {
     const [withWindow, setWithWindow] = useState(false);
     const asleep = live.sleeping ? "sleeping" : "";
+    const whereHost = (nodeOf(name) && nodeOf(name).name) || hostLabel();
     const stream = live.transport === "stream";
     const to = sides && sides.moves;
     const stopped = lost || stops(work);
@@ -588,7 +593,7 @@ function DeskHost({ name, live, exec, snapshot, sides, win, way, work, lost, cla
                             <label class=${`toolcheck dkp-check${windowWhy ? " off" : ""}`} title=${windowWhy || undefined}>
                                 <input type="checkbox" checked=${withWindow} disabled=${moveOff || Boolean(windowWhy)}
                                        onChange=${(e) => setWithWindow(e.target.checked)} />
-                                <span>Open a window on ${hostLabel()} after the move</span>
+                                <span>Open a window on ${whereHost} after the move</span>
                             </label>
                         `}
                         ${moveOff && html`<span class="toolnote why">Not now: ${moveWhy}</span>`}
@@ -609,11 +614,11 @@ function DeskHost({ name, live, exec, snapshot, sides, win, way, work, lost, cla
                 <div class="toolline dkp-item">
                     <span class="dkp-ico">${Icon.monitor()}</span>
                     <span class="dkp-grow">
-                        <span class="dkp-lbl toollabel">Window on ${hostLabel()}</span>
+                        <span class="dkp-lbl toollabel">Window on ${whereHost}</span>
                         <span class=${`dkp-val toolnote${winWhy ? " why" : ""}`}>${winWhy || winState}</span>
                     </span>
                     <button type="button" class="dkp-mini toolbtn"
-                            aria-label=${`Window on ${hostLabel()} — ${winInfo.open ? "Close" : "Open"}`}
+                            aria-label=${`Window on ${whereHost} — ${winInfo.open ? "Close" : "Open"}`}
                             title=${winWhy || winState}
                             data-why=${winWhy || undefined}
                             disabled=${Boolean(winWhy)}

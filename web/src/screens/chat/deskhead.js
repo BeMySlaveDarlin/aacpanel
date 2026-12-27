@@ -13,6 +13,7 @@ import { useAsOf } from "../../ui/asof.js";
 import { modelTitle, shortPath, stateOf, whereOf } from "./head.js";
 import { HeadName } from "./headname.js";
 import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, isAgy, isCodex } from "../../agent.js";
+import { isRemote, nodeOf } from "../../nodes.js";
 import { outsideNote } from "../sessions/kin.js";
 
 // DeskHead renders the conversation header on the wide screen; the tools come
@@ -64,7 +65,7 @@ export function DeskHead({ name, live, archive, pct, spent, move, tools, exec, t
                             <span class="dkheadsep">·</span>
                         `}
                         <span class="dkheadpath" title=${cwd || undefined}>
-                            <bdi>${cwd ? shortPath(cwd) : "the conversation directory is unknown"}</bdi>
+                            <bdi>${cwd ? shortPath(cwd) : (live && isRemote(live.session) ? (nodeOf(live.session) && nodeOf(live.session).name) || "remote machine" : "the conversation directory is unknown")}</bdi>
                         </span>
                     </div>
                 </div>

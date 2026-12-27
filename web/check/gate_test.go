@@ -112,6 +112,13 @@ var ceremonies = map[string]ceremony{
 		paths:   []string{"/api/plugins"},
 		methods: []string{"POST", "PUT", "PATCH", "DELETE"},
 	},
+	// Connecting a remote panel, replacing its key, and probing it bypass the
+	// gate so peer keys never enter gate state, history, or toasts; renaming,
+	// disconnecting, issuing keys, and revoking keys still go through the gate.
+	"src/data/peers.js": {
+		paths:   []string{"/api/nodes"},
+		methods: []string{"POST", "PATCH"},
+	},
 }
 
 type ceremony struct {

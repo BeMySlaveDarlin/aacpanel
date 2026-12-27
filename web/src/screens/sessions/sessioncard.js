@@ -25,6 +25,7 @@ import { useHold } from "../../ui/pie.js";
 import { alarmTime, bytes, fill, pct, tokens } from "../../format.js";
 import { useAction } from "../../actions/gate.js";
 import { knows, whyNot } from "../../exec.js";
+import { stripKey } from "../../nodes.js";
 import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, agyRestartWhy, canCloseOutside, codexRestartWhy, isAgy, isCodex, resumeParams, shownName } from "../../agent.js";
 import { accountTone, sessionAccount, useAccountsOn } from "../../accounts.js";
 import { checklistOf } from "../chat/checklist.js";
@@ -69,12 +70,14 @@ export function Glyph({ state }) {
 // first: a session opened by another and named after the project, not after
 // its parent, still drops the project's part.
 export function nameOf(name, known = "") {
-    for (const line of [known].flat(2)) {
-        if (line && name.length > line.length && name.startsWith(line) && /[-_.]/.test(name[line.length])) {
-            return name.slice(line.length + 1);
+    const clean = stripKey(name);
+    for (const raw of [known].flat(2)) {
+        const line = stripKey(raw);
+        if (line && clean.length > line.length && clean.startsWith(line) && /[-_.]/.test(clean[line.length])) {
+            return clean.slice(line.length + 1);
         }
     }
-    return name;
+    return clean;
 }
 
 // namesOf is what the heading of a project says of the names of its cards:
@@ -82,7 +85,7 @@ export function nameOf(name, known = "") {
 // called otherwise ("Admin" over the "infra-…" sessions of infra).
 export function namesOf(project) {
     if (!project) return "";
-    return [...new Set([project.session, project.name].filter(Boolean))];
+    return [...new Set([stripKey(project.session), project.name].filter(Boolean))];
 }
 
 // Name is the name of a card, its own part on the screen and whole for a
@@ -314,6 +317,8 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
     const state = stateOf(s, limits, { viewed: current });
     const steps = stepsOf(s.checklist);
     const name = shownName(s);
+    const cleanSession = stripKey(s.session);
+    const cleanFrom = stripKey(from);
     // An unassigned session can stand on the default contour's page, so the
     // page's label names its account only when the contour matches.
     // Codex can share another contour's auth file, whose home names its
@@ -322,9 +327,10 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
     // owner's config directory rather than the session's contour.
     const owner = s.account?.codexHome && profiles.find((p) => p.codexHome === s.account.codexHome);
     const claudeOwner = s.account?.contour && profiles.find((p) => p.id === s.account.contour);
-    const account = isCodex(s) ? owner?.profile || s.account?.profile || ""
+    const account = s.nodeId ? ""
+        : isCodex(s) ? owner?.profile || s.account?.profile || ""
         : claudeOwner?.profile || s.account?.profile || (s.contour && profile?.id === s.contour && profile.profile) || s.profile || "";
-    const on = useAccountsOn() ? sessionAccount(s, profiles, limits) : null;
+    const on = !s.nodeId && useAccountsOn() ? sessionAccount(s, profiles, limits) : null;
     const time = timeOf(state);
     const timeTone = state.tone === "wait" ? "wait" : state.unseen ? "unseen" : ["idle", "paused"].includes(state.tone) ? "quiet" : "";
     // On a phone a long press opens the card's pie (when a pie host stands and
@@ -340,10 +346,10 @@ export function SessionCard({ s, limits, wait, exec, profile = null, profiles = 
         <div class=${`sc${state.tone === "wait" ? " scwait" : ""}${depth ? " sckid" : ""}${current ? " sccur" : ""}${desk ? " scdesk" : ""}${pies ? " scpie" : ""}`}
              data-name=${s.session} data-tone=${state.tone} data-kind=${state.kind} style=${depth ? `--depth:${depth}` : undefined}
              ref=${card} onContextMenu=${onContextMenu} ...${hold}>
-            <button class="scopen" type="button" aria-label=${`open conversation ${s.session}`}
+            <button class="scopen" type="button" aria-label=${`open conversation ${cleanSession}`}
                     onClick=${() => onOpen && onOpen(s)}></button>
             <div class="scl1">
-                <${Name} full=${name} address=${s.session} own=${nameOf(name, known)} project=${projectName} tag=${from ? `opened by ${from}` : ""} />
+                <${Name} full=${name} address=${cleanSession} own=${nameOf(name, known)} project=${projectName} tag=${cleanFrom ? `opened by ${cleanFrom}` : ""} />
                 ${desk ? html`<${Account} account=${account} on=${on} />` : html`<${Resources} res=${s.res} account=${account} on=${on} />`}
             </div>
             <${Line} state=${state} runs=${sessionRuns(s)} alarm=${wakeOf(s)} notes=${notes} busy=${busy}
@@ -376,18 +382,20 @@ export function PastCard({ row, about = "", exec, known = "", contour = "", proj
     const metric = codex
         ? (row.tokensUsed ? `${tokens(row.tokensUsed)} tokens` : "—")
         : `peak ${Math.round(row.pctMax || 0)}%`;
+    const cleanName = stripKey(row.name);
+    const cleanFrom = stripKey(from);
     return html`
         <div class=${`sc scpast${depth ? " sckid" : ""}${current ? " sccur" : ""}${desk ? " scdesk" : ""}`}
              data-name=${row.name} data-tone="closed" data-kind="closed"
              style=${depth ? `--depth:${depth}` : undefined}
              onContextMenu=${menuOn(onMenu)}>
-            <button class="scopen" type="button" aria-label=${`open conversation ${row.name}`}
+            <button class="scopen" type="button" aria-label=${`open conversation ${cleanName}`}
                     onClick=${() => onOpen && onOpen(row)}></button>
             <div class="scl1">
-                <${Name} full=${row.name} own=${nameOf(row.name, known)} project=${projectName} tag=${from ? `opened by ${from}` : contour} />
+                <${Name} full=${cleanName} own=${nameOf(cleanName, known)} project=${projectName} tag=${cleanFrom ? `opened by ${cleanFrom}` : contour} />
                 ${row.sessionId && html`
                     <span class="scacts">
-                        <button class="scresume" type="button" aria-label=${`resume conversation of ${row.name}`}
+                        <button class="scresume" type="button" aria-label=${`resume conversation of ${cleanName}`}
                                 aria-disabled=${ready ? undefined : "true"} title=${ready ? undefined : whyNot(exec, "session.resume")}
                                 data-tip=${ready ? undefined : whyNot(exec, "session.resume")} data-tipside="left"
                                 onClick=${(e) => { e.stopPropagation(); if (ready) run("session.resume", row.name, { session: row.sessionId, ...resumeParams(row) }); }}>Resume</button>
@@ -418,11 +426,12 @@ function archiveTime(iso) {
 // known yet, so it is one line, in the columns of the card.
 export function GhostCard({ task, known = "" }) {
     const sec = Math.max(0, Math.round((Date.now() - task.since) / 1000));
+    const cleanTarget = stripKey(task.target);
     return html`
         <div class="sc scghost" data-name=${task.target} role="status">
             <div class="scl1">
                 <span class="scglyph" data-tone="busy" data-kind="ghost" aria-hidden="true"><span class="spin"></span></span>
-                <${Name} full=${task.target} own=${nameOf(task.target, known)} />
+                <${Name} full=${cleanTarget} own=${nameOf(cleanTarget, known)} />
                 <span class="scword">starting</span>
                 <span class="sctime">${sec}s</span>
             </div>
@@ -446,6 +455,7 @@ export function restartable(rows, wait) {
 export function HeadActs({ block, profile, sessions, exec, wait, onPage = null }) {
     const run = useAction();
     const project = block.project;
+    const blockLabel = stripKey(block.name);
     const canNew = project && !block.home;
     const newWhy = knows(exec, "session.open") ? "" : whyNot(exec, "session.open");
     const rows = restartable(block.live, wait);
@@ -460,15 +470,15 @@ export function HeadActs({ block, profile, sessions, exec, wait, onPage = null }
     return html`
         <span class="scheadacts">
             ${canNew && html`
-                <${Act} label=${`new session in project ${block.name}`} tip=${newWhy || `A new session in ${block.name}`} off=${newWhy}
+                <${Act} label=${`new session in project ${blockLabel}`} tip=${newWhy || `A new session in ${blockLabel}`} off=${newWhy}
                         onPress=${() => run("session.open", project.session || project.name, { project: project.id })}>${Icon.plus()}<//>
             `}
             ${project && html`<${GroupPause} project=${project} profile=${profile} sessions=${sessions} rows=${block.live} exec=${exec} />`}
-            <${Act} label=${`restart the sessions of ${block.name}`} off=${restartWhy}
+            <${Act} label=${`restart the sessions of ${blockLabel}`} off=${restartWhy}
                     tip=${restartWhy || `Restart ${rows.length} ${rows.length === 1 ? "session" : "sessions"}, each asked for on its own`}
                     onPress=${restartAll}>${Icon.refresh()}<//>
             ${onPage && html`
-                <${Act} label=${`conversations of project ${block.name}`} tip=${`The conversations of ${block.name}`}
+                <${Act} label=${`conversations of project ${blockLabel}`} tip=${`The conversations of ${blockLabel}`}
                         onPress=${onPage}>${Icon.clock()}<//>
             `}
         </span>

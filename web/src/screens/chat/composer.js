@@ -4,6 +4,7 @@ import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
 import { commandHints, parseCommand, parseSide, sessionHints } from "../../actions/registry.js";
 import { knows, whyNot } from "../../exec.js";
+import { isRemote, stripKey } from "../../nodes.js";
 import { AGY_STOP } from "../../agent.js";
 import { mayFocus, regain } from "../../ui/focus.js";
 import { Icon } from "../../ui/icons.js";
@@ -316,14 +317,15 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const lists = cmd && !cmd.arg && onPicker && (cmd.command === "model" || cmd.command === "effort")
         ? cmd.command : "";
     // A command the panel answers with a screen of its own opens it.
-    const opens = cmd && cmd.screen && onScreen ? cmd.command : "";
+    const remote = isRemote(name);
+    const opens = cmd && cmd.screen && onScreen && (!remote || cmd.command === "rename") ? cmd.command : "";
     // A question aside on the stream is the panel's to ask: it goes to the side
     // chat and never into the conversation.
-    const side = stream && onSide && !pack.length && !place ? parseSide(text) : null;
+    const side = !remote && stream && onSide && !pack.length && !place ? parseSide(text) : null;
     // A leading "!" on the stream is a command for the shell of the session,
     // as it is in the composer of a terminal; a session in tmux takes it as
     // typed.
-    const bang = stream && canShell && !pack.length && !place ? shellOf(text) : null;
+    const bang = !remote && stream && canShell && !pack.length && !place ? shellOf(text) : null;
     const listing = canCmd && !pack.length && !place && !(cmd && cmd.ready) && !lists && !opens && !(side && side.question);
     // On the stream the list is the session's own, every command and skill it
     // takes; until it has come, and in tmux, the panel's own list stands.
@@ -331,7 +333,10 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const at = completionAt(text, selection?.text === text ? selection.start : text.length,
         selection?.text === text ? selection.end : text.length);
     const completions = useCompletions(name, at);
-    const hints = at ? completions : listing ? (stream && theirs ? sessionHints(text, theirs, agy) : commandHints(text, stream, agy)) : [];
+    const rawHints = at ? completions : listing ? (stream && theirs ? sessionHints(text, theirs, agy) : commandHints(text, stream, agy)) : [];
+    const hints = remote && !at
+        ? rawHints.filter((h) => h.label !== "/btw" && (!h.screen || h.label === "/rename"))
+        : rawHints;
     const [hot, setHot] = useState(0);
     useEffect(() => { setHot(0); }, [text, at?.from, at?.query]);
     const wideNow = typeof window !== "undefined" && window.matchMedia(WIDE).matches;
@@ -345,7 +350,8 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const cantSend = !ready || sending
         || (side ? false : bang ? !bang.command : cmd ? !(cmd.ready || lists || opens) : (pack.length ? !canFile : (!text.trim() && !place && !canTalk)));
     const stopping = busy && !text.trim() && !pack.length && !place;
-    const hint = askedHint || placeholder(ready, why, name, pack, busy ? waits : "");
+    const shown = stripKey(name);
+    const hint = askedHint || placeholder(ready, why, shown, pack, busy ? waits : "");
 
     // The field fits its words whichever way they changed — typed, cleared by
     // a send, dictated, put back from the queue, picked from the list, the
@@ -550,7 +556,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
                     <button
                         class="iconbtn danger"
                         type="button"
-                        aria-label=${`stop the work of session ${name}`}
+                        aria-label=${`stop the work of session ${shown}`}
                         title=${canStop ? (agy ? AGY_STOP : "interrupt the answer and drop the queue") : stopWhy}
                         disabled=${!canStop || sending}
                         onClick=${stop}
@@ -560,7 +566,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
                     <button
                         class=${`iconbtn accent sendbtn${hear.live ? " hearing" : ""}`}
                         type="button"
-                        aria-label=${micLabel(asMic, hear.live, cmd, name, side, bang)}
+                        aria-label=${micLabel(asMic, hear.live, cmd, shown, side, bang)}
                         title=${micTitle(hear, asMic, hold && !bang, ready, why, canFile, fileWhy, pack, cmd, bang, busy ? waits : "")}
                         disabled=${cantSend}
                         onClick=${() => { if (!hear.tap(asMic)) send(); }}

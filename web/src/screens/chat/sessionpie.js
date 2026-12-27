@@ -1,5 +1,6 @@
 import { Icon } from "../../ui/icons.js";
 import { knows, whyNot } from "../../exec.js";
+import { stripKey } from "../../nodes.js";
 import { convertTargets } from "../../actions/registry.js";
 import { AGY_STOP, CODEX_STOP, isAgy, isCodex, noTurn } from "../../agent.js";
 import { closeSession, restartSession } from "../sessions/controls.js";
@@ -15,7 +16,7 @@ const SECTORS = {
     intent: { icon: Icon.envelope, word: "Messages" },
     status: { icon: Icon.info, word: "Info" },
     parent: { icon: Icon.flow, word: "Stand under", lines: ["Stand", "under"] },
-    detach: { icon: Icon.exit, word: "Detach", note: (s) => `under ${openedBy(s)}` },
+    detach: { icon: Icon.exit, word: "Detach", note: (s) => `under ${stripKey(openedBy(s))}` },
     id: { icon: Icon.copy, word: "Copy ID" },
     resume: { icon: Icon.resume, word: "Resume cmd", lines: ["Resume", "cmd"] },
 };

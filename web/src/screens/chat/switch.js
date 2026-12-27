@@ -73,6 +73,7 @@ export function useSwitchWay(name, transport) {
         };
     }, [key]);
 
+    if (!name) return { to: "", reason: "", pending: false };
     return answer.for === key ? answer : asking;
 }
 

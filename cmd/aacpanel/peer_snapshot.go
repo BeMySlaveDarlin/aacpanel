@@ -11,21 +11,16 @@ const peerLimitsFreshSec = 900
 type peerSnapshot struct {
 	BootID         string              `json:"bootId,omitempty"`
 	At             int64               `json:"at"`
+	AtMs           int64               `json:"atMs,omitempty"`
 	AgeSec         int64               `json:"ageSec"`
 	SessionsAt     int64               `json:"sessionsAt,omitempty"`
 	SessionsAgeSec int64               `json:"sessionsAgeSec,omitempty"`
 	HostName       string              `json:"hostName,omitempty"`
 	Agents         []string            `json:"agents,omitempty"`
 	Sessions       []map[string]any    `json:"sessions"`
-	SessionNotes   []peerSessionNote   `json:"sessionNotes,omitempty"`
+	SessionNotes   []string            `json:"sessionNotes,omitempty"`
 	ProfileMap     []peerProfileNode   `json:"profileMap,omitempty"`
 	Limits         []peerContourLimits `json:"limits,omitempty"`
-}
-
-type peerSessionNote struct {
-	SessionID string `json:"sessionId"`
-	Text      string `json:"text"`
-	At        string `json:"at"`
 }
 
 type peerProjectNode struct {
@@ -87,6 +82,7 @@ func (s *Server) apiPeerHost(w http.ResponseWriter, r *http.Request) {
 		writeStatusJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "the host snapshot is not configured"})
 		return
 	}
+	s.notePeerViewing(r)
 	payload, err := s.hostSnapshot(r.Context())
 	if err != nil {
 		log.Printf("peer host state: %v", err)
@@ -108,6 +104,7 @@ func trimPeerSnapshot(payload []byte) ([]byte, error) {
 	var raw struct {
 		BootID         string `json:"bootId"`
 		At             int64  `json:"at"`
+		AtMs           int64  `json:"atMs"`
 		AgeSec         int64  `json:"ageSec"`
 		SessionsAt     int64  `json:"sessionsAt"`
 		SessionsAgeSec int64  `json:"sessionsAgeSec"`
@@ -116,7 +113,7 @@ func trimPeerSnapshot(payload []byte) ([]byte, error) {
 			Agents []string `json:"agents"`
 		} `json:"host"`
 		Sessions     []map[string]json.RawMessage `json:"sessions"`
-		SessionNotes []peerSessionNote            `json:"sessionNotes"`
+		SessionNotes []string                     `json:"sessionNotes"`
 		ProfileMap   []struct {
 			ID      int    `json:"id"`
 			Profile string `json:"profile"`
@@ -141,6 +138,7 @@ func trimPeerSnapshot(payload []byte) ([]byte, error) {
 	out := peerSnapshot{
 		BootID:         raw.BootID,
 		At:             raw.At,
+		AtMs:           raw.AtMs,
 		AgeSec:         raw.AgeSec,
 		SessionsAt:     raw.SessionsAt,
 		SessionsAgeSec: raw.SessionsAgeSec,
@@ -151,7 +149,7 @@ func trimPeerSnapshot(payload []byte) ([]byte, error) {
 	}
 
 	for _, note := range raw.SessionNotes {
-		if note.SessionID == "" {
+		if note == "" {
 			continue
 		}
 		out.SessionNotes = append(out.SessionNotes, note)

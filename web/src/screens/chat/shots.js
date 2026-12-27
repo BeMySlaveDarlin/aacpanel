@@ -7,6 +7,7 @@ import { useMenu } from "../../ui/menu.js";
 import { idParam, parentParam } from "./api.js";
 import { ShotMenu } from "./feedmenu.js";
 import { Photo, shotName } from "./photo.js";
+import { nodeURL } from "../../nodes.js";
 
 // shotSrc returns the address of one picture of the feed: a file the panel
 // sent goes by its name, a picture a call returned by the place of its
@@ -14,9 +15,9 @@ import { Photo, shotName } from "./photo.js";
 export function shotSrc(session, id, pos, shot, parent = "") {
     if (shot.src) return shot.src;
     const base = `/api/chat/image?session=${encodeURIComponent(session)}${idParam(id)}${parentParam(parent)}`;
-    if (shot.upload) return `${base}&upload=${encodeURIComponent(shot.upload)}`;
-    if (shot.part != null) return `${base}&pos=${shot.pos}&i=${shot.index}&part=${shot.part}`;
-    return `${base}&pos=${pos}&i=${shot.index}`;
+    if (shot.upload) return nodeURL(`${base}&upload=${encodeURIComponent(shot.upload)}`);
+    if (shot.part != null) return nodeURL(`${base}&pos=${shot.pos}&i=${shot.index}&part=${shot.part}`);
+    return nodeURL(`${base}&pos=${pos}&i=${shot.index}`);
 }
 
 function shotKey(shot) {

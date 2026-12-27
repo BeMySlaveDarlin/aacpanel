@@ -1,6 +1,7 @@
 // The agent a live session runs. Most sessions are claude; codex threads and
 // Gemini (agy) sessions stand on the same lists and their conversations are
 // read the same way, while each is offered only the controls its host supports.
+import { stripKey } from "./nodes.js";
 
 // Stream and agy holder protocol floors for OpReset. Holders started before a
 // deploy stay on an older protocol and cannot switch conversation ids in place.
@@ -120,13 +121,15 @@ export function agentName(s) {
 // project session when it still carries a generated agy- id. The session keeps
 // its session field as its address all the same: actions, links and keys go by it.
 export function shownName(s, fallback = "") {
+    const cleanSession = stripKey((s && s.session) || "");
+    const cleanProjectSession = stripKey((s && s.project && s.project.session) || "");
     if (isCodex(s) && s.title) return s.title;
-    if (isCodex(s) && s.project && s.project.session) return s.project.session;
+    if (isCodex(s) && cleanProjectSession) return cleanProjectSession;
     if (isAgy(s) && s.title) return s.title;
-    if (isAgy(s) && s.project && s.project.session && /^agy-[0-9a-f]{8}$/i.test(s.session || "")) {
-        return s.project.session;
+    if (isAgy(s) && cleanProjectSession && /^agy-[0-9a-f]{8}$/i.test(cleanSession)) {
+        return cleanProjectSession;
     }
-    return (s && s.session) || fallback;
+    return cleanSession || stripKey(fallback);
 }
 
 // An archived conversation says whose it is the way a live session does: an

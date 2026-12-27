@@ -1,4 +1,5 @@
 // What to show an opened file with: the decisions, without markup and without DOM.
+import { nodeURL } from "../../nodes.js";
 
 const MARKDOWN = /\.(md|markdown)$/i;
 
@@ -61,9 +62,14 @@ export function pickView(state, name) {
 
 // Only the sandboxed response route may run a project file's scripts.
 export function filePageURL(open) {
-    const query = new URLSearchParams(String(open || "").split("?")[1] || "");
+    const raw = String(open || "");
+    const qAt = raw.indexOf("?");
+    const pathname = qAt >= 0 ? raw.slice(0, qAt) : raw;
+    const query = new URLSearchParams(qAt >= 0 ? raw.slice(qAt + 1) : "");
     query.delete("inline");
-    return `/api/chat/file/page?${query}`;
+    const m = /^\/api\/n\/([1-9]\d*)\//.exec(pathname);
+    if (m) return `/api/n/${m[1]}/chat/file/page?${query}`;
+    return nodeURL(`/api/chat/file/page?${query}`);
 }
 
 export const MAX_ROWS = 400;

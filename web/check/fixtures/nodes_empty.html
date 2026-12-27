@@ -1,0 +1,68 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<script>
+const calls = [];
+window.__calls = calls;
+window.fetch = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json", "X-Aacpanel": "p1" } });
+    if (u === "/api/nodes") return json({ nodes: [] });
+    if (u === "/api/host" || u.startsWith("/api/host?")) {
+        return json({
+            at: Math.floor(Date.now() / 1000),
+            hostName: "helios",
+            host: { agents: ["claude"] },
+            profileMap: [{ id: 1, profile: "personal", default: true, groups: [] }],
+            sessions: [{ session: "pic", sessionId: "l-1", status: "idle", transport: "stream", contour: 1, profile: "personal" }],
+            limits: { contours: [] },
+        });
+    }
+    if (u === "/api/tree") return json({ stacks: [], running: 0, total: 0 });
+    if (u === "/api/endpoints") return json({ panel: "p1", here: "public", endpoints: [] });
+    if (u === "/api/exec") return json({ available: true, kinds: ["session.send"] });
+    if (u === "/api/alerts") return json({ alerts: [], open: 0, unread: 0 });
+    if (u === "/api/faults") return json({ faults: [] });
+    if (u === "/api/term") return json({ available: false });
+    if (u.startsWith("/api/settings/sessions")) return json({ showClosed: false, listCards: 30 });
+    if (u.startsWith("/api/sessions/archive")) return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    return new Response("", { status: 404 });
+};
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+localStorage.setItem("aacpanel.tab", "sessions");
+localStorage.removeItem("aacpanel.sessions.profile");
+</script>
+<div id="root"></div>
+<script type="module">
+import { h, render } from "preact";
+import { App } from "/src/app.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import * as api from "/src/api.js";
+
+api.install();
+render(h(ToastHost, null, h(GateHost, null, h(App, {}))), document.getElementById("root"));
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (fn, ms = 3000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !fn()) await sleep(10);
+    return fn();
+};
+
+window.done = (async () => {
+    await until(() => document.querySelector('.sc[data-name="pic"]') && window.__calls.includes("/api/nodes"));
+    await sleep(50);
+    const tabs = [...document.querySelectorAll(".pftab")].map((el) => el.textContent.trim());
+    const cards = [...document.querySelectorAll(".sc")].map((el) => el.dataset.name);
+    return {
+        nodesCalls: window.__calls.filter((u) => u === "/api/nodes").length,
+        nodeCalls: window.__calls.filter((u) => u.startsWith("/api/n/")).length,
+        tabs: tabs.length ? tabs : ["personal"],
+        cards,
+    };
+})();
+</script>

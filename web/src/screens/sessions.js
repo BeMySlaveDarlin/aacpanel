@@ -21,6 +21,7 @@ import { useKeptScroll, useRecentTalks } from "./sessions/place.js";
 import { pagesOf, Project } from "./sessions/map.js";
 import { Tasks } from "./tasks.js";
 import { ContourPlugins, PluginPage } from "./plugins.js";
+import { contourLabel, contourOnline, isRemote, looksRemoteKey, nodeExec, nodeIdOf, nodeStateForContour, orderContourNames } from "../nodes.js";
 
 // sessionChips reports that the sessions tab has no chips.
 export function sessionChips() {
@@ -41,13 +42,14 @@ export function Sessions(props) {
     `;
 }
 
-function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount, onContour, onPlugins }) {
+function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount, onContour, onPlugins }) {
     const [project, setProject] = useState(null);
     useAnswers();
 
     const profiles = (snapshot && snapshot.profileMap) || [];
     const limits = (snapshot && snapshot.limits) || null;
-    const names = pageNames(profiles, limits);
+    const allSessions = (snapshot && snapshot.sessions) || [];
+    const names = orderContourNames(pageNames(profiles, limits), profiles, allSessions);
     const [profile, pickProfile] = useProfilePage(names);
     const contour = (profiles.find((p) => p.profile === profile) || {}).id || 0;
     const stale = ageSec === null || ageSec === undefined;
@@ -79,11 +81,13 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     }, [layer, onLayer]);
 
     const showingList = !chat && !settings && !tasks && !project && !past && !error && !localPlugins;
+    const isRemotePage = isRemote(profile);
+    const activeRemoteState = isRemotePage ? nodeStateForContour(profile, profiles.find((p) => p.profile === profile) || null, snapshot) : null;
     useEffect(() => {
         if (!onContour) return undefined;
-        onContour(showingList ? { id: contour, name: profile } : null);
+        onContour(showingList && !isRemotePage ? { id: contour, name: profile } : null);
         return () => onContour(null);
-    }, [showingList, contour, profile, onContour]);
+    }, [showingList, isRemotePage, contour, profile, onContour]);
 
     useLayoutEffect(() => {
         if (onChat) onChat(Boolean(chat));
@@ -93,9 +97,11 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     const { prefs, kind: prefsKind } = useSessionPrefs();
     // The ask waits for the settings: its size depends on them.
     const archiveAsk = prefs.showClosed ? Math.min(100, Math.max((prefs.listCards || 30) + 20, 50)) : RECENT_ASK;
-    const allSessions = (snapshot && snapshot.sessions) || [];
-    const skip = allSessions.map((s) => s.sessionId).filter(Boolean).sort();
-    const { rowsOf } = useRecentTalks({ limit: archiveAsk, profile, contour, skip, held: prefsKind === "idle" });
+    const activeNodeId = nodeIdOf(profile);
+    const skip = allSessions.filter((s) => nodeIdOf(s.session) === activeNodeId).map((s) => s.sessionId).filter(Boolean).sort();
+    const holdArchive = prefsKind === "idle" || Boolean(activeRemoteState && activeRemoteState.status !== "online")
+        || Boolean(profiles.find((p) => p.profile === profile && p.placeholder));
+    const { rowsOf } = useRecentTalks({ limit: archiveAsk, profile, contour, skip, held: holdArchive });
     const recentOf = (name) => spoken(rowsOf((profiles.find((p) => p.profile === name) || {}).id, name));
     const recent = recentOf(profile);
 
@@ -109,6 +115,9 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     }, [chat, snapshot]);
 
     if (chat) {
+        if (looksRemoteKey(chat.name) && nodesLoading) {
+            return html`<p class="hint">Connecting…</p>`;
+        }
         return html`<${Chat}
             name=${chat.name}
             id=${chat.id}
@@ -120,7 +129,7 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
             toAct=${chat.toAct || null}
             onBack=${() => setChat(null)}
             onUsage=${onUsage}
-            onTerm=${onTerm}
+            onTerm=${isRemote(chat.name) ? null : onTerm}
             onOpenChat=${(talk) => setChat({ name: talk.name, id: talk.live ? null : talk.id })}
         />`;
     }
@@ -189,7 +198,10 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
     const byPage = pagesOf(profiles, sessions, names);
     const ghosts = ghostsOf(profiles, wait.opening());
     const live = new Map([...byPage].map(([name, own]) => [name, own.length]));
-    const waits = new Map([...byPage].map(([name, own]) => [name, own.filter((s) => stateOf(s, limits).tone === "wait").length]));
+    const waits = new Map([...byPage].map(([name, own]) => [
+        name,
+        contourOnline(name, snapshot) ? own.filter((s) => stateOf(s, limits).tone === "wait").length : 0,
+    ]));
 
     return html`
         <${Stale} ageSec=${ageSec} />
@@ -208,12 +220,14 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
             current=${profile}
             onPick=${pickProfile}
             onShown=${setShown}
+            label=${(name) => contourLabel(name, profiles)}
             live=${live}
             waits=${waits}
             page=${(name) => html`
                 <${Page}
                     key=${name}
                     name=${name}
+                    label=${contourLabel(name, profiles)}
                     profile=${profiles.find((p) => p.profile === name) || null}
                     limits=${limits}
                     stale=${stale}
@@ -227,7 +241,7 @@ function SessionsTab({ snapshot, error, ageSec, exec, wait, faults = [], onLayer
                     notes=${notes.own}
                     blind=${blind}
                     exec=${exec}
-                            wait=${wait}
+                    wait=${wait}
                     onProject=${setProject}
                     onChat=${openChat}
                     onPast=${() => setPast(true)}
@@ -261,21 +275,36 @@ const SECTIONS = [
     { title: "sessions", tone: "", has: (b) => !b.pinnedAt && b.rank !== RANK.wait },
 ];
 
-function Page({ name, profile, limits, stale, sessions, everyone, snapshot, opening, recent, showClosed = true, listCards = 30, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onPlugins, onAccount }) {
+function Page({ name, label = "", profile, limits, stale, sessions, everyone, snapshot, opening, recent, showClosed = true, listCards = 30, notes, blind, exec, wait, onProject, onChat, onPast, onSettings, onTasks, onPlugins, onAccount }) {
     // The list scrolls in its page of the pager, or in the body where there is no
     // pager, as the limits read it (see useFold).
     const keep = useKeptScroll(name, ".pfpage, .body");
+    const remoteState = nodeStateForContour(name, profile, snapshot);
+    const offline = Boolean(remoteState && remoteState.status !== "online");
+    const pageExec = remoteState ? nodeExec(remoteState.node, remoteState) : exec;
     const blocks = blocksOf({ profile, sessions, recent, opening, wait, limits, showClosed, listCards, live: everyone });
-    const toProject = (project, group) => onProject({ ...project, profile: name, contour: profile ? profile.id : 0, group });
+    const toProject = remoteState ? null : (project, group) => onProject({ ...project, profile: name, contour: profile ? profile.id : 0, group });
     // The same folds as the desktop column: one device keeps one set of folded projects.
     const [projectFolds, toggleProject] = useFolds("aacpanel.project-folds");
+    const sections = offline
+        ? [
+            { title: "pinned", tone: "", count: true, has: (b) => Boolean(b.pinnedAt) },
+            { title: "sessions", tone: "", has: (b) => !b.pinnedAt },
+        ]
+        : SECTIONS;
     return html`
-        <${ProfileLimits} limits=${limits} profile=${name} contour=${profile ? profile.id : 0} stale=${stale}
-                          entry=${profile} snapshot=${snapshot} exec=${exec} onTasks=${() => onTasks(profile)} onSettings=${onSettings}
-                          onPlugins=${onPlugins} onAccount=${onAccount} />
+        ${remoteState && remoteState.banner && html`
+            <p class="stale-note"><span class="dot warn"></span>${remoteState.banner}</p>
+        `}
+        ${remoteState && html`<${Notes} list=${remoteState.commonNotes} />`}
+        <${ProfileLimits} limits=${limits} profile=${name} label=${label} contour=${profile ? profile.id : 0} stale=${stale || offline}
+                          entry=${profile} snapshot=${snapshot} exec=${pageExec} remote=${remoteState ? remoteState.node : null}
+                          onTasks=${() => onTasks(profile)} onSettings=${onSettings}
+                          onPlugins=${onPlugins} onAccount=${remoteState ? null : onAccount} />
+        <div class=${offline ? "node-muted" : undefined}>
         ${blocks.length === 0
-            ? !blind && html`<p class="empty">There are no live sessions.</p>`
-            : SECTIONS.map((section) => {
+            ? !blind && !offline && html`<p class="empty">There are no live sessions.</p>`
+            : sections.map((section) => {
                 const list = blocks.filter(section.has);
                 if (list.length === 0) return null;
                 return html`
@@ -283,20 +312,23 @@ function Page({ name, profile, limits, stale, sessions, everyone, snapshot, open
                         ${section.title}${section.count && html`<span class="pjcount">${list.length}</span>`}
                     </div>
                     ${list.map((block) => html`
-                        <${ProjectBlock} limits=${limits} key=${block.key} block=${block} profile=${profile} exec=${exec} wait=${wait} notes=${notes}
-                                         live=${everyone} past=${recent} profiles=${snapshot?.profileMap || []}
+                        <${ProjectBlock} limits=${limits} key=${block.key} block=${block} profile=${profile} exec=${pageExec} wait=${wait} notes=${notes}
+                                         live=${everyone} past=${recent} profiles=${snapshot?.profileMap || []} offline=${offline}
                                          onOpen=${onChat} onProject=${toProject}
                                          folded=${projectFolds.has(block.key)} onToggle=${() => toggleProject(block.key)}
                                          showClosed=${showClosed} />
                     `)}
                 `;
             })}
-        <nav class="scfoot" ref=${keep}>
-            <button class="scfootlink" type="button" onClick=${onPast}>All projects and archive<span class="chev">${Icon.chevron()}</span></button>
-            ${profile && html`
-                <button class="scfootlink" type="button" onClick=${() => onSettings(profile.id)}>Contour settings<span class="chev">${Icon.chevron()}</span></button>
-            `}
-        </nav>
+        </div>
+        ${remoteState
+            ? html`<div ref=${keep}></div>`
+            : html`<nav class="scfoot" ref=${keep}>
+                <button class="scfootlink" type="button" onClick=${onPast}>All projects and archive<span class="chev">${Icon.chevron()}</span></button>
+                ${profile && html`
+                    <button class="scfootlink" type="button" onClick=${() => onSettings(profile.id)}>Contour settings<span class="chev">${Icon.chevron()}</span></button>
+                `}
+            </nav>`}
     `;
 }
 

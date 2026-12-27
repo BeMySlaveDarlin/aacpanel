@@ -33,20 +33,39 @@ func (s *Server) noteViewing(r *http.Request) {
 	if device <= 0 {
 		return
 	}
+	views := s.db.SessionViews()
+	s.recordViewing(r.Context(), "device", device, r.URL.Query().Get("viewing"), func(ctx context.Context, name string) error {
+		if name == "" {
+			return views.Forget(ctx, device)
+		}
+		return views.Mark(ctx, device, name)
+	})
+}
 
-	ctx, cancel := context.WithTimeout(r.Context(), viewingTimeout)
+func (s *Server) notePeerViewing(r *http.Request) {
+	if s.db == nil {
+		return
+	}
+	key, ok := peerKeyFromContext(r.Context())
+	if !ok || key.ID <= 0 {
+		return
+	}
+	views := s.db.SessionViews()
+	s.recordViewing(r.Context(), "peer key", key.ID, r.URL.Query().Get("viewing"), func(ctx context.Context, name string) error {
+		if name == "" {
+			return views.ForgetPeer(ctx, key.ID)
+		}
+		return views.MarkPeer(ctx, key.ID, name)
+	})
+}
+
+func (s *Server) recordViewing(parent context.Context, kind string, id int64, rawName string, save func(context.Context, string) error) {
+	ctx, cancel := context.WithTimeout(parent, viewingTimeout)
 	defer cancel()
 
-	views := s.db.SessionViews()
-	name := strings.TrimSpace(r.URL.Query().Get("viewing"))
-	var err error
-	if name == "" {
-		err = views.Forget(ctx, device)
-	} else {
-		err = views.Mark(ctx, device, name)
-	}
-	if err != nil {
-		log.Printf("viewing mark of device %d: %v", device, err)
+	name := strings.TrimSpace(rawName)
+	if err := save(ctx, name); err != nil {
+		log.Printf("viewing mark of %s %d: %v", kind, id, err)
 	}
 	if name == "" {
 		return
@@ -54,8 +73,10 @@ func (s *Server) noteViewing(r *http.Request) {
 	// The person has the session on screen: its calls are seen on every
 	// device, since it is the person who was called, not the device.
 	conversation := ""
-	if live, ok := s.host.LiveSession(name); ok {
-		conversation = live.SessionID
+	if s.host != nil {
+		if live, ok := s.host.LiveSession(name); ok {
+			conversation = live.SessionID
+		}
 	}
 	if err := s.db.SeeCalls(ctx, name, conversation); err != nil {
 		log.Printf("the calls of %s are not marked seen: %v", name, err)

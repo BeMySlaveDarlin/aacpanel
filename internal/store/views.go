@@ -78,3 +78,90 @@ func (v *SessionViews) Watching(ctx context.Context, session string, fresh time.
 	}
 	return list, nil
 }
+
+// MarkPeer remembers that a connected panel key is viewing this session right now.
+func (v *SessionViews) MarkPeer(ctx context.Context, keyID int64, session string) error {
+	if v == nil || v.s == nil {
+		return ErrUnavailable
+	}
+	pool, err := v.s.Pool()
+	if err != nil {
+		return err
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO peer_session_views (key_id, session) VALUES ($1, $2)
+		ON CONFLICT (key_id) DO UPDATE SET session = excluded.session, seen_at = now()`,
+		keyID, session)
+	if err != nil {
+		return fmt.Errorf("marking the peer view: %w", Unavailable(err))
+	}
+	return nil
+}
+
+// ForgetPeer removes the view mark kept for a connected panel key.
+func (v *SessionViews) ForgetPeer(ctx context.Context, keyID int64) error {
+	if v == nil || v.s == nil {
+		return ErrUnavailable
+	}
+	pool, err := v.s.Pool()
+	if err != nil {
+		return err
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM peer_session_views WHERE key_id = $1`, keyID); err != nil {
+		return fmt.Errorf("clearing the peer view mark: %w", Unavailable(err))
+	}
+	return nil
+}
+
+// WatchingPeer returns the active peer keys that have this session on screen.
+func (v *SessionViews) WatchingPeer(ctx context.Context, session string, fresh time.Duration) ([]int64, error) {
+	if v == nil || v.s == nil {
+		return nil, ErrUnavailable
+	}
+	pool, err := v.s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT v.key_id FROM peer_session_views v
+		JOIN peer_keys k ON k.id = v.key_id
+		WHERE v.session = $1 AND v.seen_at > now() - make_interval(secs => $2) AND k.revoked_at IS NULL`,
+		session, fresh.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("which peer keys are looking at the session: %w", Unavailable(err))
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (int64, error) {
+		var id int64
+		return id, r.Scan(&id)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("which peer keys are looking at the session: %w", Unavailable(err))
+	}
+	return list, nil
+}
+
+// AnyWatching reports whether any local device or active peer key has this session on screen.
+func (v *SessionViews) AnyWatching(ctx context.Context, session string, fresh time.Duration) (bool, error) {
+	if v == nil || v.s == nil {
+		return false, ErrUnavailable
+	}
+	pool, err := v.s.Pool()
+	if err != nil {
+		return false, err
+	}
+	var seen bool
+	err = pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM session_views
+			 WHERE session = $1 AND seen_at > now() - make_interval(secs => $2)
+		) OR EXISTS (
+			SELECT 1 FROM peer_session_views v
+			JOIN peer_keys k ON k.id = v.key_id
+			 WHERE v.session = $1 AND v.seen_at > now() - make_interval(secs => $2) AND k.revoked_at IS NULL
+		)`,
+		session, fresh.Seconds()).Scan(&seen)
+	if err != nil {
+		return false, fmt.Errorf("whether anyone is looking at the session: %w", Unavailable(err))
+	}
+	return seen, nil
+}

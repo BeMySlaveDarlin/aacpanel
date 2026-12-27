@@ -4,6 +4,7 @@ import { AGY_RESTART, AGY_STOP, CODEX_RESTART, agentName, canCloseOutside, isAgy
 import { stopsOf } from "../screens/chat/head.js";
 import { openedBy } from "../screens/sessions/kin.js";
 import { pluginActionMeta } from "../data/pluginmeta.js";
+import { isRemote, nodeOf, remoteSessions } from "../nodes.js";
 
 let hostName = "";
 let profileMap = null;
@@ -48,12 +49,17 @@ export function setLiveSessions(list) {
     liveSessions = Array.isArray(list) ? list : [];
 }
 
+function allLiveSessions() {
+    return [...liveSessions, ...remoteSessions()];
+}
+
 function liveTarget(target, params) {
+    const all = allLiveSessions();
     if (params && params.conversation) {
-        const byConv = liveSessions.find((s) => s.sessionId === params.conversation);
+        const byConv = all.find((s) => s.sessionId === params.conversation);
         if (byConv) return byConv;
     }
-    return liveSessions.find((s) => s.session === target);
+    return all.find((s) => s.session === target);
 }
 
 // closeParams includes conversation only when another live session shares the
@@ -62,7 +68,7 @@ function liveTarget(target, params) {
 // keep empty params.
 export function closeParams(s, state = null) {
     if (!s || !s.sessionId) return {};
-    const list = state && Array.isArray(state.sessions) ? state.sessions : liveSessions;
+    const list = state && Array.isArray(state.sessions) ? state.sessions : allLiveSessions();
     return list.filter((row) => row.session === s.session).length > 1 ? { conversation: s.sessionId } : {};
 }
 
@@ -86,7 +92,7 @@ function agyOutsideTarget(target, params) {
 
 // parentOf names the session the live session an action names stands under.
 function parentOf(target) {
-    return openedBy(liveSessions.find((s) => s.session === target));
+    return openedBy(allLiveSessions().find((s) => s.session === target));
 }
 
 const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"], ["agy", "Gemini"]];
@@ -101,6 +107,7 @@ const AGENTS = [["claude", "Claude Code"], ["codex", "Codex"], ["agy", "Gemini"]
 // such an agent starts the first one it serves. The accounts of an agent
 // switched off are not asked.
 function agentChoice(target, params) {
+    if (isRemote(target) || isRemote(params && params.project)) return null;
     const offered = AGENTS.filter(([value]) => serves(value));
     if (offered.length === 0) return null;
     const found = onTheMap(params && params.project);
@@ -156,7 +163,7 @@ function accountChoice(found, agent) {
 }
 
 function restartChoice(target) {
-    const live = liveSessions.find((s) => s.session === target);
+    const live = allLiveSessions().find((s) => s.session === target);
     const codex = isCodex(live);
     const agy = isAgy(live);
     const lost = stopsOf(live);
@@ -295,7 +302,7 @@ export function convertTargets(live, state = null, hostOff = "") {
 }
 
 function convertChoice(target, params) {
-    const live = liveSessions.find((s) => s.session === target);
+    const live = allLiveSessions().find((s) => s.session === target);
     const info = convertTargets(live);
     const wanted = params && params.agent;
     const picked = info.targets.find((t) => t.value === wanted && !t.off)?.value
@@ -700,7 +707,7 @@ export const ACTIONS = {
         done: (target) => `Session ${target} is closing`,
         ok: (params, target) => (codexTarget(target, params) || agyTarget(target, params) || closeChoice(target, params) ? "Close" : "Close gently"),
         danger: true,
-        escalate: (target, params) => (codexTarget(target, params) || (agyTarget(target, params) && !(params && params.conversation)) ? null : "session.kill"),
+        escalate: (target, params) => (isRemote(target) || codexTarget(target, params) || (agyTarget(target, params) && !(params && params.conversation)) ? null : "session.kill"),
         escalateLabel: "Kill right now (kill -9)",
     },
     "session.finalize": {
@@ -1123,10 +1130,52 @@ export const ACTIONS = {
         journaled: false,
         send: { verb: "POST", path: () => "/api/enroll/code" },
     },
+    "node.rename": {
+        title: (target) => `Rename to "${target}"?`,
+        effect: "The name appears only in this panel's tabs and headers.",
+        done: (target) => `Now it is "${target}"`,
+        ok: "Rename",
+        journaled: false,
+        send: {
+            verb: "PATCH",
+            path: (_target, params) => `/api/nodes/${params.id}`,
+            body: (target) => ({ name: target }),
+        },
+    },
+    "node.remove": {
+        title: (target) => `Disconnect "${target}"?`,
+        effect: (_params, target) => `Contours of ${target} will leave the session list. The machine itself keeps running.`,
+        done: (target) => `Disconnected "${target}"`,
+        ok: "Disconnect",
+        danger: true,
+        journaled: false,
+        send: { verb: "DELETE", path: (_target, params) => `/api/nodes/${params.id}` },
+    },
+    "peerkey.create": {
+        title: (target) => `Issue a key for "${target}"?`,
+        effect: "Whoever has this key can run any command as the agents of this machine. It is shown once and cannot be viewed again.",
+        done: (target) => `Key issued for "${target}"`,
+        ok: "Issue",
+        journaled: false,
+        send: {
+            verb: "POST",
+            path: () => "/api/peer-keys",
+            body: (target) => ({ name: target, scope: "conversations" }),
+        },
+    },
+    "peerkey.revoke": {
+        title: (target) => `Revoke key "${target}"?`,
+        effect: (_params, target) => `"${target}" will immediately lose access to this machine. Reconnecting requires issuing a new key.`,
+        done: (target) => `Key "${target}" revoked`,
+        ok: "Revoke",
+        danger: true,
+        journaled: false,
+        send: { verb: "DELETE", path: (_target, params) => `/api/peer-keys/${params.id}` },
+    },
     "session.open": {
         watch: "open",
         title: (target) => `Open session ${target}?`,
-        effect: () => `The session comes up on ${hostLabel()}. The limits it spends come out of the shared quota.`,
+        effect: (_params, target) => `The session comes up on ${(nodeOf(target) && nodeOf(target).name) || hostLabel()}. The limits it spends come out of the shared quota.`,
         done: (target) => `Session ${target} is up`,
         ok: "Open",
         choice: agentChoice,
@@ -1763,6 +1812,10 @@ const NAMES = {
     "device.revokeSelf": "Revoke device",
     "device.rename": "Rename device",
     "enroll.issue": "Issue code",
+    "node.rename": "Rename connected machine",
+    "node.remove": "Disconnect machine",
+    "peerkey.create": "Issue peer key",
+    "peerkey.revoke": "Revoke peer key",
     "push.disable": "Turn off notifications",
     "push.test": "Test notification",
     "profile.add": "Create profile",

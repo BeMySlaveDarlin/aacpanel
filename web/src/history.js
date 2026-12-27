@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { adaptArchive, nodeIdOf } from "./nodes.js";
 
 export const PERIODS = [
     { id: "30m", label: "30 min" },
@@ -120,7 +121,11 @@ export function useSessionsArchive({ limit, offset, skip, profile, contour, proj
     if (contour) query.set("contour", contour);
     else if (profile) query.set("profile", profile);
     const state = useEndpoint(held ? "" : `/api/sessions/archive?${query}`, "the session archive");
-    return state.kind === "ready" ? { kind: "ready", archive: state.data } : state;
+    const nodeId = nodeIdOf(contour) || nodeIdOf(profile) || nodeIdOf(project);
+    if (state.kind === "ready") {
+        return { kind: "ready", archive: nodeId ? adaptArchive(nodeId, state.data) : state.data };
+    }
+    return state;
 }
 
 export function useNetHistory(period) {

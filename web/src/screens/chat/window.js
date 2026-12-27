@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 
-import { whyNot } from "../../exec.js";
+import { knows, whyNot } from "../../exec.js";
 import { blocked, moveSession } from "./switch.js";
 
 const asking = { kind: "unknown", reason: "asking the host about the window" };
@@ -56,7 +56,8 @@ export function windowOf({ name, live, work, exec, win, way, run, onChange }) {
     return {
         moves: false,
         open,
-        why: win.kind === "unknown" ? (win.reason || "the window state is unknown") : whyNot(exec, kind),
+        why: (!knows(exec, kind) ? whyNot(exec, kind) : "")
+            || (win.kind === "unknown" ? (win.reason || "the window state is unknown") : ""),
         press: async () => {
             const result = await run(kind, name, {});
             if (result && result.cancelled) return;

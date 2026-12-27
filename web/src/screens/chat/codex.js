@@ -12,6 +12,7 @@ import { useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { knows, whyNot } from "../../exec.js";
+import { isRemote } from "../../nodes.js";
 import { Icon } from "../../ui/icons.js";
 import { useAction } from "../../actions/gate.js";
 import { closeParams } from "../../actions/registry.js";
@@ -57,6 +58,7 @@ const OWN_LOOKS = {
 
 export function CodexChat(props) {
     const { name, live, exec } = props;
+    const remote = isRemote(name);
     const term = useTermAvailable();
     // Which list or pane of the band is open: how codex thinks, what it may
     // do, the thread, or a pane of the thread.
@@ -76,7 +78,7 @@ export function CodexChat(props) {
         // A question of codex is answered by its protocol wherever it lives:
         // codex in tmux has no screen of claude's to press keys into.
         askStream: true,
-        work: ({ work, setLook }) => html`<${CodexWork} work=${work} processes=${live.processes} onOpen=${setLook} />`,
+        work: ({ work, setLook }) => html`<${CodexWork} work=${work} processes=${remote ? 0 : live.processes} onOpen=${setLook} />`,
         sections: CodexSections,
         // A thread whose own turn is over is free while its agents work: a
         // message starts a turn at once, and there is no turn for the button
@@ -87,6 +89,7 @@ export function CodexChat(props) {
                                                   catalog=${catalog} set=${pick.set} cwd=${cwd} />`,
         look: (look, { setLook }) => {
             if (!OWN_LOOKS[look.kind]) return null;
+            if (remote && (look.kind === "mcp" || look.kind === "skills" || look.kind === "processes")) return null;
             const node = look.kind === "rename"
                 ? html`<div class="cmdsheet"><${RenamePane} name=${name} live=${live} exec=${exec} onDone=${() => setLook(null)} /></div>`
                 : look.kind === "role"
@@ -147,6 +150,7 @@ export function CodexSections({ name, live, exec, snapshot, closing = "", restar
         `;
     }
     const asleep = live.sleeping ? "sleeping" : "";
+    const mcpOff = asleep || (isRemote(name) ? whyNot(exec, "session.mcp") : "");
     const stopWhy = asleep || noTurn(live) || (knows(exec, "session.stop") ? "" : whyNot(exec, "session.stop"));
     const closeWhy = closing || restarting || (knows(exec, "session.close") ? "" : whyNot(exec, "session.close"));
     const resetWhy = asleep || codexResetWhy(live) || restarting || closing
@@ -165,9 +169,9 @@ export function CodexSections({ name, live, exec, snapshot, closing = "", restar
             <div class="cmdsechead"><span>What it has</span></div>
             <ul class="mcplist toollist">
                 <${ToolRow} icon=${Icon.plug} label="MCP servers" note="what codex can reach, as it reports it"
-                            off=${asleep} more onPress=${() => { onDone(); onLook("mcp"); }} />
+                            off=${mcpOff} more onPress=${() => { onDone(); onLook("mcp"); }} />
                 <${ToolRow} icon=${Icon.skill} label="Skills" note="read-only: set in codex's config"
-                            off=${asleep} more onPress=${() => { onDone(); onLook("skills"); }} />
+                            off=${mcpOff} more onPress=${() => { onDone(); onLook("skills"); }} />
             </ul>
         </section>
         <section class="toolsec">
