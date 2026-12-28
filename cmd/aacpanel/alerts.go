@@ -26,7 +26,22 @@ func (s *Server) apiAlerts(w http.ResponseWriter, r *http.Request) {
 		historyError(w, err)
 		return
 	}
-	writeJSON(w, map[string]any{"alerts": list, "open": counts.Open, "unread": counts.Unread})
+	services, err := s.db.ServiceAlerts(r.Context())
+	if err != nil {
+		historyError(w, err)
+		return
+	}
+	svcUnread, err := s.db.ServiceAlertUnread(r.Context())
+	if err != nil {
+		historyError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"alerts":   list,
+		"services": services,
+		"open":     counts.Open + svcUnread,
+		"unread":   counts.Unread + svcUnread,
+	})
 }
 
 func (s *Server) apiAlertAck(w http.ResponseWriter, r *http.Request) {

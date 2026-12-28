@@ -68,6 +68,7 @@ let prefs = {
     rules: [],
     sessions: [acme, "/srv/proj/acme/infra"],
     stacks: ["acme-dev", "acme-top", "shop"],
+    services: ["nightly-backup", "2~nightly-backup"],
     limits: [],
     plugins: { gh_acme: { ci_failed: false } },
 };
@@ -85,6 +86,13 @@ const notices = Array.from({ length: 55 }, (_, n) => ({ id: n + 1, rule: `Rule $
     ackedAt: n >= 51 && n < 53 ? clock - 500 - n : null,
     closedAt: n >= 53 ? clock - 1000 - n : null,
 }));
+const services = [
+    { id: 101, source: "nightly-backup", level: "critical", body: "Snapshot failed.\nCheck disk space on archive volume.",
+        link: "https://status.example/jobs/101", at: clock - 120, ackedAt: null },
+    { id: 102, source: "cert-check", level: "warning", body: "Renewal retried once.",
+        link: "", at: clock - 3600, ackedAt: clock - 1800 },
+];
+const serviceAcks = [];
 const alertReads = [];
 const alertGroup = (a) => a.closedAt ? 0 : a.ackedAt ? 1 : 2;
 const alertEvent = (a) => Math.max(a.openedAt, a.ackedAt || 0, a.closedAt || 0);
@@ -99,7 +107,15 @@ window.fetch = counted(async (input, init) => {
         alertReads.push(before);
         const at = before ? sorted.findIndex((a) => a.id === before) : -1;
         return json({ alerts: before && at < 0 ? [] : sorted.slice(at + 1, at + 1 + Number(params.get("limit"))),
-            open: notices.filter((a) => !a.closedAt).length, unread: notices.filter((a) => !a.closedAt && !a.ackedAt).length });
+            services,
+            open: notices.filter((a) => !a.closedAt).length + services.filter((s) => !s.ackedAt).length,
+            unread: notices.filter((a) => !a.closedAt && !a.ackedAt).length + services.filter((s) => !s.ackedAt).length });
+    }
+    const svcAck = u.match(/^\/api\/service-alerts\/(\d+)\/ack$/);
+    if (svcAck && method === "POST") {
+        serviceAcks.push(Number(svcAck[1]));
+        services.find((s) => s.id === Number(svcAck[1])).ackedAt = clock;
+        return json({ acked: true });
     }
     const ack = u.match(/^\/api\/alerts\/(\d+)\/ack$/);
     if (ack && method === "POST") {
@@ -187,7 +203,7 @@ window.done = (async () => {
         buttons: device ? all("button.btn", device).map(text) : [],
     };
     out.rows = all(".nfgroups .nfrow").map(rowOf);
-    out.chips = { sessions: chips("sessions"), stacks: chips("stacks"), limits: chips("limits") };
+    out.chips = { sessions: chips("sessions"), stacks: chips("stacks"), limits: chips("limits"), services: chips("services") };
     out.idle = all(".nffrom").map((f) => f.getAttribute("data-idle"));
     out.gets = asked.filter((a) => a.startsWith("GET /api/push/prefs")).length;
     // Another window of this device mutes a plugin event after the screen opened.
@@ -240,7 +256,10 @@ window.done = (async () => {
     out.rebootKind = (await press(row("Sessions after a host reboot"))).off;
     out.accountKind = (await press(row("The home of an account drifted apart"))).off;
     out.nodeKind = (await press(row("Machine out of reach"))).off;
+    out.serviceKind = (await press(row("A service of the host calls"))).off;
+    out.serviceIdleOn = root.querySelector('.nffrom[aria-label^="services:"]').getAttribute("data-idle");
     out.idleAfter = all(".nffrom").map((f) => f.getAttribute("data-idle"));
+    out.serviceKindBack = (await press(row("A service of the host calls"))).off;
 
     // A connected machine's contour appears under sessions and limits, and a
     // muted remote stack renders with its machine name.
@@ -264,6 +283,9 @@ window.done = (async () => {
     await until(() => chip("stacks", "mini · shop"));
     out.remoteStackChips = chips("stacks");
     await press(chip("stacks", "mini · shop"));
+    out.serviceChipRemoved = (await press(chip("services", "nightly-backup"))).services;
+    out.remoteServiceChipRemoved = (await press(chip("services", "mini · nightly-backup"))).services;
+    out.serviceGroupGone = !root.querySelector('.nffrom[aria-label^="services:"]');
     setNodes([]);
     setNodeStates(new Map());
     await until(() => !chip("sessions", "mini · personal"));
@@ -322,22 +344,42 @@ window.done = (async () => {
     const titles = () => all("section.alert .t").map((el) => Number(text(el).split(" ")[1]));
     const more = () => root.querySelector("button.ghost.wide");
     await until(() => titles().length === 50);
-    out.alertPaging = { initial: titles() };
+    const headsWithSvc = all(".grouphead").map(text);
+    const svcCards = all("section.alert").slice(0, 2);
+    const linkEl = svcCards[0].querySelector("a.btn");
+    out.services = {
+        heads: headsWithSvc,
+        source: text(svcCards[0].querySelector(".t")),
+        body: svcCards[0].querySelector(".d").textContent,
+        linkText: text(linkEl),
+        linkHref: linkEl && linkEl.getAttribute("href"),
+        linkTarget: linkEl && linkEl.getAttribute("target"),
+        linkRel: linkEl && linkEl.getAttribute("rel"),
+        secondAcked: svcCards[1].classList.contains("acked"),
+        secondHasSeen: Boolean(svcCards[1].querySelector(".acked-mark")),
+        secondHasGotIt: all("button", svcCards[1]).some((el) => text(el) === "Got it"),
+    };
+    all("button", svcCards[0]).find((el) => text(el) === "Got it").click();
+    await until(() => serviceAcks.length === 1 && all("section.alert")[0].classList.contains("acked"));
+    out.services.ackedIds = serviceAcks;
+    out.services.firstAckedAfter = all("section.alert")[0].classList.contains("acked");
+    const ruleTitles = () => all("section.alert").filter((el) => /^Rule \d+$/.test(text(el.querySelector(".t")))).map((el) => Number(text(el.querySelector(".t")).split(" ")[1]));
+    out.alertPaging = { initial: ruleTitles() };
     more().click();
-    await until(() => titles().length === 55);
-    out.alertPaging.loaded = titles();
+    await until(() => ruleTitles().length === 55);
+    out.alertPaging.loaded = ruleTitles();
     const first = all("section.alert").find((el) => text(el.querySelector(".t")) === "Rule 1");
     [...first.querySelectorAll("button")].find((el) => text(el) === "Got it").click();
-    await until(() => alertReads.filter((before) => before === 0).length === 2);
+    await until(() => alertReads.filter((before) => before === 0).length === 3);
     await quiet();
-    out.alertPaging.after = titles();
+    out.alertPaging.after = ruleTitles();
     const reads = alertReads.length;
     more().click();
     await until(() => alertReads.length > reads);
     await quiet();
-    out.alertPaging.next = titles();
+    out.alertPaging.next = ruleTitles();
     const seen = all("section.alert").find((el) => text(el.querySelector(".t")) === "Rule 1");
-    out.alertPaging.seenIndex = titles().indexOf(1);
+    out.alertPaging.seenIndex = ruleTitles().indexOf(1);
     out.alertPaging.seen = Boolean(seen?.querySelector(".acked-mark"));
     out.alertPaging.ackButton = [...(seen?.querySelectorAll("button") || [])].some((el) => text(el) === "Got it");
     return out;

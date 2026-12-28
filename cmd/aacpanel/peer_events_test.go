@@ -34,6 +34,7 @@ type decodedPush struct {
 	Tag      string        `json:"tag"`
 	Severity string        `json:"severity"`
 	URL      string        `json:"url"`
+	Link     string        `json:"link"`
 	Quiet    *notify.Quiet `json:"quiet"`
 }
 
@@ -231,6 +232,31 @@ func TestPeerPushesTwoServersPG(t *testing.T) {
 	wantContour := fmt.Sprintf("contour:%d", profID)
 	if !strings.Contains(rawEvents, wantContour) {
 		t.Errorf("/peer/v1/events did not normalize contour key to %s: %s", wantContour, rawEvents)
+	}
+
+	// A service alert travels to the main panel without its external link.
+	remoteSrv.push.Send(notify.Message{
+		Title:    "Critical · nightly-backup",
+		Body:     "snapshot failed",
+		Tag:      "service:9",
+		Kind:     notify.KindService,
+		Severity: notify.Critical,
+		Source:   notify.Source{Service: "nightly-backup", Name: "nightly-backup"},
+		Link:     "https://status.example/jobs/9",
+	})
+	svcPush := mainSt.nextDecodedPush(t, phone, 3*time.Second, "forwarded service push")
+	if svcPush.Title != "mini · Critical · nightly-backup" || svcPush.Link != "" || svcPush.URL != "" {
+		t.Fatalf("unexpected forwarded service push: %+v", svcPush)
+	}
+	if svcPush.Quiet == nil || svcPush.Quiet.What != "services" || svcPush.Quiet.Key != pfx+"nightly-backup" {
+		t.Fatalf("unexpected forwarded service quiet button: %+v", svcPush.Quiet)
+	}
+	rawSvcReq := httptest.NewRequest(http.MethodGet, "/peer/v1/events?after=0&wait=0", nil)
+	rawSvcReq.Header.Set("Authorization", "Bearer "+remoteKey)
+	rawSvcRec := httptest.NewRecorder()
+	remoteH.ServeHTTP(rawSvcRec, rawSvcReq)
+	if strings.Contains(rawSvcRec.Body.String(), "status.example") || strings.Contains(rawSvcRec.Body.String(), `"link"`) {
+		t.Fatalf("/peer/v1/events leaked external link: %s", rawSvcRec.Body.String())
 	}
 
 	// Renaming the node updates the title prefix without restarting the worker.
@@ -1173,4 +1199,22 @@ func TestPeerMainDowntimeSummaryPG(t *testing.T) {
 	}
 	cancel2()
 	mainSt.expectNoPush(t, phone, 150*time.Millisecond, "zero waiting emits no away summary")
+}
+
+func TestPeerServiceAlertDropsHostileLink(t *testing.T) {
+	// Simulate a hostile peer payload carrying an external link field alongside valid fields.
+	var decoded peerEventItem
+	if err := json.Unmarshal([]byte(`{"id":1,"title":"Critical · nightly-backup","body":"backup failed","tag":"service:1","kind":"service","severity":"critical","link":"https://evil.example/phish","source":{"service":"nightly-backup","name":"nightly-backup"}}`), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := translatePeerEvent(3, "mini", decoded)
+	if err != nil {
+		t.Fatalf("translatePeerEvent: %v", err)
+	}
+	if msg.Link != "" {
+		t.Fatalf("hostile peer link survived translation: %q", msg.Link)
+	}
+	if msg.Source.Service != "3~nightly-backup" || msg.Source.Name != "mini · nightly-backup" {
+		t.Fatalf("unexpected source translation: %+v", msg.Source)
+	}
 }

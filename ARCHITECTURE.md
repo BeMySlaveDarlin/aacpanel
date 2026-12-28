@@ -4977,19 +4977,20 @@ the collector takes it (the call socket above). The rule that a whole stack is
 down pushes nothing: the stack pushes the same fall itself, sooner.
 
 **What is heard is chosen per device** (`push_prefs_device`, keyed by
-`device_id` with `ON DELETE CASCADE` on `devices`). A kind of news can be turned
-off; so can the long turns and the closings of the sessions of a contour or
-under a directory, the falls of a stack, the recoveries of containers apart from
-their falls, a rule, the limits of a contour (its accounts' with them), and
-individual plugin events (`plugins.<instance>.<event>`). The panel-wide row in
-`push_prefs` stays as the starting choice for a device that has no row of its
-own yet; a device's first write creates its row without touching other devices
-or the default. `push_prefs` also keeps the panel-wide `checkQuestions` flag so
-the turn classifier hook, which runs without a device session, shares the live
-setting across every device. For plugin events, `plugin_instances.push_prefs`
-and the manifest defaults stay as the starting choice for a device without an
-override, and an event is recorded as pushed when at least one subscribed device
-wants it.
+`device_id` with `ON DELETE CASCADE` on `devices`). A kind of news can be
+turned off; so can the long turns and the closings of the sessions of a contour
+or under a directory, the falls of a stack, the recoveries of containers apart
+from their falls, a rule, the limits of a contour (its accounts' with them),
+host service sources, and individual plugin events
+(`plugins.<instance>.<event>`). The panel-wide row in `push_prefs` stays as the
+starting choice for a device that has no row of its own yet; a device's first
+write creates its row without touching other devices or the default.
+`push_prefs` also keeps the panel-wide `checkQuestions` flag so the turn
+classifier hook, which runs without a device session, shares the live setting
+across every device. For plugin events, `plugin_instances.push_prefs` and the
+manifest defaults stay as the starting choice for a device without an override,
+and an event is recorded as pushed when at least one subscribed device wants
+it.
 
 Each list names what is off, so a kind the panel learns later is heard. A
 contour is named by its configuration directory, as it stands, and a contour
@@ -5020,6 +5021,31 @@ screen.** The open conversation marks that it is being watched — including
 connected machines' sessions under `<nodeId>~<name>` on the main panel — and
 the mark goes stale in under a minute, so a phone put down gets the next push.
 A tap on a push about a session opens that session.
+
+**Host services call the owner without a session or a model.** A user unit runs
+`aacpanel-exec alert --source <name> --level critical|warning [--link
+https://...] <text|->`, which posts to `POST /api/service-alerts` with a 10 s
+timeout and prints the recorded alert ID on stdout. Exit codes are part of the
+contract: `0` means the alert is stored and the push is queued, `1` is
+retryable (unreachable panel, 429, 5xx, missing database), and `2` is permanent
+(bad arguments, 400, 413). `POST /api/service-alerts` exists only on the local
+listener so host units reach it without browser login while unauthenticated
+network callers cannot. Each source is capped at 60 alerts per hour (`429`),
+text is capped at 1000 characters (control characters other than newlines are
+stripped; longer text is rejected rather than truncated), and links must be
+`https://` URLs with a host, no credentials, and at most 500 bytes. The row is
+committed before `push.Send` runs so a failed database write never sends a
+push, and acknowledged rows older than 30 days are pruned on insert while
+unacknowledged ones stay. A `service` push carries `link` separately from
+`url`, truncates its body on UTF-8 rune boundaries with `…` so the marshaled
+payload including the link fits `maxPayload` (the Alerts screen still holds the
+full text), and offers a `Quiet: <source>` button tied to `Prefs.Services`;
+muted alerts remain stored and counted in `open`/`unread`. In `sw.js`, tapping
+a notification with a string `https://` `link` calls `clients.openWindow`
+without touching an open panel window, leaving `screenOf` restricted to panel
+paths. External `link` values are never written to `peer_events` and are never
+accepted from a connected machine, so a peer panel cannot open arbitrary
+websites on the owner's phone.
 
 ---
 

@@ -53,6 +53,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "handoff" {
 		os.Exit(runHandoff(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "alert" {
+		os.Exit(runAlert(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "plugin" {
 		os.Exit(runPlugin(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -115,6 +118,10 @@ func main() {
 		"run the command of the observer kept in this directory, writing its log and how it ended there. "+
 			"Not a panel action: the executor starts it through systemd-run, in a unit of its own")
 	serveMCP := mcpFlags(flag.CommandLine)
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: aacpanel-exec [flags] | task | handoff | plugin | alert | hook | statusline | -heavy")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *checkClaude {
 		if err := executor.CheckClaude(os.Stdout); err != nil {

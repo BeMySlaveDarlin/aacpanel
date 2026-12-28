@@ -192,6 +192,7 @@ var instantActions = map[string]bool{
 	// and the button it stands in place of asks for the preparation again.
 	"session.prepare.cancel": true,
 	"alert.ack":              true,
+	"service-alert.ack":      true,
 	"session.send":           true,
 	"act.run":                true,
 	"act.stop":               true,
@@ -333,7 +334,7 @@ func TestInstantActionsStayHarmless(t *testing.T) {
 		t.Fatalf("%s not found", registryFile)
 	}
 
-	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(registry, -1)
+	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(registry, -1)
 	for _, m := range ids {
 		id := m[1]
 		block := after(registry, `"`+id+`":`)
@@ -375,7 +376,7 @@ func TestScreensImportOnlyPublicGateAPI(t *testing.T) {
 	}
 }
 
-var entailed = regexp.MustCompile(`entails:\s*"([a-z]+(?:\.[a-zA-Z]+)+)"`)
+var entailed = regexp.MustCompile(`entails:\s*"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)"`)
 
 // askedOffScreen are the actions no screen presses, by who asks for them
 // over the local listener instead, and the person meets them in the journal
@@ -489,8 +490,8 @@ func TestSessionKillNeedsSecondConfirm(t *testing.T) {
 
 func TestEveryActionButtonChecksHostKnowsIt(t *testing.T) {
 	files := srcFiles(t)
-	call := regexp.MustCompile(`run\("([a-z]+(?:\.[a-zA-Z]+)+)"`)
-	check := regexp.MustCompile(`knows\(exec, "([a-z]+(?:\.[a-zA-Z]+)+)"\)`)
+	call := regexp.MustCompile(`run\("([a-z][a-z-]*(?:\.[a-zA-Z]+)+)"`)
+	check := regexp.MustCompile(`knows\(exec, "([a-z][a-z-]*(?:\.[a-zA-Z]+)+)"\)`)
 
 	// A project pause, a host shutdown, a step of a request chain, and a chain
 	// or a preparation cancelled or a claim withdrawn by the person are
@@ -549,10 +550,10 @@ func TestEveryExecActionReachableFromUI(t *testing.T) {
 	}
 
 	// An escalation is named outright or by a function of the target.
-	escalate := regexp.MustCompile(`escalate:[^\n]*?"([a-z]+(?:\.[a-zA-Z]+)+)"`)
+	escalate := regexp.MustCompile(`escalate:[^\n]*?"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)"`)
 	viaEscalate := map[string]string{}
 	viaService := map[string]string{}
-	for _, m := range regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(actionsBlock(t, registry), -1) {
+	for _, m := range regexp.MustCompile(`(?m)^\s{4}"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(actionsBlock(t, registry), -1) {
 		own := after(registry, `"`+m[1]+`":`)
 		if next := escalate.FindStringSubmatch(own); next != nil && mentioned(m[1]) {
 			viaEscalate[next[1]] = m[1]
@@ -728,7 +729,7 @@ func TestJournalClaimOnlyForJournaledActions(t *testing.T) {
 		onHost[string(k)] = true
 	}
 
-	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(body, -1)
+	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(body, -1)
 	if len(ids) == 0 {
 		t.Fatal("not a single action found in the registry — the test guards the wrong place")
 	}
@@ -771,7 +772,7 @@ func TestFieldConflictActionsMatchFormsScreen(t *testing.T) {
 		t.Fatal("src/screens/profiles/forms.js not found")
 	}
 
-	titles := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":\s*\[`).FindAllStringSubmatch(forms, -1)
+	titles := regexp.MustCompile(`(?m)^\s{4}"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)":\s*\[`).FindAllStringSubmatch(forms, -1)
 	hasForm := map[string]bool{}
 	for _, m := range titles {
 		hasForm[m[1]] = true
@@ -798,7 +799,7 @@ func TestFieldConflictActionsMatchFormsScreen(t *testing.T) {
 		}
 	}
 
-	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(body, -1)
+	ids := regexp.MustCompile(`(?m)^\s{4}"([a-z][a-z-]*(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(body, -1)
 	for _, m := range ids {
 		id := m[1]
 		block := withoutComments(after(registry, `"`+id+`":`))
@@ -827,7 +828,7 @@ func TestJournalFlagMatchesOwnAddress(t *testing.T) {
 		t.Fatalf("%s not found", registryFile)
 	}
 
-	for _, m := range regexp.MustCompile(`(?m)^    "([a-z]+(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(src, -1) {
+	for _, m := range regexp.MustCompile(`(?m)^    "([a-z][a-z-]*(?:\.[a-zA-Z]+)+)":`).FindAllStringSubmatch(src, -1) {
 		name := m[1]
 		block := actionBlock(src, name)
 		ownAddress := regexp.MustCompile(`(?m)^\s+send:`).MatchString(block)

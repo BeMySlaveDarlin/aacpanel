@@ -75,6 +75,8 @@ type Message struct {
 	Act string
 	// Screen overrides the panel path opened on tap (for example, a plugin view).
 	Screen string
+	// Link is an external https:// URL opened on tap separately from the panel screen.
+	Link string
 	// Watch lists extra viewing keys checked alongside Session to suppress
 	// pushes on devices already looking at the target screen.
 	Watch []string
@@ -522,13 +524,43 @@ func payloadOf(m Message) ([]byte, error) {
 	if screen := m.screen(); screen != "" {
 		fields["url"] = screen
 	}
+	if m.Link != "" {
+		fields["link"] = m.Link
+	}
 	if q := quietOf(m.Kind, m.Source); q != nil {
 		fields["quiet"] = q
 	}
 	if m.Plugin != nil {
 		fields["plugin"] = m.Plugin
 	}
-	return json.Marshal(fields)
+	raw, err := json.Marshal(fields)
+	if err != nil || len(raw) <= maxPayload {
+		return raw, err
+	}
+	// Truncate on the marshaled payload rather than raw string length because
+	// multi-byte UTF-8 and JSON escapes (such as & in links) both count against
+	// the Web Push record limit.
+	runes := []rune(m.Body)
+	lo, hi := 0, len(runes)
+	var best []byte
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		fields["body"] = string(runes[:mid]) + "…"
+		cand, merr := json.Marshal(fields)
+		if merr != nil {
+			return nil, merr
+		}
+		if len(cand) <= maxPayload {
+			best = cand
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if best != nil {
+		return best, nil
+	}
+	return raw, nil
 }
 
 func (s *Sender) deliverTo(ctx context.Context, sub Subscription, m Message, payload []byte) {

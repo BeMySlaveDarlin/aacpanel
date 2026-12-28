@@ -76,6 +76,31 @@ func TestTapOnAPushOpensItsScreen(t *testing.T) {
 			opened: "/app",
 			why:    "only a path of the panel is followed",
 		},
+		{
+			world:  tapWorld{Name: "an https link with the panel open", Link: "https://status.example/jobs/1", Window: true, Navigate: true},
+			opened: "https://status.example/jobs/1",
+			why:    "an external https link opens separately without focusing or navigating the panel window",
+		},
+		{
+			world:  tapWorld{Name: "an https link with the panel closed", Link: "https://status.example/jobs/2"},
+			opened: "https://status.example/jobs/2",
+			why:    "an external https link opens directly",
+		},
+		{
+			world:   tapWorld{Name: "an http link is refused", Link: "http://status.example/jobs/3", Window: true, Navigate: true},
+			focused: true,
+			why:     "only https links may open outside the panel",
+		},
+		{
+			world:  tapWorld{Name: "a javascript link is refused", Link: "javascript:alert(1)"},
+			opened: "/app",
+			why:    "script links must never open",
+		},
+		{
+			world:  tapWorld{Name: "a non-string link is refused", Link: 123},
+			opened: "/app",
+			why:    "non-string links must be ignored",
+		},
 	}
 
 	worlds := make([]tapWorld, 0, len(cases))
@@ -129,6 +154,7 @@ func TestPageOpensTheSessionTheAddressNames(t *testing.T) {
 type tapWorld struct {
 	Name     string `json:"name"`
 	URL      string `json:"url"`
+	Link     any    `json:"link,omitempty"`
 	Window   bool   `json:"window"`
 	Navigate bool   `json:"navigate"`
 	Refuse   bool   `json:"refuse"`
@@ -203,6 +229,7 @@ for (const w of worlds) {
     if (notifications !== 0 || closed.join() !== "question:old,question:old") throw new Error("a close displayed news or failed to close every matching notification");
     const payload = { title: "Question · warden", body: "Which way?", tag: "ask:u-1:1", severity: "critical", closes: ["question:older", "question:oldest"] };
     if (w.url) payload.url = w.url;
+    if (Object.hasOwn(w, "link")) payload.link = w.link;
     for (const fn of handlers.push || []) {
         fn({ data: { json: () => payload, text: () => JSON.stringify(payload) }, waitUntil: (p) => waits.push(p) });
     }

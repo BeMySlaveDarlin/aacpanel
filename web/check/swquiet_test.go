@@ -39,6 +39,7 @@ async function run(answer, action) {
     };
     boot(self, { open: async () => ({}), keys: async () => [], delete: async () => true }, fetch);
     const payload = { title: "Stack down · shop", body: "b", tag: "stack:shop", severity: "critical",
+                      link: "https://status.example/jobs/1",
                       quiet: { what: "stacks", key: "shop", label: "Quiet: shop" } };
     for (const fn of handlers.push) fn({ data: { json: () => payload, text: () => "" }, waitUntil: (p) => waits.push(p) });
     await Promise.all(waits);
@@ -73,8 +74,8 @@ process.stdout.write(JSON.stringify(out));
 	if len(got.Ok.Actions) != 1 || got.Ok.Actions[0].Action != "quiet" || got.Ok.Actions[0].Title != "Quiet: shop" {
 		t.Errorf("the push carries %+v, want one button Quiet: shop", got.Ok.Actions)
 	}
-	if len(got.Ok.Asked) != 1 {
-		t.Fatalf("the button asked %+v", got.Ok.Asked)
+	if len(got.Ok.Asked) != 1 || got.Ok.Opened != "" {
+		t.Fatalf("the button asked %+v and opened %q", got.Ok.Asked, got.Ok.Opened)
 	}
 	a := got.Ok.Asked[0]
 	if a.URL != "https://panel.example/api/push/quiet" || a.Method != "POST" || a.Credentials != "same-origin" ||

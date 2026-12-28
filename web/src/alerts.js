@@ -12,24 +12,25 @@ export const OUTCOME = {
 };
 
 export function useAlerts() {
-    const [state, setState] = useState({ kind: "loading", alerts: [] });
+    const [state, setState] = useState({ kind: "loading", alerts: [], services: [] });
     const [older, setOlder] = useState([]);
 
     const load = useCallback(async (reset = false) => {
         try {
             const response = await fetch("/api/alerts?limit=50", { credentials: "same-origin" });
             if (response.status === 503 || response.status === 500) {
-                setState({ kind: "unavailable", alerts: [], error: "alerts are unavailable: the database is not answering" });
+                setState({ kind: "unavailable", alerts: [], services: [], error: "alerts are unavailable: the database is not answering" });
                 return;
             }
             if (!response.ok) {
-                setState({ kind: "failed", alerts: [], error: `the server answered ${response.status}` });
+                setState({ kind: "failed", alerts: [], services: [], error: `the server answered ${response.status}` });
                 return;
             }
             const body = await response.json();
             setState({
                 kind: "ready",
                 alerts: body.alerts || [],
+                services: body.services || [],
                 open: count(body.open),
                 unread: count(body.unread),
             });
@@ -37,7 +38,7 @@ export function useAlerts() {
             // reload must restart paging so the old cursor does not skip it.
             if (reset) setOlder([]);
         } catch (err) {
-            setState({ kind: "failed", alerts: [], error: "the network is unavailable" });
+            setState({ kind: "failed", alerts: [], services: [], error: "the network is unavailable" });
         }
     }, []);
 
@@ -116,5 +117,7 @@ export function unread(alerts) {
 // screen count the page it holds — a page misses an alert buried under fresher
 // events.
 export function openCount(state) {
-    return typeof state.unread === "number" ? state.unread : unread(state.alerts).length;
+    return typeof state.unread === "number"
+        ? state.unread
+        : unread(state.alerts).length + (state.services || []).filter((s) => !s.ackedAt).length;
 }

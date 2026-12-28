@@ -154,6 +154,7 @@ func TestPeerNodesCRUDAndConflictsPG(t *testing.T) {
 		Sessions: []string{prefix + "contour:1", otherPrefix + "contour:1", "contour:1"},
 		Limits:   []string{prefix + "contour:1", "contour:1"},
 		Stacks:   []string{prefix + "shop", "shop"},
+		Services: []string{prefix + "nightly-backup", "nightly-backup"},
 	})
 	if err := s.SavePushPrefs(ctx, seed); err != nil {
 		t.Fatal(err)
@@ -186,7 +187,8 @@ func TestPeerNodesCRUDAndConflictsPG(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got.Sessions, []string{otherPrefix + "contour:1", "contour:1"}) ||
 			!reflect.DeepEqual(got.Limits, []string{"contour:1"}) ||
-			!reflect.DeepEqual(got.Stacks, []string{"shop"}) {
+			!reflect.DeepEqual(got.Stacks, []string{"shop"}) ||
+			!reflect.DeepEqual(got.Services, []string{"nightly-backup"}) {
 			t.Errorf("%s prefs after delete = %+v", label, got)
 		}
 	}

@@ -25,8 +25,62 @@ export function Alerts({ alerts, onAction, onBack }) {
         <//>
 
         <${Door} onOpen=${() => setTuning(true)} />
+        <${Services} state=${alerts} onAction=${onAction} />
         <${Engine} state=${alerts} onAction=${onAction} />
         <${Degradations} />
+    `;
+}
+
+function linkHost(link) {
+    if (typeof link !== "string" || !link.startsWith("https://")) return "";
+    try {
+        const parsed = new URL(link);
+        return parsed.protocol === "https:" ? parsed.hostname : "";
+    } catch {
+        return "";
+    }
+}
+
+function Services({ state, onAction }) {
+    const run = useAction();
+    const list = state.kind === "ready" ? (state.services || []) : [];
+    if (list.length === 0) return null;
+
+    return html`
+        <div class="grouphead">from services</div>
+        ${list.map((item) => {
+            const host = linkHost(item.link);
+            return html`
+                <section
+                    class="alert ${SEVERITY[item.level] || ""} ${item.ackedAt ? "acked" : ""}"
+                    key=${`service-${item.id}`}
+                >
+                    <div>
+                        <div class="t">${item.source}</div>
+                        <div class="d pre">${item.body}</div>
+                        <div class="when">${ago(new Date(item.at * 1000).toISOString())}</div>
+                        <div class="act">
+                            ${host && html`
+                                <a class="btn primary" href=${item.link} target="_blank" rel="noopener noreferrer">Open ${host}</a>
+                            `}
+                            ${!item.ackedAt && html`
+                                <button
+                                    class="btn"
+                                    type="button"
+                                    onClick=${async () => {
+                                        const result = await run("service-alert.ack", item.id, {});
+                                        if (result.ok && onAction) onAction();
+                                    }}
+                                >Got it</button>
+                            `}
+                            ${item.ackedAt && html`
+                                <span class="acked-mark">seen ${ago(new Date(item.ackedAt * 1000).toISOString())}</span>
+                            `}
+                        </div>
+                    </div>
+                </section>
+            `;
+        })}
     `;
 }
 

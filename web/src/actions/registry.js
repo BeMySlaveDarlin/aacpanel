@@ -1110,6 +1110,12 @@ export const ACTIONS = {
         journaled: false,
         send: { verb: "POST", path: (target) => `/api/alerts/${target}/ack` },
     },
+    "service-alert.ack": {
+        instant: true,
+        done: () => "Marked as seen",
+        journaled: false,
+        send: { verb: "POST", path: (target) => `/api/service-alerts/${target}/ack` },
+    },
     "device.rename": {
         title: (target) => `Rename "${target}"?`,
         effect: "The name is visible only in this list — it has no effect on access.",

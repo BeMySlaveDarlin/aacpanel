@@ -800,6 +800,7 @@ func TestPeerRoutesClassified(t *testing.T) {
 		"GET /api/shutdown": true, "GET /api/procs": true,
 		"GET /api/history": true, "GET /api/history/top": true, "GET /api/history/sessions": true, "GET /api/history/net": true,
 		"GET /api/alerts": true, "POST /api/alerts/{id}/ack": true,
+		"POST /api/service-alerts": true, "POST /api/service-alerts/{id}/ack": true,
 		"GET /api/repo/refs": true, "GET /api/repo/changes": true, "GET /api/repo/tree": true, "GET /api/repo/find": true,
 		"GET /api/repo/file": true, "GET /api/repo/diff": true, "GET /api/repo/commit": true, "GET /api/repo/blame": true,
 		"GET /api/reviews": true, "POST /api/reviews": true, "GET /api/reviews/{id}": true, "PUT /api/reviews/{id}": true,

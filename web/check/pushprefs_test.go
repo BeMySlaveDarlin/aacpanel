@@ -66,15 +66,35 @@ type prefsShot struct {
 	StackPicked      []string `json:"stackPicked"`
 	StackChipsPicked []string `json:"stackChipsPicked"`
 
-	LimitOff           []string `json:"limitOff"`
-	LimitChips         []string `json:"limitChips"`
-	LimitKind          []string `json:"limitKind"`
-	CodexKind          []string `json:"codexKind"`
-	AgyKind            []string `json:"agyKind"`
-	ReleaseKind        []string `json:"releaseKind"`
-	RebootKind         []string `json:"rebootKind"`
-	AccountKind        []string `json:"accountKind"`
-	NodeKind           []string `json:"nodeKind"`
+	LimitOff                 []string `json:"limitOff"`
+	LimitChips               []string `json:"limitChips"`
+	LimitKind                []string `json:"limitKind"`
+	CodexKind                []string `json:"codexKind"`
+	AgyKind                  []string `json:"agyKind"`
+	ReleaseKind              []string `json:"releaseKind"`
+	RebootKind               []string `json:"rebootKind"`
+	AccountKind              []string `json:"accountKind"`
+	NodeKind                 []string `json:"nodeKind"`
+	ServiceKind              []string `json:"serviceKind"`
+	ServiceKindBack          []string `json:"serviceKindBack"`
+	ServiceIdleOn            string   `json:"serviceIdleOn"`
+	ServiceChipRemoved       []string `json:"serviceChipRemoved"`
+	RemoteServiceChipRemoved []string `json:"remoteServiceChipRemoved"`
+	ServiceGroupGone         bool     `json:"serviceGroupGone"`
+	Services                 struct {
+		Heads          []string `json:"heads"`
+		Source         string   `json:"source"`
+		Body           string   `json:"body"`
+		LinkText       string   `json:"linkText"`
+		LinkHref       string   `json:"linkHref"`
+		LinkTarget     string   `json:"linkTarget"`
+		LinkRel        string   `json:"linkRel"`
+		SecondAcked    bool     `json:"secondAcked"`
+		SecondHasSeen  bool     `json:"secondHasSeen"`
+		SecondHasGotIt bool     `json:"secondHasGotIt"`
+		AckedIDs       []int    `json:"ackedIds"`
+		FirstAcked     bool     `json:"firstAckedAfter"`
+	} `json:"services"`
 	RemoteSessionChips []string `json:"remoteSessionChips"`
 	RemoteLimitChips   []string `json:"remoteLimitChips"`
 	RemoteSessionOff   []string `json:"remoteSessionOff"`
@@ -199,6 +219,7 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		{Title: "The home of an account drifted apart", Sub: "what came back into shared, and a copy kept aside", Role: "switch", On: "true"},
 		{Title: "Plugin events", Sub: "each event is also chosen in the plugin's settings", Role: "switch", On: "true"},
 		{Title: "Machine out of reach", Sub: "unreachable for 3 min, revoked key, and back", Role: "switch", On: "true"},
+		{Title: "A service of the host calls", Role: "switch", On: "true"},
 		{Title: "The panel went blind", Sub: "otherwise a failure passes in silence", Role: "switch", On: "true", Disabled: true, Lock: "always"},
 	}
 	if !got.ClaimKind || !got.ClaimBack {
@@ -223,13 +244,14 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 		"sessions": "personal|work|acme (off)|infra (off)",
 		"stacks":   "acme-dev (off)|acme-top (off)|shop (off)",
 		"limits":   "personal|work|acme",
+		"services": "nightly-backup (off)|2~nightly-backup (off)",
 	}
 	for what, w := range chips {
 		if strings.Join(got.Chips[what], "|") != w {
 			t.Errorf("the chips of %s read %v, meant %s", what, got.Chips[what], w)
 		}
 	}
-	if strings.Join(got.Idle, "") != "000" || strings.Join(got.IdleAfter, "") != "001" {
+	if strings.Join(got.Idle, "") != "0000" || strings.Join(got.IdleAfter, "") != "0011" {
 		t.Errorf("chips stand quiet %v, then %v — they go quiet only when the kinds they choose for are off", got.Idle, got.IdleAfter)
 	}
 
@@ -292,6 +314,26 @@ func checkPushChoice(t *testing.T, got prefsShot) {
 	}
 	if !slices.Contains(got.NodeKind, "node") {
 		t.Errorf("turning unreachable machines off sent off %v", got.NodeKind)
+	}
+	if !slices.Contains(got.ServiceKind, "service") || got.ServiceIdleOn != "1" || slices.Contains(got.ServiceKindBack, "service") {
+		t.Errorf("service switch wrong: off=%v idle=%q back=%v", got.ServiceKind, got.ServiceIdleOn, got.ServiceKindBack)
+	}
+	if !slices.Equal(got.ServiceChipRemoved, []string{"2~nightly-backup"}) || len(got.RemoteServiceChipRemoved) != 0 || !got.ServiceGroupGone {
+		t.Errorf("service chip removal wrong: first=%v second=%v gone=%v", got.ServiceChipRemoved, got.RemoteServiceChipRemoved, got.ServiceGroupGone)
+	}
+	if !strings.Contains(strings.Join(got.Alerts.Heads, "|"), "notifications|alerts|degradations") {
+		t.Errorf("empty services group was shown: %v", got.Alerts.Heads)
+	}
+	sv := got.Services
+	if strings.Join(sv.Heads, "|") != "notifications|from services|alerts|degradations" {
+		t.Errorf("alerts group heads = %v, want from services above alerts", sv.Heads)
+	}
+	if sv.Source != "nightly-backup" || sv.Body != "Snapshot failed.\nCheck disk space on archive volume." ||
+		sv.LinkText != "Open status.example" || sv.LinkHref != "https://status.example/jobs/101" ||
+		sv.LinkTarget != "_blank" || sv.LinkRel != "noopener noreferrer" ||
+		!sv.SecondAcked || !sv.SecondHasSeen || sv.SecondHasGotIt ||
+		!slices.Equal(sv.AckedIDs, []int{101}) || !sv.FirstAcked {
+		t.Errorf("service alerts UI mismatch: %+v", sv)
 	}
 	if !slices.Contains(got.RemoteSessionChips, "mini · personal") || !slices.Contains(got.RemoteLimitChips, "mini · personal") {
 		t.Errorf("remote contour chip missing: sessions=%v limits=%v", got.RemoteSessionChips, got.RemoteLimitChips)

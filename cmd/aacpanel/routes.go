@@ -84,6 +84,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/history/net", g.page(s.apiHistoryNet))
 	mux.Handle("GET /api/alerts", g.page(s.apiAlerts))
 	mux.Handle("POST /api/alerts/{id}/ack", g.page(s.apiAlertAck))
+	mux.Handle("POST /api/service-alerts/{id}/ack", g.page(s.apiServiceAlertAck))
 	mux.Handle("GET /api/chat", g.page(s.apiChat))
 	mux.Handle("GET /api/chat/stream", g.stream(s.apiChatStream))
 	mux.Handle("GET /api/chat/search", g.page(s.apiChatSearch))
@@ -177,6 +178,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("POST /api/tasks/summary/{id}/voiced", g.page(s.apiTaskSummaryAllVoiced))
 	mux.Handle("GET /api/projects/{id}/tasks/{number}", g.page(s.apiTask))
 	if g.local {
+		mux.HandleFunc("POST /api/service-alerts", s.apiServiceAlertCreate)
 		mux.HandleFunc("POST /api/tasks/import", s.apiTaskImport)
 		mux.HandleFunc("POST /api/tasks/registry", s.apiTaskRegistry)
 		mux.HandleFunc("POST /api/tasks/writer", s.apiTaskWriter)

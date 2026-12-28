@@ -72,6 +72,8 @@
 
 .alert .act { display: flex; align-items: center; gap: .4rem; margin-top: .5rem; }
 .alert .act > .btn { flex: 1; }
+.alert .act > a.btn { text-decoration: none; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alert .d.pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .alert .acked-mark { font-size: var(--t-xs); color: var(--ink-faint); }
 .crow.probe { padding-left: .85rem; }
 

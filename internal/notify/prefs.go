@@ -30,6 +30,7 @@ const (
 	KindBlind     = "blind"
 	KindPlugin    = "plugin"
 	KindNode      = "node"
+	KindService   = "service"
 	// KindBack is not a kind of event but the recovery of a container or a
 	// stack: the person turns it off apart from the fall.
 	KindBack = "back"
@@ -58,6 +59,7 @@ var keyKinds = []struct{ prefix, kind string }{
 	{"blind:", KindBlind},
 	{"plugin:", KindPlugin},
 	{"node:", KindNode},
+	{"service:", KindService},
 }
 
 // KindOf returns the kind read off an event key, or empty for panel-local words.
@@ -69,7 +71,7 @@ func ValidKind(kind string) bool {
 	case KindCall, KindRequest, KindClaim, KindAsk, KindWait, KindBrief,
 		KindDone, KindGone, KindStack, KindContainer, KindRule, KindProbe,
 		KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount,
-		KindBlind, KindPlugin, KindNode:
+		KindBlind, KindPlugin, KindNode, KindService:
 		return true
 	}
 	return false
@@ -90,7 +92,7 @@ func kindOf(key string) string {
 // fetch the person and a blind panel is a failure that would pass in silence:
 // neither is on the list, so neither is ever held back.
 var kindsOff = []string{KindClaim, KindAsk, KindWait, KindBrief, KindDone, KindGone, KindStack, KindContainer,
-	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount, KindPlugin, KindNode}
+	KindBack, KindProbe, KindLimit, KindCodex, KindAgy, KindRelease, KindReboot, KindAccount, KindPlugin, KindNode, KindService}
 
 // KindsOff returns every notification kind that can be muted in Prefs.Off.
 func KindsOff() []string { return slices.Clone(kindsOff) }
@@ -104,9 +106,10 @@ type Source struct {
 	// the push is silenced only when all of them are muted.
 	Contours []string `json:"contours,omitempty"`
 	// Place is the directory of a session.
-	Place string `json:"place,omitempty"`
-	Stack string `json:"stack,omitempty"`
-	Rule  int64  `json:"rule,omitempty"`
+	Place   string `json:"place,omitempty"`
+	Stack   string `json:"stack,omitempty"`
+	Service string `json:"service,omitempty"`
+	Rule    int64  `json:"rule,omitempty"`
 	// Name is what the source is called on a button that quiets it.
 	Name string `json:"name,omitempty"`
 }
@@ -126,6 +129,8 @@ type Prefs struct {
 	Sessions []string `json:"sessions"`
 	// Stacks are the stacks whose falls and recoveries do not push.
 	Stacks []string `json:"stacks"`
+	// Services are the host service sources whose alerts do not push.
+	Services []string `json:"services"`
 	// Limits are the contours whose limits do not push.
 	Limits []string `json:"limits"`
 	// Plugins overrides per-event push choices for plugin instances on this
@@ -186,6 +191,7 @@ func (p Prefs) Clean() Prefs {
 		Rules:          rules,
 		Sessions:       words(p.Sessions, all),
 		Stacks:         words(p.Stacks, all),
+		Services:       words(p.Services, all),
 		Limits:         words(p.Limits, all),
 		Plugins:        plugins,
 	}
@@ -208,6 +214,8 @@ func (p Prefs) Allows(m Message) bool {
 		return !p.sessionOff(m.Source)
 	case KindStack, KindContainer:
 		return m.Source.Stack == "" || !slices.Contains(p.Stacks, m.Source.Stack)
+	case KindService:
+		return m.Source.Service == "" || !slices.Contains(p.Services, m.Source.Service)
 	case KindRule:
 		return m.Source.Rule == 0 || !slices.Contains(p.Rules, m.Source.Rule)
 	case KindLimit:
@@ -292,6 +300,11 @@ func quietOf(kind string, s Source) *Quiet {
 		return &Quiet{What: "off", Key: KindPlugin, Label: "Quiet: plugins"}
 	case KindNode:
 		return &Quiet{What: "off", Key: KindNode, Label: "Quiet: unreachable machines"}
+	case KindService:
+		if s.Service == "" {
+			return nil
+		}
+		return &Quiet{What: "services", Key: s.Service, Label: "Quiet: " + orKey(name, s.Service)}
 	case KindLimit:
 		if s.Contour == "" {
 			return nil
@@ -322,6 +335,7 @@ func (p Prefs) DropPrefix(prefix string) (Prefs, bool) {
 	p.Sessions = filter(p.Sessions)
 	p.Limits = filter(p.Limits)
 	p.Stacks = filter(p.Stacks)
+	p.Services = filter(p.Services)
 	if !changed {
 		return p, false
 	}
@@ -347,6 +361,8 @@ func (p Prefs) Mute(q Quiet) (Prefs, bool) {
 		p.Sessions = append(p.Sessions, key)
 	case "stacks":
 		p.Stacks = append(p.Stacks, key)
+	case "services":
+		p.Services = append(p.Services, key)
 	case "limits":
 		p.Limits = append(p.Limits, key)
 	case "rules":

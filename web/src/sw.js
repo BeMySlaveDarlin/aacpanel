@@ -151,7 +151,7 @@ self.addEventListener("push", (event) => {
             icon: ICON,
             badge: BADGE,
             actions: button ? [{ action: "quiet", title: button.label }] : [],
-            data: { severity: payload.severity, ts: payload.ts, url: screenOf(payload), quiet: button },
+            data: { severity: payload.severity, ts: payload.ts, url: screenOf(payload), link: linkOf(payload), quiet: button },
         });
     })());
 });
@@ -169,6 +169,13 @@ function screenOf(payload) {
     return url;
 }
 
+// linkOf accepts only an external https:// URL; panel paths stay in screenOf.
+function linkOf(payload) {
+    const link = payload && payload.link;
+    if (typeof link !== "string" || !link.startsWith("https://")) return "";
+    return link;
+}
+
 // The browser rotates the push subscription when the worker is replaced, and a
 // new worker travels with every release. Without this handler the server keeps
 // sending to the old endpoint, the push service answers that it is gone, and the
@@ -183,6 +190,13 @@ self.addEventListener("notificationclick", (event) => {
     const data = event.notification.data || {};
     if (event.action === "quiet" && data.quiet) {
         event.waitUntil(quiet(data.quiet, ICON, BADGE));
+        return;
+    }
+    const link = typeof data.link === "string" && data.link.startsWith("https://") ? data.link : "";
+    if (link) {
+        hold(event, async () => {
+            await self.clients.openWindow(link);
+        });
         return;
     }
     const url = data.url || "";

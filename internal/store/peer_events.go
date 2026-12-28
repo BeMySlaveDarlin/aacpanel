@@ -18,6 +18,7 @@ type PeerEventSource struct {
 	Contour  string   `json:"contour,omitempty"`
 	Contours []string `json:"contours,omitempty"`
 	Stack    string   `json:"stack,omitempty"`
+	Service  string   `json:"service,omitempty"`
 	Name     string   `json:"name,omitempty"`
 }
 

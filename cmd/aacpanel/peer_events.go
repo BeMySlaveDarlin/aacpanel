@@ -235,7 +235,7 @@ func (s *Server) sanitizePeerEvent(ctx context.Context, m notify.Message) (store
 	}
 
 	var src *store.PeerEventSource
-	if m.Source.Contour != "" || len(m.Source.Contours) > 0 || m.Source.Stack != "" || m.Source.Name != "" {
+	if m.Source.Contour != "" || len(m.Source.Contours) > 0 || m.Source.Stack != "" || m.Source.Service != "" || m.Source.Name != "" {
 		var profiles []store.Profile
 		if m.Source.Contour != "" || len(m.Source.Contours) > 0 {
 			if list, err := s.db.Profiles(ctx); err == nil {
@@ -253,6 +253,9 @@ func (s *Server) sanitizePeerEvent(ctx context.Context, m notify.Message) (store
 		if m.Source.Stack != "" && !hasPathOrControl(m.Source.Stack) {
 			out.Stack = m.Source.Stack
 		}
+		if m.Source.Service != "" && !hasPathOrControl(m.Source.Service) {
+			out.Service = m.Source.Service
+		}
 		switch kind {
 		case notify.KindDone, notify.KindGone:
 			if cName != "" && !hasPathOrControl(cName) {
@@ -265,7 +268,7 @@ func (s *Server) sanitizePeerEvent(ctx context.Context, m notify.Message) (store
 				out.Name = cName
 			}
 		}
-		if out.Contour != "" || len(out.Contours) > 0 || out.Stack != "" || out.Name != "" {
+		if out.Contour != "" || len(out.Contours) > 0 || out.Stack != "" || out.Service != "" || out.Name != "" {
 			src = &out
 		}
 	}
@@ -548,10 +551,16 @@ func translatePeerEvent(nodeID int64, nodeName string, ev peerEventItem) (notify
 		if validPeerSourceKey(ev.Source.Stack, peerEventStackMax) {
 			src.Stack = pfx + ev.Source.Stack
 		}
-		if src.Contour != "" || src.Stack != "" {
+		if validPeerSourceKey(ev.Source.Service, peerEventKeyMax) {
+			src.Service = pfx + ev.Source.Service
+		}
+		if src.Contour != "" || src.Stack != "" || src.Service != "" {
 			name := cleanText(ev.Source.Name, peerEventNameMax, false)
 			if name == "" && ev.Source.Stack != "" && src.Stack != "" {
 				name = ev.Source.Stack
+			}
+			if name == "" && ev.Source.Service != "" && src.Service != "" {
+				name = ev.Source.Service
 			}
 			if name != "" {
 				src.Name = label + " · " + name

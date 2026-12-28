@@ -33,7 +33,7 @@ the project.
 | **Repository** | the code of a project, read from the conversation that writes it: the run of what the branch changed, the tree of the working tree, `Files` and `Changes` views (the diff tells committed and uncommitted layers apart), who wrote each line and in which conversation, and notes on lines handed to the session |
 | **Briefs** | long pieces a session publishes with questions in them, read and answered at whatever length it takes; decisions and notes go back to the session as a message, and so does word that you dismissed one |
 | **Usage** | Claude, Codex and Gemini (`agy`) transcripts broken down: what went out over a day, by model, by tool, by account (including who ate each window), by project and session; the 5-hour and weekly limits of Claude, Codex and Gemini accounts |
-| **Alerts** | 15 rule sources with thresholds and degradations against a container's own norm, acknowledged from the screen; 22 Web Push (VAPID) kinds chosen by kind and source, with a button in the push that quiets its source |
+| **Alerts** | 15 rule sources with thresholds and degradations against a container's own norm, acknowledged from the screen; 23 Web Push (VAPID) kinds chosen by kind and source, with a button in the push that quiets its source |
 | **Journal** | everything the panel did on the host: who, when, from which device, how it ended |
 
 The panel's own container is not shut down from here, and a push about a

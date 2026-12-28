@@ -174,7 +174,7 @@ func TestTheChoiceOfPushesIsKeptAndTheButtonOfAPushQuietsItsSourcePG(t *testing.
 	if err := json.Unmarshal(raw, &saved); err != nil {
 		t.Fatal(err)
 	}
-	want := notify.Prefs{Off: []string{"done"}, Rules: []int64{14}, Sessions: []string{}, Stacks: []string{"shop"}, Limits: []string{}}
+	want := notify.Prefs{Off: []string{"done"}, Rules: []int64{14}, Sessions: []string{}, Stacks: []string{"shop"}, Services: []string{}, Limits: []string{}}
 	if !reflect.DeepEqual(saved, want) {
 		t.Errorf("the choice was stored as %+v, want %+v", saved, want)
 	}

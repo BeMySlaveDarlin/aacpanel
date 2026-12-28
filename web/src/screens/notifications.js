@@ -105,6 +105,7 @@ function whole(prefs) {
         rules: p.rules || [],
         sessions: p.sessions || [],
         stacks: p.stacks || [],
+        services: p.services || [],
         limits: p.limits || [],
     };
 }
@@ -354,6 +355,16 @@ function Choice({ prefs, sources, change }) {
                         <${Kind} title="Plugin events" sub="each event is also chosen in the plugin's settings" on=${heard("plugin")} onFlip=${kind("plugin")} />
                         <${Kind} title="Machine out of reach" sub="unreachable for 3 min, revoked key, and back"
                                  on=${heard("node")} onFlip=${kind("node")} />
+                        <${Kind} title="A service of the host calls" on=${heard("service")} onFlip=${kind("service")} />
+                        ${prefs.services.length > 0 && html`
+                            <${From}
+                                word="not from"
+                                what="services"
+                                idle=${!heard("service")}
+                                chips=${prefs.services.map((s) => ({ key: s, name: remoteChipLabel(s), on: false }))}
+                                onFlip=${listed("services")}
+                            />
+                        `}
                         <${Always} title="The panel went blind" sub="otherwise a failure passes in silence" />
                     </section>
                 </div>

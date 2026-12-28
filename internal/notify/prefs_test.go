@@ -1,6 +1,8 @@
 package notify
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -24,7 +26,7 @@ func TestTheKindOfAPushIsReadOffItsKey(t *testing.T) {
 		"done:4d89:1": KindDone, "gone:4d89": KindGone, "stack:shop": KindStack, "container:shop-php": KindContainer,
 		"health:shop-php": KindContainer, "alert:152": KindRule, "probe:3": KindProbe,
 		"limit:5h:globex:1790": KindLimit, "codex:personal:0.163.0": KindCodex, "blind:agent": KindBlind,
-		"release:v1.3.0": KindRelease, "plugin:gh_acme:1": KindPlugin, "node:2": KindNode, "test": "", "push:1": "",
+		"release:v1.3.0": KindRelease, "plugin:gh_acme:1": KindPlugin, "node:2": KindNode, "service:42": KindService, "test": "", "push:1": "",
 	} {
 		if got := kindOf(key); got != want {
 			t.Errorf("%q is a %q push, want %q", key, got, want)
@@ -111,8 +113,8 @@ func TestStacksRulesAndLimitsAreHeldBackByName(t *testing.T) {
 func TestAButtonOfAPushTurnsItsSourceOff(t *testing.T) {
 	p := Prefs{}
 	for _, q := range []Quiet{
-		{What: "stacks", Key: "shop"}, {What: "stacks", Key: "shop"}, {What: "sessions", Key: "/opt/p"},
-		{What: "rules", Key: "14"}, {What: "limits", Key: acme}, {What: "off", Key: KindProbe},
+		{What: "stacks", Key: "shop"}, {What: "stacks", Key: "shop"}, {What: "services", Key: "nightly-backup"},
+		{What: "sessions", Key: "/opt/p"}, {What: "rules", Key: "14"}, {What: "limits", Key: acme}, {What: "off", Key: KindProbe},
 	} {
 		var ok bool
 		if p, ok = p.Mute(q); !ok {
@@ -120,7 +122,7 @@ func TestAButtonOfAPushTurnsItsSourceOff(t *testing.T) {
 		}
 	}
 	want := Prefs{Off: []string{KindProbe}, Rules: []int64{14}, Sessions: []string{"/opt/p"},
-		Stacks: []string{"shop"}, Limits: []string{acme}}
+		Stacks: []string{"shop"}, Services: []string{"nightly-backup"}, Limits: []string{acme}}
 	if !reflect.DeepEqual(p, want) {
 		t.Errorf("the choice is %+v, want %+v", p, want)
 	}
@@ -142,6 +144,7 @@ func TestAPushCarriesTheButtonThatQuietsItsSource(t *testing.T) {
 	}{
 		{"done:a:1", Source{Place: "/opt/p/harness", Name: "harness"}, &Quiet{What: "sessions", Key: "/opt/p/harness", Label: "Quiet: harness"}},
 		{"stack:shop", Source{Stack: "shop"}, &Quiet{What: "stacks", Key: "shop", Label: "Quiet: shop"}},
+		{"service:42", Source{Service: "nightly-backup"}, &Quiet{What: "services", Key: "nightly-backup", Label: "Quiet: nightly-backup"}},
 		{"alert:9", Source{Rule: 14}, &Quiet{What: "rules", Key: "14", Label: "Quiet this rule"}},
 		{"limit:5h:x:1", Source{Contour: acme, Name: "acme"}, &Quiet{What: "limits", Key: acme, Label: "Quiet: acme"}},
 		{"ask:a:1", Source{Place: "/opt/p"}, nil},
@@ -350,6 +353,7 @@ func TestNodeKindAndRemoteQuietAndDropPrefix(t *testing.T) {
 		Sessions: []string{"2~contour:1", "3~contour:1", "contour:1", "/srv/proj"},
 		Limits:   []string{"2~contour:1", "contour:1"},
 		Stacks:   []string{"2~shop", "shop"},
+		Services: []string{"2~nightly-backup", "nightly-backup"},
 	}
 	cleaned, changed := p.DropPrefix("2~")
 	if !changed {
@@ -361,11 +365,99 @@ func TestNodeKindAndRemoteQuietAndDropPrefix(t *testing.T) {
 		Sessions: []string{"/srv/proj", "3~contour:1", "contour:1"},
 		Limits:   []string{"contour:1"},
 		Stacks:   []string{"shop"},
+		Services: []string{"nightly-backup"},
 	}
 	if !reflect.DeepEqual(cleaned, want) {
 		t.Fatalf("DropPrefix = %+v, want %+v", cleaned, want)
 	}
 	if _, changed := cleaned.DropPrefix("2~"); changed {
 		t.Fatal("second DropPrefix reported change")
+	}
+}
+
+func TestServiceKindAndPayloadTruncationWithLink(t *testing.T) {
+	if !ValidKind(KindService) {
+		t.Fatal("ValidKind rejected KindService")
+	}
+	m := Message{
+		Title:    "Critical · nightly-backup",
+		Body:     "backup failed",
+		Tag:      "service:7",
+		Severity: Critical,
+		Kind:     KindService,
+		Source:   Source{Service: "nightly-backup", Name: "nightly-backup"},
+		Link:     "https://status.example/jobs/7?a=1&b=2",
+	}
+	if !(Prefs{}).Allows(m) {
+		t.Fatal("default prefs silenced service alert")
+	}
+	if (Prefs{Off: []string{KindService}}).Clean().Allows(m) {
+		t.Fatal("muting KindService did not silence service alert")
+	}
+	if (Prefs{Services: []string{"nightly-backup"}}).Clean().Allows(m) {
+		t.Fatal("muting nightly-backup did not silence it")
+	}
+	if !(Prefs{Services: []string{"other-service"}}).Clean().Allows(m) {
+		t.Fatal("muting another service silenced nightly-backup")
+	}
+
+	raw, err := payloadOf(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var short struct {
+		Body string `json:"body"`
+		URL  string `json:"url"`
+		Link string `json:"link"`
+	}
+	if err := json.Unmarshal(raw, &short); err != nil {
+		t.Fatal(err)
+	}
+	if short.Body != "backup failed" || short.Link != m.Link || short.URL != "" {
+		t.Fatalf("short payload mismatch: %+v", short)
+	}
+
+	// 1000 four-byte emoji plus a 500-byte link containing JSON-escaped '&'.
+	prefix := "https://status.example/jobs/?"
+	query := strings.Repeat("a=1&", (500-len(prefix))/4)
+	longLink := prefix + query + strings.Repeat("x", 500-len(prefix)-len(query))
+	if len(longLink) != 500 {
+		t.Fatalf("test link length = %d, want 500", len(longLink))
+	}
+	long := m
+	long.Body = strings.Repeat("🔥", 1000)
+	long.Link = longLink
+	payload, err := payloadOf(long)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) > maxPayload {
+		t.Fatalf("payload is %d bytes, exceeds maxPayload %d", len(payload), maxPayload)
+	}
+	var decoded struct {
+		Body string `json:"body"`
+		Link string `json:"link"`
+	}
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Link != longLink {
+		t.Fatalf("link changed: %q", decoded.Link)
+	}
+	if !strings.HasSuffix(decoded.Body, "…") || len([]rune(decoded.Body)) >= 1000 {
+		t.Fatalf("expected truncated body ending with ellipsis, got %d runes", len([]rune(decoded.Body)))
+	}
+	uaPriv, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := Subscription{
+		Device:   1,
+		Endpoint: "https://fcm.googleapis.com/fcm/send/example",
+		P256dh:   uaPriv.PublicKey().Bytes(),
+		Auth:     make([]byte, authLen),
+	}
+	if _, err := encrypt(payload, sub); err != nil {
+		t.Fatalf("truncated payload failed encrypt: %v", err)
 	}
 }
