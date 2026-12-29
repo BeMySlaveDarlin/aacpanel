@@ -224,6 +224,36 @@ func (s *Store) TaskBrief(ctx context.Context, projectID int, number int64) (out
 	return &t, nil
 }
 
+// TaskNumber identifies one task in a project for inline link matching.
+type TaskNumber struct {
+	Number int64  `json:"number"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+}
+
+// ProjectTaskNumbers returns every non-deleted task number, title and status
+// belonging to projectID.
+func (s *Store) ProjectTaskNumbers(ctx context.Context, projectID int) (out []TaskNumber, err error) {
+	defer func() { err = Unavailable(err) }()
+	out = []TaskNumber{}
+	pool, err := s.Pool()
+	if err != nil {
+		return out, err
+	}
+	rows, err := pool.Query(ctx, `SELECT number, title, status
+		FROM project_tasks
+		WHERE project_id=$1 AND deleted_at IS NULL
+		ORDER BY number`, projectID)
+	if err != nil {
+		return out, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (TaskNumber, error) {
+		var t TaskNumber
+		err := row.Scan(&t.Number, &t.Title, &t.Status)
+		return t, err
+	})
+}
+
 // LastTouchedOpenTask returns the latest open task in projectID that has an
 // event by sessionID or sessionName since the given cutoff, using the
 // task_events_period index.

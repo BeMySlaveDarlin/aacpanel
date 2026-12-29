@@ -169,7 +169,9 @@ for the terminal, and lazy-loaded `mermaid.min.js` for diagrams. There is no
 with the same toolchain as the service and embedded into the binary. Inter and
 JetBrains Mono lie next to it in the service worker precache — the page has no
 external domains at all. The panel installs
-as a PWA and works offline as far as that makes sense.
+as a PWA and works offline as far as that makes sense. Session names and
+project task numbers inside conversations link straight to those sessions and
+tasks.
 
 **The database** — Postgres in its own container. Metrics are partitioned,
 retention detaches whole partitions. The service works under a role that cannot

@@ -5160,6 +5160,28 @@ in the transcript and in local and queued rows: stripping the heading in the
 collector would break the text match that retires a local echo. Only calls and
 files claim a long press on the phone; message text keeps native selection.
 
+**Session and task links.** Inline backtick code that matches a live session
+or a session closed within the last seven days (`GET /api/sessions/names?days=7`,
+cached for a minute) opens that conversation instead of copying; bare words stay
+plain text because bare names in prose usually refer to projects, and the full
+archive is never scanned so common words like `test` or `form` never turn into
+links. Live sessions win over closed ones with the same name, a session never
+links to itself, and sessions of connected machines match only with their node
+prefix outside their own machine's conversations. Closed sessions open dimmed
+and fetch their archive row by `GET /api/sessions/archive?id=…` so Resume works
+even from a conversation link or blame. Explicit fields (letters, helper reports,
+child questions, session control calls, closed parents when known, task people,
+events and handoffs, session journal entries, brief authors and heavy runs) link
+directly. For `session_open`, the call takes the granted session name from the
+tool result rather than the requested argument. Right-click or long-press on a
+session link offers Open and Copy name; ordinary inline code still copies on tap.
+`#N` in prose links to a task of the conversation's project (`GET /api/tasks/numbers?project=…`,
+fetched once per project) and opens `TaskSheet`, skipping words, paths, URLs,
+code, headings, hex colours and `owner/repo#N`. Going back returns to the
+previous conversation at its saved scroll position, and composer attachments
+survive the jump. The link context memoizes strictly on the set of known names
+and task numbers so routine snapshots do not re-render the feed.
+
 **The page has no external domains at all.** The fonts are vendored and lie in
 the precache together with the shell: without them the panel, opened with no
 network, is drawn in a system font — that is, it looks unlike itself exactly
@@ -5548,7 +5570,8 @@ under that key.
 `http.ServeMux` outside `routes()` and `cors()`, so adding a route to the main
 panel never exposes it to peer keys. For `conversations`, reads cover the
 handshake (`hello`), trimmed session snapshot (`host`), conversation feeds and
-attachments (`chat*`), session archive (`sessions/archive`), selected session
+attachments (`chat*`), session archive (`sessions/archive`), recent closed
+session names (`sessions/names`), selected session
 inspection (`session/permission`, `session/models`, `session/commands`,
 `session/intent`), and model catalogues (`codex/models`, `agy/models`).
 `GET /peer/v1/host` keeps only what is needed to draw the session list —

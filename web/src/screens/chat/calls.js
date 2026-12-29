@@ -15,6 +15,7 @@ import { MenuItem, MenuList, useHoldMenu } from "../../ui/menu.js";
 import { useToast } from "../../ui/toasts.js";
 import { copyText } from "./copy.js";
 import { callPlace, PlaceContext } from "./place.js";
+import { LinkContext, SessionRef } from "../../links.js";
 
 // Calls renders the page listing the calls of one badge. Opened from the end
 // of a turn, it lists every call of the turn and says how long it took. With
@@ -95,7 +96,36 @@ export function Calls({ session, id, parent = "", calls, turn, onFile, to, first
 function CallNode({ call, session, id, parent = "", onOpen }) {
     const ref = useRef(null);
     const places = useContext(PlaceContext);
+    const links = useContext(LinkContext);
     const menu = useHoldMenu(ref, CallMenu, { call, session, id, onOpen, onAsk: places && places.ask }, call.name);
+    const target = call.session && links && links.openSession ? links.session(call.session) : null;
+    if (target) {
+        return html`
+            <div class=${`callnode callnode-split${call.shots && call.shots.length ? " pic" : ""}`}
+                 ref=${ref} ...${menu}
+                 onClick=${(event) => {
+                     if (event.target.closest("a.sesref, button.cnopen")) return;
+                     onOpen();
+                 }}>
+                <span class=${`cnmark k-${call.kind || "other"}`}>${kindIcon(call.kind)}</span>
+                <span class="cnbody">
+                    <button type="button" class="cnopen" onClick=${onOpen}>
+                        <span class="cnname">${call.name}</span>
+                    </button>
+                    <span class="cnarg"><${SessionRef} name=${call.session} /></span>
+                    ${call.done && html`
+                        <span class=${`cndone ${doneKind(call.done.status)}`}>
+                            ${doneText(call.done)}
+                        </span>
+                    `}
+                </span>
+                ${call.shots && call.shots.length > 0 && html`
+                    <${Thumb} src=${shotSrc(session, id, call.pos, call.shots[0], parent)} />
+                `}
+                <span class="crgo">${Icon.chevron()}</span>
+            </div>
+        `;
+    }
     return html`
         <button class=${`callnode${call.shots && call.shots.length ? " pic" : ""}`} type="button"
                 ref=${ref} ...${menu} onClick=${onOpen}>
@@ -157,6 +187,7 @@ function CallMenu({ call, session, id, onOpen, onAsk }) {
 }
 
 function CallView({ session, id, parent = "", call, place, onBack, onFile, to }) {
+    const links = useContext(LinkContext);
     const [state, setState] = useState({ kind: "loading" });
 
     // The call joins the back gesture a render after it is drawn. Opened
@@ -179,6 +210,8 @@ function CallView({ session, id, parent = "", call, place, onBack, onFile, to })
     }, [session, id, call.pos, call.index, call.open]);
 
     const took = tookText(state.at, state.resultAt);
+    const callSession = call.session || "";
+    const sessionTarget = callSession && links && links.openSession ? links.session(callSession) : null;
 
     return html`
         <${BackHead} back onBack=${onBack} label="to the calls">
@@ -205,6 +238,17 @@ function CallView({ session, id, parent = "", call, place, onBack, onFile, to })
                 <h3 class="callcap">what it was called with</h3>
                 ${onFile && fileOfCall(state.args) && html`
                     <${FileCard} file=${fileOfCall(state.args)} onOpen=${onFile} onSave=${saverOf(session, id)} />
+                `}
+                ${sessionTarget && html`
+                    <div class="mflist">
+                        <button class=${`mfile${sessionTarget.live ? "" : " closed"}`} type="button"
+                                aria-label=${sessionTarget.live ? `Open session ${callSession}` : `Open closed session ${callSession}`}
+                                onClick=${() => links.openSession(sessionTarget)}>
+                            <span class="mfico">${Icon.sessions()}</span>
+                            <span class="mfname">Open ${callSession}${sessionTarget.live ? "" : " (closed)"}</span>
+                            <span class="crgo">${Icon.chevron()}</span>
+                        </button>
+                    </div>
                 `}
                 <pre class="callpre">${state.args || "no arguments"}</pre>
                 ${state.argsCut && html`<p class="hint warn">The arguments are longer than shown — cut.</p>`}

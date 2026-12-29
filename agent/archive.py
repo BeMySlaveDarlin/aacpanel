@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import time
 
 import agy_archive
 import codex_archive
@@ -501,6 +502,69 @@ class Index:
                 break
         self.save()
         return {"rows": rows, "total": len(files), "limit": limit, "offset": offset}
+
+    def recent_names(self, days=7):
+        """Returns the latest archived conversation per session name within days."""
+        days = max(1, min(int(days or 7), 30))
+        cutoff = time.time() - days * 86400
+        best = {}
+
+        def keep(name, sid, at, profile, alias=""):
+            if not name or not sid or name.startswith("tmp-"):
+                return
+            was = best.get(name)
+            if was is not None and (was[0], was[1]["id"]) >= (at, sid):
+                return
+            stamp = datetime.datetime.fromtimestamp(at, datetime.timezone.utc) \
+                .isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            row = {"name": name, "id": sid, "lastAt": stamp, "profile": profile or ""}
+            if alias and alias != name:
+                row["alias"] = alias
+            best[name] = (at, row)
+
+        for thread in codex_archive.threads():
+            at = thread["updatedMs"] / 1000
+            if at < cutoff:
+                continue
+            name, _ = codex_archive.name_of(thread)
+            addr = "codex-" + thread["id"].replace("-", "")[-8:]
+            keep(name, thread["id"], at, thread["contour"], alias=addr)
+
+        for conv in agy_archive.conversations():
+            if conv["mtime"] < cutoff:
+                continue
+            sid = conv["id"]
+            if agy_archive.lineage(conv["home"], sid)["subagent"]:
+                continue
+            at = self.agy_when(conv)
+            if at < cutoff:
+                continue
+            cwd = self.agy_directory(conv)
+            name, _ = agy_archive.name_of(sid, cwd, self.names)
+            keep(name, sid, at, conv["contour"])
+
+        for contour, root in resolve_profiles(None):
+            for path in glob.glob(os.path.join(root, "*", "*.jsonl")):
+                filename = os.path.basename(path)
+                sid = filename[:-len(".jsonl")]
+                if not UUID_RE.match(sid):
+                    continue
+                try:
+                    st = os.stat(path)
+                except OSError:
+                    continue
+                if st.st_size < 2 or st.st_mtime < cutoff:
+                    continue
+                at = self.when(sid, path, st.st_size, st.st_mtime)
+                if at < cutoff:
+                    continue
+                cwd = self.directory(sid, path, st.st_size, st.st_mtime)
+                name, _ = name_of(sid, cwd or "", self.names)
+                keep(name, sid, at, contour)
+
+        self.save()
+        ordered = sorted(best.values(), key=lambda pair: (-pair[0], pair[1]["name"]))
+        return [row for _, row in ordered]
 
 
     def ran_under(self, path, size, mtime, contour, under, own):

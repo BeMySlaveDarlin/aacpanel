@@ -27,6 +27,7 @@ import { Settings } from "../screens/settings.js";
 import { loadContourInstances, resolvePluginContour, useContourChips } from "../data/plugins.js";
 import { PluginStrip } from "../ui/pluginchips.js";
 import { ContourPlugins, PluginInstall, PluginPage, PluginSettings } from "../screens/plugins.js";
+import { LinkContext, useSessionLinks } from "../links.js";
 
 const TAB_KEY = "aacpanel.tab";
 
@@ -124,12 +125,16 @@ export function MobileShell({
     }, []);
 
     const [want, setWant] = useState(null);
-    const goHome = useCallback((name, id, toAct = null) => {
+    const goHome = useCallback((name, id, toAct = null, archived = false, profile = "") => {
         setPage(null);
         setPluginRoute(null);
         goTab("sessions");
-        setWant({ name, id, toAct });
+        setWant({ name, id, toAct, ...(archived ? { archived: true } : {}), ...(profile ? { profile } : {}) });
     }, [goTab]);
+    const outerLinks = useSessionLinks({
+        snapshot: viewSnapshot,
+        onOpenChat: (talk) => goHome(talk.name, talk.live ? null : talk.id, null, !talk.live, talk.profile || ""),
+    });
 
     // The terminals exist where the listener has the terminal route; a tab
     // kept from a listener that had it goes back to the host.
@@ -277,7 +282,7 @@ export function MobileShell({
 
 
     return html`
-        <${MenuHost}><div class=${`shell${updateReady ? " has-update" : ""}${layer || page || pluginRoute ? " no-nav" : ""}${chatOpen ? " in-chat" : ""}`}>
+        <${MenuHost}><${LinkContext.Provider} value=${outerLinks}><div class=${`shell${updateReady ? " has-update" : ""}${layer || page || pluginRoute ? " no-nav" : ""}${chatOpen ? " in-chat" : ""}`}>
             ${!chatOpen && html`<${Header}
                 hostName=${(snapshot && snapshot.hostName) || "host"}
                 snapshot=${snapshot}
@@ -503,7 +508,7 @@ export function MobileShell({
                     `}
                 />
             `}
-        </div><//>
+        </div><//><//>
     `;
 }
 

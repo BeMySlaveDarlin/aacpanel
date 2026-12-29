@@ -135,6 +135,7 @@ var peerScopePolicies = map[string]peerScopePolicy{
 			"GET /peer/v1/chat/file/download",
 			"GET /peer/v1/chat/file/page",
 			"GET /peer/v1/sessions/archive",
+			"GET /peer/v1/sessions/names",
 			"GET /peer/v1/session/permission",
 			"GET /peer/v1/session/models",
 			"GET /peer/v1/session/commands",
@@ -296,6 +297,7 @@ func (s *Server) peerRoutes() *http.ServeMux {
 	add("GET /peer/v1/chat/file/download", s.apiChatDownload)
 	add("GET /peer/v1/chat/file/page", s.apiChatFilePage)
 	add("GET /peer/v1/sessions/archive", s.apiSessionsArchive)
+	add("GET /peer/v1/sessions/names", s.apiSessionsNames)
 	add("GET /peer/v1/session/permission", s.apiSessionPermission)
 	add("GET /peer/v1/session/models", s.apiSessionModels)
 	add("GET /peer/v1/session/commands", s.apiSessionCommands)

@@ -75,6 +75,7 @@ window.fetch = async (input, init) => {
     if (p === "/api/probes") return json({ probes: [] });
     if (p.startsWith("/api/history")) return json({ rows: [] });
     if (p.startsWith("/api/term")) return json({ available: false });
+    if (p === "/api/sessions/names") return json({ names: [] });
     if (p.startsWith("/api/session/window")) return json({ state: "none", reason: "" });
     if (p.startsWith("/api/session/switch")) return json({ to: "" });
     return json({});

@@ -52,6 +52,19 @@
    "copied" stands over the line the finger touched. */
 code.copyable { cursor: copy; transition: background-color .2s; }
 code.copyable.copied { background: color-mix(in srgb, var(--ok) 26%, transparent); color: var(--ink); }
+.msg code.sescode, .sentcap code.sescode { color: var(--accent); cursor: pointer; }
+.msg code.sescode.closed, .sentcap code.sescode.closed { color: color-mix(in srgb, var(--accent) 55%, var(--ink-dim)); }
+a.sesref { color: inherit; text-decoration: none; -webkit-touch-callout: none; }
+a.sesref:hover, a.sesref:focus-visible { text-decoration: underline; text-underline-offset: .18em; }
+a.sesref:focus-visible, a.taskref:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: var(--r-small); }
+a.sesplain { color: var(--accent); font: inherit; }
+a.sesplain.closed { color: color-mix(in srgb, var(--accent) 55%, var(--ink-dim)); }
+a.taskref { color: var(--accent); text-decoration: none; }
+a.taskref:hover, a.taskref:focus-visible { text-decoration: underline; text-underline-offset: .18em; }
+a.taskref.closed { color: color-mix(in srgb, var(--accent) 55%, var(--ink-dim)); }
+.callnode-split { cursor: pointer; }
+.cnopen { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.cnopen:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; border-radius: var(--r-small); }
 .copiedtip {
     position: fixed;
     z-index: 60;

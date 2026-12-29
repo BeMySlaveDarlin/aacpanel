@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { useAction } from "../../actions/gate.js";
@@ -41,6 +41,56 @@ function keep(all) {
         .filter(([, one]) => one && typeof one.text === "string" && (one.at || 0) > edge)
         .sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
     return Object.fromEntries(live.slice(0, DRAFT_MAX));
+}
+
+const DRAFT_FILES = new Map();
+const DRAFT_FILES_BYTES = 64 * 1024 * 1024;
+
+function packBytes(list) {
+    let total = 0;
+    for (const f of Array.isArray(list) ? list : []) {
+        if (!f) continue;
+        const encoded = (typeof f.data === "string" ? f.data.length : 0)
+            + (typeof f.preview === "string" ? f.preview.length : 0);
+        total += encoded || Number(f.size) || 0;
+    }
+    return total;
+}
+
+function writeDraftFiles(k, value, currentKey) {
+    DRAFT_FILES.delete(k);
+    if (value && value.length) DRAFT_FILES.set(k, value);
+    let total = 0;
+    for (const list of DRAFT_FILES.values()) total += packBytes(list);
+    for (const oldest of Array.from(DRAFT_FILES.keys())) {
+        if (DRAFT_FILES.size <= DRAFT_MAX && total <= DRAFT_FILES_BYTES) break;
+        if (oldest === currentKey) continue;
+        total -= packBytes(DRAFT_FILES.get(oldest));
+        DRAFT_FILES.delete(oldest);
+    }
+}
+
+export function useDraftFiles(key) {
+    const read = (k) => (k && DRAFT_FILES.has(k) ? DRAFT_FILES.get(k) : []);
+    const [files, setState] = useState(() => read(key));
+    const keyRef = useRef(key);
+    keyRef.current = key;
+    useEffect(() => {
+        setState(read(key));
+    }, [key]);
+    const setFiles = useCallback((next) => {
+        const k = key;
+        if (!k) {
+            if (keyRef.current === k) setState(next);
+            return;
+        }
+        const prev = read(k);
+        const value = typeof next === "function" ? next(prev) : next;
+        const list = Array.isArray(value) ? value : [];
+        writeDraftFiles(k, list, keyRef.current);
+        if (keyRef.current === k) setState(list);
+    }, [key]);
+    return [files, setFiles];
 }
 
 function useDraft(id) {

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { one as actOne } from "../../data/acts.js";
 import { html } from "../../html.js";
 import { render } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { Icon } from "../../ui/icons.js";
 import { actState } from "./actform.js";
 import { actOpen, ChainCard, isChain } from "./chain.js";
@@ -20,6 +21,7 @@ import { stampText } from "./labels.js";
 // yet stands as an open one, the way the transcript placed it. A closed one
 // keeps its steps, how it was answered and the person's note.
 export function RequestCard({ item, record, onAnswer, onRun, onOpen, placed = false, error = "", unavailable = "" }) {
+    const links = useContext(LinkContext);
     const [note, setNote] = useState("");
     const [writing, setWriting] = useState(false);
     const [cant, setCant] = useState(false);
@@ -41,7 +43,7 @@ export function RequestCard({ item, record, onAnswer, onRun, onOpen, placed = fa
             ${open && record.blocking && html`<span class="requestblocking">Blocking</span>`}
             ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}</div>
         <h3 class="requesttitle">${record ? record.title : item.title}</h3>
-        ${!waits && html`<div class="msg requeststeps">${render(record ? record.steps : item.steps || "", { onRun })}</div>`}
+        ${!waits && html`<div class="msg requeststeps">${render(record ? record.steps : item.steps || "", { onRun, links })}</div>`}
         ${placed ? waits && onOpen && html`<div class="btnrow actfoot">
             <button class="btn primary" type="button" onClick=${() => onOpen(item)}>Answer</button></div>`
             : open && onAnswer ? html`

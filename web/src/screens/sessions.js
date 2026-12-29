@@ -22,6 +22,7 @@ import { pagesOf, Project } from "./sessions/map.js";
 import { Tasks } from "./tasks.js";
 import { ContourPlugins, PluginPage } from "./plugins.js";
 import { contourLabel, contourOnline, isRemote, looksRemoteKey, nodeExec, nodeIdOf, nodeStateForContour, orderContourNames, useNodeTick } from "../nodes.js";
+import { linkChat } from "../links.js";
 
 // sessionChips reports that the sessions tab has no chips.
 export function sessionChips() {
@@ -70,7 +71,13 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
 
     useEffect(() => {
         if (!want) return;
-        const target = { name: want.name, id: want.id || null, toAct: want.toAct || null };
+        const target = {
+            name: want.name,
+            id: want.id || null,
+            toAct: want.toAct || null,
+            ...(want.archived ? { archived: true } : {}),
+            ...(want.profile ? { profile: want.profile } : {}),
+        };
         if (pick) pick(target);
         else setChat(target);
         if (onWanted) onWanted();
@@ -132,10 +139,15 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
             wait=${wait}
             archive=${recent.find((r) => r.sessionId === chat.id) || null}
             toAct=${chat.toAct || null}
-            onBack=${() => setChat(null)}
+            onBack=${() => setChat((cur) => (cur && cur.from) || null)}
             onUsage=${onUsage}
             onTerm=${isRemote(chat.name) ? null : onTerm}
-            onOpenChat=${(talk) => setChat({ name: talk.name, id: talk.live ? null : talk.id })}
+            onOpenChat=${(talk) => setChat((cur) => {
+                const next = talk.live
+                    ? { name: talk.name, id: talk.id || null, follow: true }
+                    : { name: talk.name, id: talk.id, archived: true, profile: talk.profile || "" };
+                return linkChat(cur, next);
+            })}
         />`;
     }
 

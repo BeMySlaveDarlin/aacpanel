@@ -38,7 +38,7 @@ func TestSentFilesAreACardInTheFeed(t *testing.T) {
 		t.Errorf("%s: the sent card does not show the type of a file — a PDF and a text file "+
 			"under one icon are told apart by nothing", chatFile)
 	}
-	if !strings.Contains(card, "render(item.text)") {
+	if !regexp.MustCompile(`render\(item\.text[,)]`).MatchString(card) {
 		t.Errorf("%s: the caption of a delivery is not drawn as a message — the session wrote it "+
 			"for the human", chatFile)
 	}

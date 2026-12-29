@@ -1,7 +1,7 @@
 // The details sheet: background command output, the log of an observer,
 // subagent letters, a project file.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
@@ -10,6 +10,7 @@ import { Icon } from "../../ui/icons.js";
 import { useToast } from "../../ui/toasts.js";
 import * as copy from "./copy.js";
 import { render } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { FileBody } from "./filebody.js";
 import { PhotoView } from "./photo.js";
 import { usePicture } from "./shots.js";
@@ -100,6 +101,7 @@ function openURL(base, path) {
 
 export function Look({ session, id, look, onBack, onClose, onFile, back = false }) {
     const toast = useToast();
+    const links = useContext(LinkContext);
     const [state, setState] = useState({ kind: "loading" });
     const [more, setMore] = useState({ busy: false, error: "" });
     // An observer's log is read as a background command's output is: its
@@ -230,7 +232,7 @@ export function Look({ session, id, look, onBack, onClose, onFile, back = false 
                 : letters.map((letter, n) => html`
                     <div class="letter" key=${n}>
                         ${letter.at && html`<div class="lat">${stampText(letter.at)}</div>`}
-                        <div class="mmbody">${render(letter.text)}</div>
+                        <div class="mmbody">${render(letter.text, { links })}</div>
                     </div>
                 `))}
         </div>

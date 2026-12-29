@@ -33,7 +33,7 @@ from .cards import (BRIEF_TOOL, MAX_ASK_ANSWERS, MAX_ASK_QUESTIONS, MAX_ASK_TEXT
                     sent_card)
 from .limits import MAX_ARGS, MAX_RESULT, MAX_TEXT, cut
 from .notices import notice
-from .tools import one_line, tool_arg, tool_kind, tool_label
+from .tools import SESSION_OPEN_TOOL, one_line, opened_session_name, session_target, tool_arg, tool_kind, tool_label
 
 AGENT = "agy"
 TRANSCRIPT = "transcript_full.jsonl"
@@ -719,6 +719,8 @@ def _planner_rows(record, pos, at, state, text_limit=MAX_TEXT):
                 entry["sent"] = True
             elif raw_name == "generate_image":
                 entry["image"] = (pos, index)
+            elif norm == SESSION_OPEN_TOOL:
+                entry["session_open"] = True
 
             call = {
                 "role": "tool", "name": label, "kind": kind, "arg": arg,
@@ -726,6 +728,10 @@ def _planner_rows(record, pos, at, state, text_limit=MAX_TEXT):
             }
             if edited:
                 call["edited"] = edited
+            if norm != SESSION_OPEN_TOOL:
+                target = session_target(norm, eff_args)
+                if target:
+                    call["session"] = target
             next_pending.append(entry)
             out.append(call)
 
@@ -824,6 +830,11 @@ def _generic_rows(record, pos, at, state, shelf, permits):
             claim = mail.sent_claim(result_text)
             if claim:
                 mark["claim"] = claim
+    if entry.get("session_open") and not failed:
+        given = opened_session_name(result_text)
+        if given:
+            mark["arg"] = given
+            mark["session"] = given
     out.append(mark)
     return out
 

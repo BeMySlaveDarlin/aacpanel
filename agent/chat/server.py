@@ -199,6 +199,17 @@ def _answer(request):
             return {"ok": False, "error": f"the archive was not read: {e}"}
         return {"ok": True, "archive": page}
 
+    want_names = request.get("sessionNames")
+    if isinstance(want_names, dict):
+        days = want_names.get("days", 7)
+        if isinstance(days, bool) or not isinstance(days, int) or days < 1 or days > 30:
+            return {"ok": False, "error": "sessionNames accepts days between 1 and 30"}
+        try:
+            rows = archive_index().recent_names(days=days)
+        except OSError as e:
+            return {"ok": False, "error": f"session names were not read: {e}"}
+        return {"ok": True, "sessionNames": rows}
+
     session = request.get("session")
     profile = request.get("profile")
 

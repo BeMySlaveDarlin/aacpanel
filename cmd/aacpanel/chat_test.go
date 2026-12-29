@@ -567,6 +567,65 @@ func TestArchiveAsksForEveryPickedContour(t *testing.T) {
 	}
 }
 
+func TestArchiveAcceptsConversationIDsAndSessionNamesCaches(t *testing.T) {
+	page := map[string]any{
+		"ok":      true,
+		"archive": map[string]any{"total": 1, "limit": 20, "offset": 0, "rows": []map[string]any{}},
+	}
+	const idA = "11111111-1111-4111-8111-111111111111"
+	const idB = "22222222-2222-4222-8222-222222222222"
+	agent := startAgent(t, page)
+	srv := &Server{host: hostWith(t, liveSnapshot), chat: chat.New(agent.path)}
+
+	w := httptest.NewRecorder()
+	srv.apiSessionsArchive(w, httptest.NewRequest(http.MethodGet,
+		"/api/sessions/archive?id="+idA+","+idB, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("archive ?id= status %d: %s", w.Code, w.Body.String())
+	}
+	req := <-agent.got
+	if len(req.Archive.Conversations) != 2 || req.Archive.Conversations[0] != idA || req.Archive.Conversations[1] != idB {
+		t.Fatalf("conversations lost: %+v", req.Archive.Conversations)
+	}
+
+	bad := httptest.NewRecorder()
+	srv.apiSessionsArchive(bad, httptest.NewRequest(http.MethodGet,
+		"/api/sessions/archive?id=not-a-uuid", nil))
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid id got %d, want 400", bad.Code)
+	}
+
+	namesReply := map[string]any{
+		"ok": true,
+		"sessionNames": []map[string]any{
+			{"name": "worker", "id": idA, "lastAt": "2026-12-29T10:00:00Z", "profile": "personal", "alias": "codex-11111111"},
+		},
+	}
+	namesAgent := startAgentSeq(t, namesReply)
+	namesSrv := &Server{chat: chat.New(namesAgent.path)}
+	for range 2 {
+		rw := httptest.NewRecorder()
+		namesSrv.apiSessionsNames(rw, httptest.NewRequest(http.MethodGet, "/api/sessions/names?days=7", nil))
+		if rw.Code != http.StatusOK {
+			t.Fatalf("sessions/names status %d: %s", rw.Code, rw.Body.String())
+		}
+		var out struct {
+			Names []chat.SessionName `json:"names"`
+		}
+		if err := json.Unmarshal(rw.Body.Bytes(), &out); err != nil || len(out.Names) != 1 || out.Names[0].Alias != "codex-11111111" {
+			t.Fatalf("sessions/names body: %s (%v)", rw.Body.String(), err)
+		}
+	}
+	if len(namesAgent.got) != 1 {
+		t.Fatalf("expected 1 collector call due to cache, got %d", len(namesAgent.got))
+	}
+	badDays := httptest.NewRecorder()
+	namesSrv.apiSessionsNames(badDays, httptest.NewRequest(http.MethodGet, "/api/sessions/names?days=99", nil))
+	if badDays.Code != http.StatusBadRequest {
+		t.Fatalf("invalid days got %d, want 400", badDays.Code)
+	}
+}
+
 func TestArchiveRowsCarryProjectFromMap(t *testing.T) {
 	list := []store.Profile{{
 		Name: "personal",

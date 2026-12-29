@@ -6,6 +6,7 @@ import { BackHead } from "../ui/back.js";
 import { Chips } from "../ui/chips.js";
 import { ago } from "../format.js";
 import { actionName } from "../actions/registry.js";
+import { SessionRef } from "../links.js";
 
 const RESULT = {
     ok: { word: "done", kind: "ok" },
@@ -95,7 +96,9 @@ export function Journal({ onBack }) {
                 <section class="card entry" key=${row.id}>
                     <div class="entry-head">
                         <span class="dot ${result.kind}"></span>
-                        <span class="entry-what">${actionName(row.kind)} ${row.target}</span>
+                        <span class="entry-what">${actionName(row.kind)} ${row.kind && row.kind.startsWith("session.") && row.target
+                            ? html`<${SessionRef} name=${row.target} id=${(row.params && (row.params.session || row.params.conversation)) || ""} />`
+                            : row.target}</span>
                     </div>
                     <div class="entry-meta">
                         <span class=${result.kind}>${result.word}</span>

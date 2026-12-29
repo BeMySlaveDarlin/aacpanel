@@ -1,0 +1,810 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+import { h, render } from "preact";
+import { useState } from "preact/hooks";
+import { html } from "/src/html.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { WIDE } from "/src/ui/wide.js";
+import { Sessions } from "/src/screens/sessions.js";
+import { DesktopShell } from "/src/desktop/shell.js";
+import { Chat } from "/src/screens/chat.js";
+import { Journal } from "/src/screens/journal.js";
+import { Brief } from "/src/screens/brief.js";
+import { HeavyRuns } from "/src/screens/heavy.js";
+import { LinkContext, linkChat, useSessionLinks } from "/src/links.js";
+import { useDraftFiles } from "/src/screens/chat/composer.js";
+import { inline } from "/src/md.js";
+import { setNodes } from "/src/nodes.js";
+import { pure } from "/src/ui/pure.js";
+import { useContext } from "preact/hooks";
+import { quiet } from "/check/fixtures/quiet.js";
+
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const WIDE_MODE = window.matchMedia(WIDE).matches;
+const UUID_CLOSED = "22222222-2222-4222-8222-222222222222";
+const UUID_OLD_PARENT = "33333333-3333-4333-8333-333333333333";
+const UUID_REMOTE = "44444444-4444-4444-8444-444444444444";
+
+const copied = [];
+Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
+    writeText: async (text) => { copied.push(text); },
+} });
+
+setNodes([{ id: 3, name: "Selene", address: "http://selene.local", status: "online", capabilities: { actions: ["session.send"], routes: ["GET /peer/v1/chat", "GET /peer/v1/sessions/names", "GET /peer/v1/sessions/archive"] } }]);
+
+const archiveRow = {
+    sessionId: UUID_CLOSED,
+    name: "past-worker",
+    cwd: "/srv/proj",
+    profile: "personal",
+    project: { id: 11, name: "Panel", session: "lead", path: "/srv/proj" },
+    model: "claude-opus-5",
+    pctMax: 42.5,
+    messages: 4,
+    lastAt: "2026-12-28T10:00:00Z",
+};
+
+const callsAsked = [];
+let archiveFetches = [];
+let namesFetches = 0;
+let tasksFetches = 0;
+
+const mainFeedItems = [
+    ...Array.from({ length: 2 }, (_, i) => ({
+        role: i % 2 ? "ai" : "me",
+        pos: i + 1,
+        at: "2026-12-29T10:00:00Z",
+        text: `Filler line ${i + 1}: checking build output and keeping conversation tall enough to scroll cleanly.`,
+    })),
+    {
+        role: "tools",
+        kind: "mcp",
+        run: 3,
+        pos: 3,
+        at: "2026-12-29T10:00:02Z",
+        calls: [{
+            name: "aacpanel: send_to_session",
+            arg: "nope",
+            session: "nope",
+            seq: 0,
+            pos: 3,
+            index: 0,
+            use: "tu-unk-1",
+        }],
+    },
+    ...Array.from({ length: 22 }, (_, i) => ({
+        role: i % 2 ? "ai" : "me",
+        pos: i + 4,
+        at: "2026-12-29T10:00:05Z",
+        text: `Filler line ${i + 3}: checking build output and keeping conversation tall enough to scroll cleanly.`,
+    })),
+    {
+        role: "ai",
+        pos: 30,
+        at: "2026-12-29T10:01:00Z",
+        text: [
+            "Live `gem-1222`, collision `shared`, project-live `panel`, closed `past-worker`, self `lead`,",
+            "ancient `old-gone`, unknown `nope`, longer `gem-1222-extra`, spaced `run gem-1222 now`, bare gem-1222, path `web/src/md.js`,",
+            "remote `3~node-worker`, bare remote `node-worker`, jira LMS-1224.",
+            "",
+            "Task #1224 [Session links], closed #1220, other #999, inline `#1224`, url https://ex.test/#1224,",
+            "word foo#1224, repo owner/repo#1224, color #123456.",
+            "",
+            "# Heading #1224",
+            "",
+            "```md",
+            "Code block #1224 and `gem-1222`",
+            "```",
+        ].join("\n"),
+    },
+    {
+        role: "mail",
+        from: "gem-1222",
+        source: "session",
+        pos: 31,
+        at: "2026-12-29T10:02:00Z",
+        text: "Finished part one in `web/src/links.js`.",
+    },
+    {
+        role: "mail",
+        from: "question",
+        source: "panel",
+        session: "gem-1222",
+        pos: 32,
+        at: "2026-12-29T10:03:00Z",
+        text: "Child gem-1222 (personal) asks a question.",
+    },
+    {
+        role: "tools",
+        kind: "mcp",
+        run: 33,
+        pos: 33,
+        at: "2026-12-29T10:04:00Z",
+        calls: [
+            {
+                name: "aacpanel: session_open",
+                arg: "gem-1222",
+                session: "gem-1222",
+                seq: 0,
+                pos: 33,
+                index: 0,
+                use: "tu-open-1",
+            },
+            {
+                name: "aacpanel: session_close",
+                arg: "past-worker",
+                session: "past-worker",
+                seq: 1,
+                pos: 33,
+                index: 1,
+                use: "tu-close-1",
+            },
+            {
+                name: "aacpanel: send_to_session",
+                arg: "lead",
+                session: "lead",
+                seq: 2,
+                pos: 33,
+                index: 2,
+                use: "tu-self-1",
+            },
+        ],
+    },
+    {
+        role: "ai",
+        pos: 34,
+        at: "2026-12-29T10:05:00Z",
+        text: "Review done after `session_open`.",
+    },
+];
+
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    const p = u.pathname;
+    if (p === "/api/sessions/names") {
+        namesFetches += 1;
+        return json({ names: [
+            { name: "past-worker", id: UUID_CLOSED, lastAt: "2026-12-28T10:00:00Z", profile: "personal" },
+            { name: "shared", id: "99999999-9999-4999-8999-999999999999", lastAt: "2026-12-28T09:00:00Z", profile: "personal" },
+            { name: "old-parent", id: UUID_OLD_PARENT, lastAt: "2026-12-28T08:00:00Z", profile: "personal" },
+        ] });
+    }
+    if (p === "/api/n/3/sessions/names") {
+        return json({ names: [] });
+    }
+    if (p === "/api/tasks/numbers") {
+        tasksFetches += 1;
+        return json({ projectId: 11, tasks: [
+            { number: 1224, title: "Session links", status: "open" },
+            { number: 1220, title: "Old cleanup", status: "done" },
+        ] });
+    }
+    if (p === "/api/projects/11/tasks/1224") {
+        return json({
+            task: {
+                projectId: 11, project: "Panel", number: 1224, title: "Session links", status: "open",
+                priority: "MEDIUM", markdown: "Details", lastActor: "id-gem", lastActorName: "gem-1222",
+                lastEventAt: "2026-12-29T10:00:00Z",
+                people: [{ name: "gem-1222", conversations: ["id-gem"], live: true, status: "free", known: true }],
+            },
+            events: [{ id: 1, kind: "updated", at: "2026-12-29T10:00:00Z", actor: "id-gem", actorName: "gem-1222", payload: {} }],
+            handoffs: [{ file: "h.md", key: "h1", session: "id-gem", sessionName: "gem-1222", title: "Part 1", body: "Done" }],
+        });
+    }
+    if (p === "/api/sessions/archive") {
+        const id = u.searchParams.get("id") || "";
+        archiveFetches.push(u.pathname + u.search);
+        if (id === UUID_CLOSED) return json({ rows: [archiveRow], total: 1, limit: 20, offset: 0 });
+        if (id === "id-lead") return json({ rows: [{ ...archiveRow, sessionId: "id-lead", name: "lead" }], total: 1, limit: 20, offset: 0 });
+        return json({ rows: [], total: 0, limit: 20, offset: 0 });
+    }
+    if (p === "/api/chat") {
+        const session = u.searchParams.get("session") || "";
+        const id = u.searchParams.get("id") || "";
+        if (session === "lead") {
+            return json({ items: mainFeedItems, first: 1, last: 34, total: mainFeedItems.length, moreBefore: false, state: null });
+        }
+        if (id === UUID_CLOSED) {
+            return json({ items: [{ role: "ai", pos: 1, text: "Closed archive conversation body.", at: "2026-12-28T10:00:00Z" }], first: 1, last: 1, total: 1, moreBefore: false, state: null });
+        }
+        if (session === "gem-1222") {
+            return json({ items: [{ role: "ai", pos: 1, text: "Child conversation ready. Back to `lead`.", at: "2026-12-29T10:02:00Z" }], first: 1, last: 1, total: 1, moreBefore: false, state: null });
+        }
+        return json({ items: [{ role: "ai", pos: 1, text: `Feed for ${session}`, at: "2026-12-29T10:00:00Z" }], first: 1, last: 1, total: 1, moreBefore: false, state: null });
+    }
+    if (p === "/api/chat/call") {
+        callsAsked.push(u.search);
+        if (u.searchParams.get("i") === "1") {
+            return json({
+                tool: "mcp__aacpanel__session_close",
+                args: JSON.stringify({ name: "past-worker" }, null, 2),
+                result: "closed",
+                at: "2026-12-29T10:04:02Z",
+                resultAt: "2026-12-29T10:04:03Z",
+                failed: false,
+            });
+        }
+        return json({
+            tool: "mcp__aacpanel__session_open",
+            args: JSON.stringify({ dir: "/srv/proj", name: "gem" }, null, 2),
+            result: "The panel opened a session in /srv/proj, account personal: session gem-1222 started.",
+            at: "2026-12-29T10:04:00Z",
+            resultAt: "2026-12-29T10:04:01Z",
+            failed: false,
+        });
+    }
+    if (p === "/api/actions") {
+        return json({ actions: [{ id: 1, kind: "session.send", target: "gem-1222", result: "ok", ts: "2026-12-29T10:00:00Z" }] });
+    }
+    if (p === "/api/briefs/b1") {
+        return json({ brief: { id: "b1", title: "Link brief", task: "Check", why: "Verify", sessionId: "id-gem", cwd: "/srv/proj", decisions: [{ id: "d1", title: "Pick", options: [{ key: "a", label: "Yes", reason: "ok", cost: "none", hours: 1 }] }] }, draft: null });
+    }
+    if (p === "/api/briefs/b2") {
+        return json({ brief: { id: "b2", title: "Closed known brief", task: "Check", why: "Verify", sessionId: UUID_CLOSED, cwd: "/srv/proj", decisions: [{ id: "d1", title: "Pick", options: [{ key: "a", label: "Yes", reason: "ok", cost: "none", hours: 1 }] }] }, draft: null });
+    }
+    if (p === "/api/briefs/b3") {
+        return json({ brief: { id: "b3", title: "Closed unknown brief", task: "Check", why: "Verify", sessionId: "88888888-8888-4888-8888-888888888888", cwd: "/srv/proj", decisions: [{ id: "d1", title: "Pick", options: [{ key: "a", label: "Yes", reason: "ok", cost: "none", hours: 1 }] }] }, draft: null });
+    }
+    if (p === "/api/session/task") return json({ task: null });
+    if (p === "/api/session/commands") return json({ state: "ok", transport: "stream", list: [] });
+    if (p === "/api/term") return json({ available: false });
+    if (p === "/api/session/") return json({ to: "" });
+    if (p === "/api/profiles") return json({ profiles: [] });
+    if (p === "/api/briefs") return json({ briefs: [] });
+    if (p === "/api/artifacts") return json({ artifacts: [] });
+    if (p === "/api/acts") return json({ acts: [] });
+    if (p === "/api/settings/sessions") return json({ showClosed: true, listCards: 20 });
+    return json({});
+};
+
+window.EventSource = class {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() { this.readyState = 2; }
+};
+
+const baseProfileMap = [{
+    id: 1, profile: "personal", default: true,
+    groups: [{ name: "Apps", projects: [{ id: 11, name: "Panel", session: "panel", path: "/srv/proj" }] }],
+}];
+
+function makeSnap(tick = 1) {
+    return {
+        at: tick,
+        hostName: "atlas",
+        profileMap: baseProfileMap,
+        sessions: [
+            { session: "lead", sessionId: "id-lead", status: tick % 2 ? "free" : "busy", transport: "stream", pct: 20 + tick, tokens: 200000, limit: 1000000, cwd: "/srv/proj", model: "claude-opus-5", profile: "personal", project: { id: 11, name: "Panel", session: "lead", path: "/srv/proj" }, parent: { session: "old-parent", sessionId: UUID_OLD_PARENT } },
+            { session: "gem-1222", sessionId: "id-gem", status: "free", transport: "stream", agent: "agy", pct: 10, tokens: 100000, limit: 1000000, cwd: "/srv/proj", model: "gemini-4-neon", profile: "personal", project: { id: 11, name: "Panel", session: "gem-1222", path: "/srv/proj" } },
+            { session: "shared", sessionId: "id-shared-live", status: "free", transport: "stream", pct: 12, cwd: "/srv/proj", profile: "personal" },
+            { session: "panel", sessionId: "id-panel", status: "free", transport: "stream", pct: 15, cwd: "/srv/proj", profile: "personal" },
+            { session: "3~node-worker", sessionId: UUID_REMOTE, status: "free", transport: "stream", pct: 5, profile: "3~personal" },
+        ],
+    };
+}
+
+const exec = { available: true, kinds: ["session.send", "session.file", "session.resume"] };
+const waits = { opening: () => [], of: () => null };
+const root = document.getElementById("root");
+const until = async (ok, what = "condition") => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 10));
+    if (!ok()) throw new Error(`Timed out waiting for ${what}`);
+};
+
+function renderShell(snap, want = null) {
+    if (WIDE_MODE) {
+        localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "sessions", from: "", chat: { name: "lead", id: "id-lead", follow: true } }));
+        render(h(ToastHost, null, h(GateHost, null, html`
+            <${DesktopShell} snapshot=${snap} sessionsSnapshot=${snap} tree=${null} exec=${exec} wait=${waits}
+                faults=${[]} alerts=${{ reload() {} }} openAlerts=${0} onRefresh=${() => {}} theme="space" onTheme=${() => {}}
+                route=${null} jump=${want} onJumped=${() => {}} />
+        `)), root);
+        return;
+    }
+    render(h(ToastHost, null, h(GateHost, null, html`
+        <${MenuHost}><${Sessions} snapshot=${snap} error=${null} ageSec=${1} exec=${exec} wait=${waits}
+            faults=${[]} want=${want} onWanted=${() => {}} onLayer=${() => {}} onUsage=${() => {}} /><//>
+    `)), root);
+}
+
+(async () => {
+    const out = {};
+    try {
+        const snap1 = makeSnap(1);
+        renderShell(snap1, WIDE_MODE ? null : { name: "lead", id: "id-lead" });
+        await until(() => document.querySelector("a.sesref") && document.querySelector("a.taskref"), "links to appear");
+        await quiet();
+
+        const feed = document.querySelector(".chatfeed");
+        const msg = [...feed.querySelectorAll(".msg.ai")].find((el) => el.textContent.includes("Live gem-1222"));
+        const codeOf = (txt) => [...msg.querySelectorAll("code")].find((el) => el.textContent === txt);
+        const liveCode = codeOf("gem-1222");
+        const closedCode = codeOf("past-worker");
+        const copyCode = codeOf("nope");
+        const liveStyle = getComputedStyle(liveCode);
+        const closedStyle = getComputedStyle(closedCode);
+        const copyStyle = getComputedStyle(copyCode);
+        const probe = document.createElement("span");
+        probe.style.color = "var(--accent)";
+        feed.appendChild(probe);
+        const accentColor = getComputedStyle(probe).color;
+        probe.remove();
+
+        out.wide = WIDE_MODE;
+        out.liveIsLink = Boolean(liveCode.querySelector("a.sesref"));
+        out.liveAccent = liveStyle.color === accentColor;
+        out.sameBox = Math.abs(liveCode.getBoundingClientRect().height - copyCode.getBoundingClientRect().height) <= 0.5
+            && liveStyle.paddingTop === copyStyle.paddingTop && liveStyle.fontSize === copyStyle.fontSize;
+        out.collisionIsLive = Boolean(codeOf("shared").querySelector("a.sesref")) && !codeOf("shared").classList.contains("closed");
+        out.projectMatchesLive = Boolean(codeOf("panel").querySelector("a.sesref"));
+        out.closedIsLink = Boolean(closedCode.querySelector("a.sesref"));
+        out.closedDimmed = closedStyle.color !== liveStyle.color;
+        out.closedTitle = closedCode.querySelector("a.sesref").getAttribute("title") || "";
+        out.selfCopyable = copyCode.classList.contains("copyable") && codeOf("lead").classList.contains("copyable") && !codeOf("lead").querySelector("a.sesref");
+        out.ancientCopyable = codeOf("old-gone").classList.contains("copyable");
+        out.longerCopyable = codeOf("gem-1222-extra").classList.contains("copyable") && codeOf("run gem-1222 now").classList.contains("copyable");
+        out.pathKept = Boolean(codeOf("web/src/md.js").classList.contains("path"));
+        out.remotePrefixedLink = Boolean(codeOf("3~node-worker").querySelector("a.sesref"));
+        out.remoteBareCopyable = codeOf("node-worker").classList.contains("copyable");
+        const firstPara = msg.querySelector("p");
+        const gemLinks = [...firstPara.querySelectorAll("a.sesref")].filter((a) => a.textContent === "gem-1222");
+        out.bareWordPlain = gemLinks.length === 1 && Boolean(gemLinks[0].closest("code.sescode")) && firstPara.textContent.includes("bare gem-1222");
+
+        const taskPara = [...msg.querySelectorAll("p")].find((p) => p.textContent.includes("[Session links]"));
+        const taskLinks = [...msg.querySelectorAll("a.taskref")].map((a) => ({ text: a.textContent, closed: a.classList.contains("closed") }));
+        out.taskLinks = taskLinks;
+        out.taskBracketOutside = Boolean(taskPara && taskPara.textContent.includes("#1224 [Session links]") && ![...taskPara.querySelectorAll("a.taskref")].some((a) => a.textContent.includes("[")));
+        out.headingNotLinked = !msg.querySelector(".mdh a.taskref");
+        out.codeBlockNotLinked = !msg.querySelector(".mdcode a");
+
+        // Keyboard accessibility: anchors with aria-label and href.
+        const sampleSes = liveCode.querySelector("a.sesref");
+        const sampleTask = msg.querySelector("a.taskref");
+        out.a11yOK = sampleSes?.tagName === "A" && Boolean(sampleSes.getAttribute("aria-label")) && Boolean(sampleSes.getAttribute("href"))
+            && sampleTask?.tagName === "A" && Boolean(sampleTask.getAttribute("aria-label")) && Boolean(sampleTask.getAttribute("href"));
+
+        // Explicit letter sender & child question link.
+        const mailWho = [...feed.querySelectorAll(".mletterwho a.sesref")].map((a) => a.textContent);
+        out.letterLinks = mailWho;
+
+        // Open session_open calls sheet and verify granted name link in CallNode & CallView.
+        if (WIDE_MODE) {
+            const entries = [...document.querySelectorAll(".tlentry")];
+            const plainEntry = entries.find((el) => el.textContent.includes("nope"));
+            const splitEntry = entries.find((el) => el.textContent.includes("session_open"));
+            out.deskPlainEntryButtonOK = Boolean(plainEntry && plainEntry.tagName === "BUTTON" && plainEntry.querySelectorAll("a.sesref").length === 0);
+            out.deskSplitEntryDivOK = Boolean(splitEntry && splitEntry.tagName === "DIV" && splitEntry.classList.contains("tlentry-split"));
+            const wantH = splitEntry ? parseFloat(splitEntry.style.height) : NaN;
+            out.deskSplitHeightOK = Boolean(splitEntry && Number.isFinite(wantH) && Math.abs(splitEntry.getBoundingClientRect().height - wantH) <= 1);
+            const headBtn = splitEntry ? splitEntry.querySelector("button.tlhead.tlhead-btn") : null;
+            out.deskHeadBtnA11yOK = Boolean(headBtn && headBtn.getAttribute("aria-label"));
+            const callLinks = splitEntry ? [...splitEntry.querySelectorAll(".tlarg a.sesref")] : [];
+            const selfArg = splitEntry ? [...splitEntry.querySelectorAll(".tlarg")].find((el) => el.textContent.includes("lead")) : null;
+            out.deskCallLinksOK = Boolean(callLinks.length === 2
+                && callLinks[0].textContent === "gem-1222" && callLinks[0].getAttribute("href") && callLinks[0].getAttribute("aria-label")
+                && callLinks[1].textContent === "past-worker" && callLinks[1].classList.contains("closed")
+                && selfArg && !selfArg.querySelector("a.sesref"));
+            const beside = splitEntry ? splitEntry.querySelector(".tlcall .tlicon") : null;
+            if (beside) {
+                beside.click();
+                await until(() => document.querySelector(".callnode"), "Calls sheet from split beside click");
+                out.deskClickBesideOpensCalls = true;
+                document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                await quiet();
+                const closeCalls = document.querySelector('.sheet.on .sheetclose, .sheet.on .pclose, .sheet.on button[aria-label="close"]');
+                if (closeCalls && document.querySelector(".callnode")) closeCalls.click();
+                await until(() => !document.querySelector(".callnode"), "Calls sheet closed after beside click");
+            }
+        } else {
+            out.deskPlainEntryButtonOK = true;
+            out.deskSplitEntryDivOK = true;
+            out.deskSplitHeightOK = true;
+            out.deskHeadBtnA11yOK = true;
+            out.deskCallLinksOK = true;
+            out.deskClickBesideOpensCalls = true;
+        }
+        const callBtn = [...document.querySelectorAll(".tlentry, .railbadge")].filter((el) => /mcp|session_open/i.test(el.getAttribute("aria-label") || el.textContent || "")).pop();
+        if (callBtn) {
+            const trigger = callBtn.tagName === "DIV" ? (callBtn.querySelector("button.tlhead-btn") || callBtn) : callBtn;
+            trigger.click();
+            await until(() => document.querySelector(".callnode"), "Calls sheet");
+            const callLink = document.querySelector(".callnode a.sesref");
+            out.callNodeLink = callLink ? callLink.textContent : "";
+            const openCallBtn = document.querySelector(".callnode button.cnopen");
+            if (openCallBtn) {
+                openCallBtn.click();
+                await until(() => document.querySelector(".callbody .mfile"), "CallView session button");
+                out.callViewOpenText = (document.querySelector(".callbody .mfile .mfname")?.textContent || "").trim();
+                const backCall = document.querySelector('.callbody')?.closest('.sheet')?.querySelector('.pback');
+                if (backCall) {
+                    backCall.click();
+                    await until(() => document.querySelectorAll(".callnode button.cnopen").length >= 2, "back to Calls list");
+                    document.querySelectorAll(".callnode button.cnopen")[1].click();
+                    await until(() => document.querySelector(".callbody .mfile"), "closed CallView button");
+                    const closedBtn = document.querySelector(".callbody .mfile");
+                    out.closedCallBtnOK = Boolean(closedBtn && closedBtn.classList.contains("closed")
+                        && !closedBtn.classList.contains("outside")
+                        && getComputedStyle(closedBtn).cursor === "pointer");
+                }
+            }
+            const callSheet = document.querySelector(".sheet");
+            if (callSheet) {
+                document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+                await quiet();
+                if (document.querySelector(".callbody")) {
+                    const backCall = document.querySelector('.callbody')?.closest('.sheet')?.querySelector('.pback');
+                    if (backCall) backCall.click();
+                    await quiet();
+                }
+                const closeCalls = document.querySelector('.sheet.on .sheetclose, .sheet.on .pclose, .sheet.on button[aria-label="close"]');
+                if (closeCalls) closeCalls.click();
+                await until(() => !document.querySelector(".callbody") && !document.querySelector(".callnode"), "Calls sheet closed");
+            }
+        }
+
+        // Open session details card and verify closed parent is clickable.
+        const sesMark = document.querySelector(".sesmark");
+        if (sesMark) {
+            sesMark.click();
+            await until(() => document.querySelector(".sescard-under"), "SessionCard");
+            const closedParentBtn = document.querySelector(".sescard-under button.sescard-link.closed");
+            out.closedParentLink = closedParentBtn ? closedParentBtn.textContent.trim() : "";
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            await quiet();
+            if (document.querySelector(".sescard-under")) {
+                const closeCard = document.querySelector('.sheet .sheetclose, .sheet .pclose, .sheet button[aria-label="close"]');
+                if (closeCard) closeCard.click();
+                else sesMark.click();
+                await quiet();
+            }
+        }
+
+        // Remote conversation links bare worker name to prefixed node target.
+        const remoteRoot = document.createElement("div");
+        document.body.appendChild(remoteRoot);
+        let remoteOpened = null;
+        function RemoteProbe() {
+            const links = useSessionLinks({
+                snapshot: snap1, selfName: "3~lead", selfId: "r-self", remoteNodeId: 3, projectId: 0,
+                onOpenChat: (t) => { remoteOpened = t; },
+            });
+            return html`<${LinkContext.Provider} value=${links}>${inline("Ping `node-worker`", { links })}<//>`;
+        }
+        render(h(RemoteProbe, null), remoteRoot);
+        await quiet();
+        const rLink = remoteRoot.querySelector("a.sesref");
+        if (rLink) rLink.click();
+        out.remoteConvOpened = remoteOpened;
+        render(null, remoteRoot);
+        remoteRoot.remove();
+
+        // Snapshot update with volatile fields must not re-render memoized rows or links.
+        let rowRenders = 0;
+        const counterRoot = document.createElement("div");
+        document.body.appendChild(counterRoot);
+        const CountingRow = pure(function CountingRow() {
+            rowRenders += 1;
+            const links = useContext(LinkContext);
+            return html`<div>${links && links.session("gem-1222") ? "gem" : "none"}</div>`;
+        });
+        const ctxValues = [];
+        function SigProbe({ snap }) {
+            const links = useSessionLinks({ snapshot: snap, selfName: "lead", selfId: "id-lead", projectId: 11, onOpenChat: () => {}, onOpenTask: () => {} });
+            ctxValues.push(links);
+            return html`<${LinkContext.Provider} value=${links}><${CountingRow} key="r1" /><//>`;
+        }
+        render(h(SigProbe, { snap: makeSnap(1) }), counterRoot);
+        await quiet();
+        const rendersBefore = rowRenders;
+        render(h(SigProbe, { snap: makeSnap(2) }), counterRoot);
+        await quiet();
+        out.contextStable = ctxValues.length >= 2 && ctxValues[ctxValues.length - 1] === ctxValues[ctxValues.length - 2];
+        out.rowRendersDelta = rowRenders - rendersBefore;
+        render(null, counterRoot);
+        counterRoot.remove();
+
+        // Scroll mid-feed, type a draft text, and attach a draft file before jumping away.
+        feed.scrollTop = Math.max(0, feed.scrollHeight - feed.clientHeight - 250);
+        feed.dispatchEvent(new Event("scroll"));
+        await new Promise((r) => setTimeout(r, 350));
+        const savedScroll = feed.scrollTop;
+
+        const area = document.querySelector(".composerbox textarea");
+        if (area) {
+            area.value = "Draft survives jump";
+            area.dispatchEvent(new Event("input", { bubbles: true }));
+            await quiet();
+            const dt = new DataTransfer();
+            dt.items.add(new File(["hello"], "note.txt", { type: "text/plain" }));
+            area.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+            await until(() => document.querySelectorAll(".clipped").length === 1, "draft attachment chip");
+        }
+        out.attachedBefore = [...document.querySelectorAll(".clipped .clipname")].some((el) => el.textContent.includes("note.txt"));
+
+        // Click Task #1224 -> opens TaskSheet with linked person/event/handoff.
+        const firstTask = msg.querySelector("a.taskref");
+        firstTask.click();
+        await until(() => document.querySelector(".tqtask .tqpeople a.sesref"), "TaskSheet details");
+        out.taskSheetOpened = true;
+        out.taskPersonLinks = document.querySelectorAll(".tqtask a.sesref").length;
+        const closeSheet = document.querySelector('.tqtask')?.closest('.sheet')?.querySelector('.sheetclose, .pclose, button[aria-label="close"]');
+        if (closeSheet) closeSheet.click();
+        await until(() => !document.querySelector(".tqtasktitle"), "TaskSheet closed");
+
+        // Open context menu on live session link (desktop right click / phone contextmenu).
+        const liveAnchor = codeOf("gem-1222").querySelector("a.sesref");
+        const rect = liveAnchor.getBoundingClientRect();
+        liveAnchor.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: rect.left + 4, clientY: rect.top + 4 }));
+        await until(() => document.querySelector('[role="menu"]'), "session ref menu");
+        out.menuItems = [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent.trim());
+        const copyItem = [...document.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.trim() === "Copy name");
+        copyItem.click();
+        await quiet();
+        out.menuCopied = copied.slice();
+
+        // On phone, also verify live jump + close button back before testing closed + gesture back.
+        if (!WIDE_MODE) {
+            codeOf("gem-1222").querySelector("a.sesref").click();
+            await until(() => document.body.textContent.includes("Child conversation ready."), "live child feed");
+            out.noLeakToOther = ![...document.querySelectorAll(".clipped .clipname")].some((el) => el.textContent.includes("note.txt"));
+            document.querySelector('.phead.talk .pclose[aria-label="close"]').click();
+            await until(() => document.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "back to lead via close");
+            await quiet();
+            const backCloseFeed = document.querySelector(".chatfeed");
+            const backCloseArea = document.querySelector(".composerbox textarea");
+            out.phoneCloseBackOK = Boolean(backCloseFeed && Math.abs(backCloseFeed.scrollTop - savedScroll) < 180
+                && [...document.querySelectorAll(".clipped .clipname")].some((el) => el.textContent.includes("note.txt"))
+                && backCloseArea && backCloseArea.value === "Draft survives jump");
+        } else {
+            out.phoneCloseBackOK = true;
+            out.noLeakToOther = true;
+        }
+
+        // Click closed session link -> fetches archive row by id and shows Resume button.
+        const msgNow = [...document.querySelectorAll(".chatfeed .msg.ai")].find((el) => el.textContent.includes("Live gem-1222"));
+        const closedNow = [...msgNow.querySelectorAll("code")].find((el) => el.textContent === "past-worker");
+        archiveFetches = [];
+        closedNow.querySelector("a.sesref").click();
+        await until(() => document.body.textContent.includes("Closed archive conversation body."), "closed conversation feed");
+        await until(() => Boolean(document.querySelector(".resumebar button")), "Resume button");
+        out.closedFetchedById = archiveFetches.some((s) => s.includes(`/api/sessions/archive?id=${UUID_CLOSED}`));
+        out.closedHasResume = Boolean(document.querySelector(".resumebar button"));
+
+        // Go back via browser history (phone back gesture & desktop browser Back) -> returns to lead with draft, attachment and scroll kept.
+        history.back();
+        await until(() => document.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "back to lead");
+        await quiet();
+        const backFeed = document.querySelector(".chatfeed");
+        const backArea = document.querySelector(".composerbox textarea");
+        out.backReturnedLead = Boolean(backFeed && backFeed.textContent.includes("Live gem-1222"));
+        out.backScrollKept = Math.abs(backFeed.scrollTop - savedScroll) < 180;
+        out.backAttachmentKept = [...document.querySelectorAll(".clipped .clipname")].some((el) => el.textContent.includes("note.txt"));
+        out.backDraftKept = Boolean(backArea && backArea.value === "Draft survives jump");
+
+        // On desktop, clicking a session link inside the right timeline opens that conversation.
+        if (WIDE_MODE) {
+            const splitNow = [...document.querySelectorAll(".tlentry.tlentry-split")].find((el) => el.textContent.includes("session_open"));
+            const tlLink = splitNow ? splitNow.querySelector('.tlarg a.sesref') : null;
+            if (tlLink) {
+                tlLink.click();
+                await until(() => document.body.textContent.includes("Child conversation ready."), "child from timeline link");
+                out.deskClickLinkOpensSession = true;
+                history.back();
+                await until(() => document.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "back to lead from timeline jump");
+                await quiet();
+            }
+        } else {
+            out.deskClickLinkOpensSession = true;
+        }
+
+        // Ping-pong navigation A -> B -> A -> B must trim the back chain so Back returns to A and then exits.
+        const openGemFromLead = () => [...document.querySelectorAll(".chatfeed .msg.ai code")]
+            .find((el) => el.textContent === "gem-1222")?.querySelector("a.sesref")?.click();
+        const openLeadFromGem = () => [...document.querySelectorAll(".chatfeed .msg.ai code")]
+            .find((el) => el.textContent === "lead")?.querySelector("a.sesref")?.click();
+        const stepBack = () => {
+            if (!WIDE_MODE) document.querySelector('.phead.talk .pclose[aria-label="close"]')?.click();
+            else history.back();
+        };
+        openGemFromLead();
+        await until(() => document.body.textContent.includes("Child conversation ready."), "ping-pong B1");
+        openLeadFromGem();
+        await until(() => document.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "ping-pong A2");
+        openGemFromLead();
+        await until(() => document.body.textContent.includes("Child conversation ready."), "ping-pong B2");
+        stepBack();
+        await until(() => document.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "ping-pong back to A");
+        out.pingPongFirstBackLead = true;
+        await new Promise((r) => setTimeout(r, 60));
+        stepBack();
+        await until(() => !document.querySelector(".chatfeed"), "ping-pong exit chat");
+        out.pingPongSecondBackExits = true;
+
+        const chA = { name: "a", id: "id-a", follow: true };
+        const chB = linkChat(chA, { name: "b", id: "id-b", follow: true });
+        const chC = linkChat(chB, { name: "c", id: "id-c", follow: true });
+        const chB2 = linkChat(chC, { name: "b", id: "id-b", follow: true });
+        out.chainTrimMidOK = Boolean(chB2 && chB2.name === "b" && chB2.from && chB2.from.name === "a" && !chB2.from.from);
+
+        // Async setFiles captured before switching conversations must write to its original key and not leak into the new one.
+        const draftRoot = document.createElement("div");
+        document.body.appendChild(draftRoot);
+        let latestFiles = [];
+        let latestSetFiles = null;
+        function DraftProbe({ k }) {
+            const [f, sf] = useDraftFiles(k);
+            latestFiles = f;
+            latestSetFiles = sf;
+            return html`<div>${f.length}</div>`;
+        }
+        render(h(DraftProbe, { k: "conv-a" }), draftRoot);
+        await quiet();
+        const setFilesForA = latestSetFiles;
+        render(h(DraftProbe, { k: "conv-b" }), draftRoot);
+        await quiet();
+        setFilesForA([{ name: "late.bin", size: 4, data: "AAAA" }]);
+        await quiet();
+        out.asyncFileNoLeakToB = latestFiles.length === 0;
+        render(h(DraftProbe, { k: "conv-a" }), draftRoot);
+        await quiet();
+        out.asyncFileLandedInA = latestFiles.length === 1 && latestFiles[0].name === "late.bin";
+        latestSetFiles([]);
+        await quiet();
+
+        // Total DRAFT_FILES cap (64 MB) evicts oldest entries while never evicting the current conversation.
+        const big = "A".repeat(25 * 1024 * 1024);
+        const bigFile = (n) => ({ name: n, size: big.length, data: big });
+        render(h(DraftProbe, { k: "cap-1" }), draftRoot);
+        await quiet();
+        latestSetFiles([bigFile("1.bin")]);
+        await quiet();
+        render(h(DraftProbe, { k: "cap-2" }), draftRoot);
+        await quiet();
+        latestSetFiles([bigFile("2.bin")]);
+        await quiet();
+        render(h(DraftProbe, { k: "cap-3" }), draftRoot);
+        await quiet();
+        latestSetFiles([bigFile("3.bin")]);
+        await quiet();
+        render(h(DraftProbe, { k: "cap-1" }), draftRoot);
+        await quiet();
+        out.capEvictedOldest = latestFiles.length === 0;
+        render(h(DraftProbe, { k: "cap-2" }), draftRoot);
+        await quiet();
+        out.capKeptRecent = latestFiles.length === 1;
+        render(h(DraftProbe, { k: "cap-3" }), draftRoot);
+        await quiet();
+        out.capKeptCurrent = latestFiles.length === 1;
+        render(h(DraftProbe, { k: "cap-4" }), draftRoot);
+        await quiet();
+        latestSetFiles([bigFile("4a.bin"), bigFile("4b.bin"), bigFile("4c.bin")]);
+        await quiet();
+        out.capCurrentNeverEvicted = latestFiles.length === 3;
+        const clearCap4 = latestSetFiles;
+        render(h(DraftProbe, { k: "cap-2" }), draftRoot);
+        await quiet();
+        out.capEvictedForBigCurrent = latestFiles.length === 0;
+        render(h(DraftProbe, { k: "cap-3" }), draftRoot);
+        await quiet();
+        latestSetFiles([]);
+        render(h(DraftProbe, { k: "cap-4" }), draftRoot);
+        await quiet();
+        clearCap4([]);
+        await quiet();
+        render(null, draftRoot);
+        draftRoot.remove();
+
+        // Attachments survive a live.sessionId change when Chat has no fixed id (restart of the open conversation).
+        const restartRoot = document.createElement("div");
+        document.body.appendChild(restartRoot);
+        const rLive1 = { session: "restarting", sessionId: "sid-v1", status: "free", transport: "stream", cwd: "/srv/proj", profile: "personal" };
+        const rLive2 = { ...rLive1, sessionId: "sid-v2" };
+        render(h(ToastHost, null, h(GateHost, null, html`
+            <${Chat} name="restarting" id=${null} live=${rLive1} snapshot=${snap1} exec=${exec} wait=${waits} onBack=${() => {}} />
+        `)), restartRoot);
+        await until(() => restartRoot.querySelector(".composerbox textarea"), "restart composer");
+        const rArea = restartRoot.querySelector(".composerbox textarea");
+        const rDt = new DataTransfer();
+        rDt.items.add(new File(["stay"], "stay.txt", { type: "text/plain" }));
+        rArea.dispatchEvent(new ClipboardEvent("paste", { clipboardData: rDt, bubbles: true, cancelable: true }));
+        await until(() => restartRoot.querySelectorAll(".clipped").length === 1, "restart attachment chip");
+        render(h(ToastHost, null, h(GateHost, null, html`
+            <${Chat} name="restarting" id=${null} live=${rLive2} snapshot=${snap1} exec=${exec} wait=${waits} onBack=${() => {}} />
+        `)), restartRoot);
+        await quiet();
+        out.restartKeepsAttachments = [...restartRoot.querySelectorAll(".clipped .clipname")].some((el) => el.textContent.includes("stay.txt"));
+        restartRoot.querySelector(".clipped button")?.click();
+        await quiet();
+        render(null, restartRoot);
+        restartRoot.remove();
+
+        // Cold start without a snapshot (or with the session present in snapshot) must not fetch archive or flash Resume.
+        const coldRoot = document.createElement("div");
+        document.body.appendChild(coldRoot);
+        archiveFetches = [];
+        render(h(ToastHost, null, h(GateHost, null, html`
+            <${Chat} name="lead" id="id-lead" live=${null} snapshot=${null} exec=${exec} wait=${waits} onBack=${() => {}} />
+        `)), coldRoot);
+        await quiet();
+        await new Promise((r) => setTimeout(r, 60));
+        out.coldStartNoArchiveFetch = !archiveFetches.some((s) => s.includes("id=id-lead"));
+        out.coldStartNoResume = !coldRoot.querySelector(".resumebar");
+        render(h(ToastHost, null, h(GateHost, null, html`
+            <${Chat} name="lead" id="id-lead" live=${null} snapshot=${snap1} exec=${exec} wait=${waits} onBack=${() => {}} />
+        `)), coldRoot);
+        await quiet();
+        await new Promise((r) => setTimeout(r, 60));
+        out.liveInSnapNoResume = !archiveFetches.some((s) => s.includes("id=id-lead")) && !coldRoot.querySelector(".resumebar");
+        render(null, coldRoot);
+        coldRoot.remove();
+
+        // Comma-separated project task numbers both become links.
+        const commaRoot = document.createElement("div");
+        document.body.appendChild(commaRoot);
+        const commaLinks = {
+            session: () => null, byId: () => null, openSession: null,
+            task: (n) => (n === 1224 ? { projectId: 11, number: 1224, title: "A", status: "open" } : n === 1220 ? { projectId: 11, number: 1220, title: "B", status: "done" } : null),
+            openTask: () => {},
+        };
+        render(h(LinkContext.Provider, { value: commaLinks }, html`<div>${inline("Comma #1224,#1220.", { links: commaLinks })}</div>`), commaRoot);
+        await quiet();
+        const commaRefs = [...commaRoot.querySelectorAll("a.taskref")].map((a) => a.textContent);
+        out.commaTasksOK = commaRefs.length === 2 && commaRefs[0] === "#1224" && commaRefs[1] === "#1220";
+        render(null, commaRoot);
+        commaRoot.remove();
+
+        // Usage screen (no onOpenChat) hides session links.
+        const usageRoot = document.createElement("div");
+        document.body.appendChild(usageRoot);
+        render(h(ToastHost, null, h(GateHost, null, html`
+            <${Chat} name="lead" id="id-lead" live=${snap1.sessions[0]} snapshot=${snap1} exec=${exec} wait=${waits} onBack=${() => {}} />
+        `)), usageRoot);
+        await until(() => usageRoot.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "usage chat");
+        out.usageHidesSessionLinks = usageRoot.querySelectorAll("a.sesref").length === 0;
+        render(null, usageRoot);
+        usageRoot.remove();
+
+        // Explicit views: Journal, Brief (live + closed known + closed unknown cwd tail), HeavyRuns.
+        const miscRoot = document.createElement("div");
+        document.body.appendChild(miscRoot);
+        const outerLinks = {
+            session: (n) => (n === "gem-1222" ? { name: "gem-1222", id: "id-gem", live: true } : null),
+            byId: (i) => (i === "id-gem" ? { name: "gem-1222", id: "id-gem", live: true }
+                : i === UUID_CLOSED ? { name: "past-worker", id: UUID_CLOSED, live: false } : null),
+            task: () => null, openSession: () => {}, openTask: null,
+        };
+        render(h(ToastHost, null, h(GateHost, null, html`<${LinkContext.Provider} value=${outerLinks}>
+            <${Journal} />
+            <div class="bcase-b1"><${Brief} id="b1" snapshot=${snap1} onBack=${() => {}} /></div>
+            <div class="bcase-b2"><${Brief} id="b2" snapshot=${snap1} onBack=${() => {}} /></div>
+            <div class="bcase-b3"><${Brief} id="b3" snapshot=${snap1} onBack=${() => {}} /></div>
+            <${HeavyRuns} queue=${{ slots: 2, running: [{ unit: "u1", name: "build", session: "gem-1222", dir: "/srv/proj", since: Date.now() / 1000 - 10, taken: 1024 }] }} />
+        <//>`)), miscRoot);
+        await until(() => miscRoot.querySelector(".entry")
+            && miscRoot.querySelector(".bcase-b1 .bdecision-head")
+            && miscRoot.querySelector(".bcase-b2 .bdecision-head")
+            && miscRoot.querySelector(".bcase-b3 .bdecision-head")
+            && miscRoot.querySelector(".heavy"), "explicit views");
+        out.journalLink = Boolean(miscRoot.querySelector(".entry a.sesref"));
+        out.briefLink = Boolean(miscRoot.querySelector(".bcase-b1 .bdecision-head a.sesref"));
+        const b2A = miscRoot.querySelector(".bcase-b2 .bdecision-head a.sesref");
+        const b3A = miscRoot.querySelector(".bcase-b3 .bdecision-head a.sesref");
+        out.briefClosedKnownOK = Boolean(b2A && b2A.textContent.trim() === "past-worker" && b2A.classList.contains("closed"));
+        out.briefClosedUnknownTailOK = Boolean(b3A && b3A.textContent.trim() === "proj" && b3A.classList.contains("closed"));
+        out.heavyLink = Boolean(miscRoot.querySelector(".heavy a.sesref"));
+        render(null, miscRoot);
+        miscRoot.remove();
+    } catch (e) {
+        out.error = String(e && (e.stack || e.message || e));
+    }
+    window.done = out;
+})();
+</script>

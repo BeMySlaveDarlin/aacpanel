@@ -3,7 +3,7 @@
 // parent and children, active step with current task, editable checklist, and
 // session facts tiles.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
@@ -21,6 +21,7 @@ import { clockOf } from "./checklist.js";
 import { modelTitle, whereOf } from "./head.js";
 import { effortName, modeName } from "./picker.js";
 import { roleWhy } from "./role.js";
+import { LinkContext } from "../../links.js";
 
 const MARK_DEBOUNCE_MS = 1000;
 const HOLD_TIMEOUT_MS = 10000;
@@ -720,6 +721,7 @@ export function SessionCard({
     phone = false, onEditRole, onOpenSession, onOpenTask,
 }) {
     const remote = isRemote(name);
+    const links = useContext(LinkContext);
     const row = live || archive;
     const title = shownName(row, name);
     const roleText = (live && live.role) || "";
@@ -727,6 +729,9 @@ export function SessionCard({
     const sessions = (snapshot && snapshot.sessions) || [];
     const parentName = openedBy(row);
     const parentLive = parentName ? sessions.find((s) => s.session === parentName) : null;
+    const parentClosedId = !parentLive && parentName
+        ? ((row && row.parent && row.parent.sessionId) || "")
+        : "";
     const kids = name ? sessions.filter((s) => openedBy(s) === name) : [];
     const native = Boolean(checklist && checklist.native);
     const told = Boolean(checklist && checklist.edited && !native && !remote);
@@ -789,6 +794,13 @@ export function SessionCard({
                         : parentLive
                         ? html`<button class="sescard-link" type="button" onClick=${() => onOpenSession(parentLive)}>
                             <span>${stripKey(parentLive.session)}</span>
+                            <span class="sescard-chev">${Icon.chevron()}</span>
+                          </button>`
+                        : parentClosedId && onOpenSession
+                        ? html`<button class="sescard-link closed" type="button"
+                                       onClick=${() => onOpenSession({ session: parentName, sessionId: parentClosedId, live: false })}>
+                            <span class="sescard-gone">${stripKey(parentName)}</span>
+                            <span class="sescard-closed">closed</span>
                             <span class="sescard-chev">${Icon.chevron()}</span>
                           </button>`
                         : html`<span class="sescard-gone">${stripKey(parentName)}</span><span class="sescard-closed">closed</span>`}

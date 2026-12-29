@@ -354,7 +354,12 @@ function contourOfTalk(talk, { all, pageOf, map, limits }) {
     const live = liveOf(all, talk);
     if (live) return pageOf(live);
     const row = talk && talk.row;
-    if (!row) return "";
+    if (!row) {
+        if (!talk || !talk.profile) return "";
+        const byProfile = ((limits && limits.contours) || []).find((c) => c.profile === talk.profile);
+        const mapped = byProfile && map.find((e) => e.id === byProfile.contour);
+        return mapped ? mapped.profile : contourName(talk.profile);
+    }
     const project = row.project && row.project.id;
     const holder = project && map.find((e) => (e.groups || []).some((g) => (g.projects || []).some((p) => p.id === project)));
     if (holder) return holder.profile;

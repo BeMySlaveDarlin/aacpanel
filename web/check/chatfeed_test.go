@@ -250,16 +250,20 @@ func TestChatDropsPreviousSessionState(t *testing.T) {
 	const chatFile = "src/screens/chat.js"
 	src := screenSrc(t, chatFile)
 
-	const marker = "setFiles([]);"
+	const marker = "useDraftFiles("
 	if !strings.Contains(src, marker) {
-		t.Fatalf("%s: attachments are not reset on a session switch — a file from the previous "+
+		t.Fatalf("%s: attachments are not keyed per conversation — a file from the previous "+
 			"session goes into the new one together with the reply", chatFile)
+	}
+	draftFiles := jsBlock(t, chatFile, src, "export function useDraftFiles(")
+	if !strings.Contains(draftFiles, "useEffect(() => {\n        setState(read(key));\n    }, [key]);") {
+		t.Errorf("%s: useDraftFiles does not switch attachments on [key]", chatFile)
 	}
 	if !strings.Contains(src, "setLocal([]);") {
 		t.Errorf("%s: unconfirmed replies of the previous session stay in the feed of the new one", chatFile)
 	}
 
-	tail := src[strings.Index(src, marker):]
+	tail := src[strings.Index(src, "setLocal([]);"):]
 	deps := strings.Index(tail, "}, [name, id]);")
 	if deps < 0 || deps > 600 {
 		t.Errorf("%s: the reset is not tied to a change of [name, id] — on the desktop it never fires at all", chatFile)

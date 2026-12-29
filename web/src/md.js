@@ -13,6 +13,7 @@ import { Icon } from "./ui/icons.js";
 import { SideScroll } from "./ui/sidescroll.js";
 import { highlight, kept, langOf } from "./hl.js";
 import { MermaidBlock } from "./mermaid.js";
+import { CodeRef, TaskRef, looksLikeSession } from "./links.js";
 
 // PathRoot carries the session's working directory to markdown rendered inside
 // a conversation, so file:// references are labelled relative to it while
@@ -94,15 +95,51 @@ export function isPath(token) {
 
 const CODE_EXT = /\.(js|css|go|py|sh|md|json|ya?ml|html|sql|txt|toml|ini|conf|mod|sum|env|jsonl|tsx?|jsx?)(:\d+)?$/i;
 
-export function inline(text) {
-    const src = String(text);
+const TASK_REF = /#([1-9]\d*)/g;
+const TASK_LEAD = /^[\s(\[{«"'—–,]$/;
+const TASK_TAIL = /^[\p{L}\p{N}_/#]$/u;
+
+function linkTasks(text, links) {
+    if (!links || !links.openTask) return text;
     const out = [];
     let last = 0;
+    for (const m of text.matchAll(TASK_REF)) {
+        const at = m.index;
+        const digits = m[1];
+        if (at > 0 && !TASK_LEAD.test(text[at - 1])) continue;
+        const end = at + m[0].length;
+        if (end < text.length && TASK_TAIL.test(text[end])) continue;
+        if (digits.length === 6 || digits.length === 8) continue;
+        const number = Number(digits);
+        if (!links.task(number)) continue;
+        if (at > last) out.push(text.slice(last, at));
+        out.push(html`<${TaskRef} number=${number} />`);
+        last = end;
+    }
+    if (!out.length) return text;
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+}
+
+export function inline(text, opts = null) {
+    const src = String(text);
+    const out = [];
+    const noTasks = Boolean(opts && opts.noTasks);
+    const links = opts && opts.links;
     const pushText = (chunk) => {
         const linked = autolink(chunk);
-        if (Array.isArray(linked)) out.push(...linked);
-        else out.push(linked);
+        const parts = Array.isArray(linked) ? linked : [linked];
+        for (const part of parts) {
+            if (!noTasks && links && typeof part === "string") {
+                const tasks = linkTasks(part, links);
+                if (Array.isArray(tasks)) out.push(...tasks);
+                else out.push(tasks);
+            } else {
+                out.push(part);
+            }
+        }
     };
+    let last = 0;
     for (const m of src.matchAll(INLINE)) {
         if (m.index > last) pushText(src.slice(last, m.index));
         const token = m[0];
@@ -110,13 +147,15 @@ export function inline(text) {
             const body = token.slice(1, -1);
             out.push(isPath(body)
                 ? html`<code class="path" data-path=${body}>${body}</code>`
+                : links && links.openSession && looksLikeSession(body) && links.session(body)
+                ? html`<${CodeRef} text=${body} />`
                 : html`<code class="copyable">${body}</code>`);
         } else if (token.startsWith("**")) {
             // What is set in bold or italics is text like any other: an address
             // or a link in it is followed, not shown as dead words.
-            out.push(html`<b>${inline(token.slice(2, -2))}</b>`);
+            out.push(html`<b>${inline(token.slice(2, -2), opts)}</b>`);
         } else if (token.startsWith("*")) {
-            out.push(html`<i>${inline(token.slice(1, -1))}</i>`);
+            out.push(html`<i>${inline(token.slice(1, -1), opts)}</i>`);
         } else {
             const cut = token.indexOf("](");
             out.push(link(token.slice(1, cut), token.slice(cut + 2, -1).trim()));
@@ -231,6 +270,9 @@ function Code({ lang, children }) {
 
 export function render(text, opts) {
     const breaks = Boolean(opts && opts.breaks);
+    const links = opts && opts.links;
+    const inlineOpts = links ? { links } : null;
+    const headingOpts = links ? { links, noTasks: true } : { noTasks: true };
     const lines = String(text || "").split("\n");
     const out = [];
     let i = 0;
@@ -284,9 +326,9 @@ export function render(text, opts) {
                 <div class=${`mdtab${head.length <= 3 ? " mdfit" : ""}`}>
                     <div class="mdtable">
                         <table>
-                            <thead><tr>${head.map((c, col) => html`<th class=${cls[col]}>${hard(cellLines(c))}</th>`)}</tr></thead>
+                            <thead><tr>${head.map((c, col) => html`<th class=${cls[col]}>${hard(cellLines(c), inlineOpts)}</th>`)}</tr></thead>
                             <tbody>
-                                ${rows.map((r, n) => html`<tr key=${n}>${r.map((c, col) => html`<td class=${cls[col]}>${hard(cellLines(c))}</td>`)}</tr>`)}
+                                ${rows.map((r, n) => html`<tr key=${n}>${r.map((c, col) => html`<td class=${cls[col]}>${hard(cellLines(c), inlineOpts)}</td>`)}</tr>`)}
                             </tbody>
                         </table>
                     </div>
@@ -301,7 +343,7 @@ export function render(text, opts) {
         const heading = /^(#{1,4})\s+(.*)$/.exec(line);
         if (heading) {
             const level = Math.min(heading[1].length, 3);
-            out.push(html`<div class=${`mdh mdh${level}`}>${inline(heading[2])}</div>`);
+            out.push(html`<div class=${`mdh mdh${level}`}>${inline(heading[2], headingOpts)}</div>`);
             i += 1;
             continue;
         }
@@ -322,7 +364,7 @@ export function render(text, opts) {
                 <blockquote class="mdquote">
                     <button type="button" class="mdcopy" data-md=${quote.join("\n")}
                         title="Copy the quote" aria-label="Copy the quote">${Icon.copy()}</button>
-                    ${inline(quote.join(" "))}
+                    ${inline(quote.join(" "), inlineOpts)}
                 </blockquote>
             `);
             continue;
@@ -331,7 +373,7 @@ export function render(text, opts) {
         const bullet = /^\s*([-*+])\s+/;
         const numbered = /^\s*(\d+)[.)]\s+/;
         if (bullet.test(line) || numbered.test(line)) {
-            const words = (it) => (breaks ? hard(it) : inline(it.join(" ")));
+            const words = (it) => (breaks ? hard(it, inlineOpts) : inline(it.join(" "), inlineOpts));
             const depthOf = (row) => row.length - row.trimStart().length;
             const isItem = (row) => bullet.test(row) || numbered.test(row);
             // list reads the items that stand at the indent of its first line.
@@ -390,7 +432,7 @@ export function render(text, opts) {
             para.push(lines[i]);
             i += 1;
         }
-        out.push(html`<p>${breaks ? hard(para) : inline(para.join(" "))}</p>`);
+        out.push(html`<p>${breaks ? hard(para, inlineOpts) : inline(para.join(" "), inlineOpts)}</p>`);
     }
 
     return out;
@@ -438,11 +480,11 @@ function cellLines(cell) {
         .split("\n");
 }
 
-function hard(lines) {
+function hard(lines, opts = null) {
     const out = [];
     for (let n = 0; n < lines.length; n++) {
         if (n) out.push(html`<br />`);
-        out.push(inline(lines[n]));
+        out.push(inline(lines[n], opts));
     }
     return out;
 }

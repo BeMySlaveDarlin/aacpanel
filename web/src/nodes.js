@@ -27,6 +27,7 @@ const ALLOWED_ROUTES = new Set([
     "chat/file/download",
     "chat/file/page",
     "sessions/archive",
+    "sessions/names",
     "session/permission",
     "session/models",
     "session/commands",

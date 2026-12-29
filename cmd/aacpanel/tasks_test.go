@@ -76,7 +76,22 @@ func TestTaskHTTPImportsOnlyMappedProjectsAndServesReadsPG(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &period); err != nil || period.TotalTasks != 2 || len(period.Groups) != 2 {
 		t.Fatalf("period: %s, %v", w.Body.String(), err)
 	}
-	for _, path := range []string{"/api/tasks?project=bad", "/api/tasks?status=bad", "/api/tasks?offset=-1", "/api/tasks/period?contour=1&from=bad", "/api/tasks/period?contour=1", "/api/projects/bad/tasks/1", fmt.Sprintf("/api/projects/%d/tasks/bad", project)} {
+	w = request("GET", fmt.Sprintf("/api/tasks/numbers?project=%d", project), 200)
+	var nums struct {
+		ProjectID int                `json:"projectId"`
+		Tasks     []store.TaskNumber `json:"tasks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &nums); err != nil || nums.ProjectID != project || len(nums.Tasks) != 2 {
+		t.Fatalf("numbers: %s, %v", w.Body.String(), err)
+	}
+	if nums.Tasks[0].Number != 1 || nums.Tasks[0].Status != "open" || nums.Tasks[1].Number != 2 || nums.Tasks[1].Status != "done" {
+		t.Fatalf("numbers mismatch: %+v", nums.Tasks)
+	}
+	w = request("GET", fmt.Sprintf("/api/tasks/numbers?project=%d", project+100000), 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &nums); err != nil || len(nums.Tasks) != 0 {
+		t.Fatalf("other project numbers: %s, %v", w.Body.String(), err)
+	}
+	for _, path := range []string{"/api/tasks?project=bad", "/api/tasks?status=bad", "/api/tasks?offset=-1", "/api/tasks/numbers", "/api/tasks/numbers?project=0", "/api/tasks/numbers?project=bad", "/api/tasks/period?contour=1&from=bad", "/api/tasks/period?contour=1", "/api/projects/bad/tasks/1", fmt.Sprintf("/api/projects/%d/tasks/bad", project)} {
 		request("GET", path, 400)
 	}
 	request("GET", fmt.Sprintf("/api/projects/%d/tasks/999", project), 404)

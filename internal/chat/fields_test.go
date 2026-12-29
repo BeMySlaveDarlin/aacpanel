@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -361,6 +362,87 @@ func TestEveryObserverAndAlarmFieldTheCollectorSendsHasAPlace(t *testing.T) {
 					"the value is dropped between the two, silently", key, c.fn, c.types)
 			}
 		}
+	}
+}
+
+// Session links rely on ToolCall.Session, Item.Session and SessionNames
+// surviving the collector-to-Go wire format without silently dropping fields.
+func TestSessionLinkFieldsSurviveCollectorRoundTrip(t *testing.T) {
+	itemRaw := []byte(`{"role":"mail","from":"question","source":"panel","session":"gem-1222","text":"Child gem-1222 asks","pos":1}`)
+	var item Item
+	if err := json.Unmarshal(itemRaw, &item); err != nil {
+		t.Fatal(err)
+	}
+	if item.Session != "gem-1222" {
+		t.Fatalf("Item.Session dropped: %+v", item)
+	}
+	callRaw := []byte(`{"name":"aacpanel: session_open","arg":"gem-2","session":"gem-2","seq":0,"pos":1,"index":0}`)
+	var call ToolCall
+	if err := json.Unmarshal(callRaw, &call); err != nil {
+		t.Fatal(err)
+	}
+	if call.Session != "gem-2" || call.Arg != "gem-2" {
+		t.Fatalf("ToolCall.Session dropped: %+v", call)
+	}
+	replyRaw := []byte(`{"ok":true,"sessionNames":[{"name":"worker","id":"11111111-1111-4111-8111-111111111111","lastAt":"2026-12-29T10:00:00Z","profile":"personal","alias":"codex-11111111"}]}`)
+	var reply Reply
+	if err := json.Unmarshal(replyRaw, &reply); err != nil {
+		t.Fatal(err)
+	}
+	if len(reply.Names) != 1 || reply.Names[0].Name != "worker" || reply.Names[0].Alias != "codex-11111111" {
+		t.Fatalf("Reply.Names dropped: %+v", reply.Names)
+	}
+}
+
+// TestSessionLinkFieldsThroughRealCollector runs the Python collector directly
+// against a transcript with session_open and a panel child question and parses
+// its raw JSON output into chat.Reply, catching dropped fields across Python->Go.
+func TestSessionLinkFieldsThroughRealCollector(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "11111111-1111-4111-8111-111111111111.jsonl")
+	lines := strings.Join([]string{
+		`{"type":"assistant","timestamp":"2026-12-29T10:00:00Z","message":{"content":[{"type":"tool_use","id":"tu1","name":"mcp__aacpanel__session_open","input":{"dir":"/srv/proj","name":"gem"}}]}}`,
+		`{"type":"user","timestamp":"2026-12-29T10:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"The panel opened a session in /srv/proj, account personal: session gem-2 started."}]}}`,
+		`{"type":"user","timestamp":"2026-12-29T10:00:02Z","message":{"content":"<cross-session-message from-name=\"panel question\">Child gem-2 (personal) asks a question.\nAsk id: a1</cross-session-message>"}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(transcript, []byte(lines), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	agentDir := filepath.Join("..", "..", "agent")
+	script := `import json, sys; sys.path.insert(0, sys.argv[1]); from chat.window import feed; print(json.dumps({"ok": True, **feed(sys.argv[2], 20)}))`
+	cmd := exec.Command(py, "-c", script, agentDir, transcript)
+	cmd.Env = append(os.Environ(), "AACP_STATE_DIR="+dir)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("collector script failed: %v", err)
+	}
+	var reply Reply
+	if err := json.Unmarshal(out, &reply); err != nil {
+		t.Fatalf("unmarshal collector reply: %v (%s)", err, out)
+	}
+	if len(reply.Items) < 2 {
+		t.Fatalf("expected tools + mail items, got %+v", reply.Items)
+	}
+	var gotCall *ToolCall
+	var gotMail *Item
+	for i := range reply.Items {
+		it := &reply.Items[i]
+		if it.Role == "tools" && len(it.Calls) == 1 {
+			gotCall = &it.Calls[0]
+		}
+		if it.Role == "mail" && it.Source == "panel" && it.From == "question" {
+			gotMail = it
+		}
+	}
+	if gotCall == nil || gotCall.Arg != "gem-2" || gotCall.Session != "gem-2" {
+		t.Fatalf("session_open call lost granted name across Python->Go: %+v (raw: %s)", gotCall, out)
+	}
+	if gotMail == nil || gotMail.Session != "gem-2" {
+		t.Fatalf("panel question mail lost session across Python->Go: %+v (raw: %s)", gotMail, out)
 	}
 }
 

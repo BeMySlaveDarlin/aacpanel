@@ -1,3 +1,4 @@
+import { useContext } from "preact/hooks";
 import { html } from "../../html.js";
 import { render } from "../../md.js";
 import { useEndpoint } from "../../history.js";
@@ -5,8 +6,10 @@ import { Sheet } from "../../ui/sheet.js";
 import { Trouble } from "../../ui/trouble.js";
 import { Heading, Issue, Person, Priority } from "./parts.js";
 import { age, eventDate, eventWords } from "./state.js";
+import { LinkContext, SessionRef } from "../../links.js";
 
 export function TaskSheet({ task, onClose }) {
+    const links = useContext(LinkContext);
     const state = useEndpoint(`/api/projects/${task.projectId}/tasks/${task.number}`, "the task");
     const detail = state.kind === "ready" ? state.data : null;
     const row = detail ? detail.task : task;
@@ -22,24 +25,29 @@ export function TaskSheet({ task, onClose }) {
             ${state.error && html`<${Trouble} what="Task" error=${state.error} />`}
             ${detail && html`
                 <div class="tqnow"><span class="tqnowlabel">Last activity</span>
-                    <p>${age(row.lastEventAt)} · ${row.lastActorName || "session unknown"}</p>
+                    <p>${age(row.lastEventAt)} · ${(row.lastActorName || row.lastActor)
+                        ? html`<${SessionRef} name=${row.lastActorName || ""} id=${row.lastActor || ""} label=${row.lastActorName || String(row.lastActor || "").slice(0, 8)} onAfterOpen=${onClose} />`
+                        : "session unknown"}</p>
                 </div>
                 <div class="tqpeople" aria-label="Who touched this task">
-                    ${(row.people || []).map((person) => html`<${Person} key=${person.name} person=${person} count />`)}
+                    ${(row.people || []).map((person) => html`<${Person} key=${person.name} person=${person} count onAfterOpen=${onClose} />`)}
                 </div>
-                <div class="msg tqbody">${render(row.markdown || "No description.")}</div>
+                <div class="msg tqbody">${render(row.markdown || "No description.", { links })}</div>
                 <${Heading} count=${detail.events.length}>Events<//>
                 <ol class="tqevents">${detail.events.map((event) => html`
                     <li key=${event.id}>
                         <time datetime=${event.at}>${eventDate(event)}</time>
-                        <span>${eventWords(event)}</span><span class="tqwho">${event.actorName || event.actor || "session unknown"}</span>
+                        <span>${eventWords(event)}</span><span class="tqwho">${(event.actorName || event.actor)
+                            ? html`<${SessionRef} name=${event.actorName || ""} id=${event.actor || ""} label=${event.actorName || String(event.actor || "").slice(0, 8)} onAfterOpen=${onClose} />`
+                            : "session unknown"}</span>
                     </li>
                 `)}</ol>
                 ${detail.handoffs.length > 0 && html`
                     <${Heading} count=${detail.handoffs.length}>Handoffs<//>
                     ${detail.handoffs.map((handoff) => html`<details class="tqhandoff" key=${handoff.file}>
                         <summary>${handoff.title || handoff.key}</summary>
-                        <div class="msg">${render(typeof handoff.body === "string" ? handoff.body : "")}</div>
+                        ${(handoff.sessionName || handoff.session) && html`<div class="tqmeta"><span class="tqwho"><${SessionRef} name=${handoff.sessionName || ""} id=${handoff.session || ""} label=${handoff.sessionName || String(handoff.session || "").slice(0, 8)} onAfterOpen=${onClose} /></span></div>`}
+                        <div class="msg">${render(typeof handoff.body === "string" ? handoff.body : "", { links })}</div>
                     </details>`)}
                 `}
             `}

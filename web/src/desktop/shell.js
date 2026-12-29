@@ -33,6 +33,7 @@ import { JOURNAL, PANELS, RightPanel } from "./panels.js";
 import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
 import { MAX, MIN, useScale } from "./scale.js";
+import { LinkContext, linkChat, useSessionLinks } from "../links.js";
 
 export const SECTIONS = [
     { id: "home", label: "Home", icon: Icon.orbit },
@@ -76,6 +77,7 @@ function talkOf(chat) {
     const talk = { name: chat.name, id: typeof chat.id === "string" && chat.id ? chat.id : null };
     if (chat.follow === true) talk.follow = true;
     if (chat.archived === true) talk.archived = true;
+    if (typeof chat.profile === "string" && chat.profile) talk.profile = chat.profile;
     return talk;
 }
 
@@ -385,6 +387,12 @@ export function DesktopShell({
         setReveal(target);
         goSection("sessions");
     }, [goSection, showChat]);
+    const outerLinks = useSessionLinks({
+        snapshot: viewSnapshot,
+        onOpenChat: (talk) => openChat(talk.live
+            ? { name: talk.name, id: talk.id || null, follow: true }
+            : { name: talk.name, id: talk.id, archived: true, row: null, profile: talk.profile || "" }),
+    });
 
     // The terminals are a section where the listener has the terminal route:
     // elsewhere the section has no button, and a kept one opens home.
@@ -689,12 +697,22 @@ export function DesktopShell({
                 wait=${wait}
                 archive=${chat.archived ? chat.row : null}
                 toAct=${chat.toAct || null}
-                onBack=${() => setChat(null)}
+                onBack=${() => {
+                    if (chat && chat.from) {
+                        openChat(chat.from);
+                        return;
+                    }
+                    setChat(null);
+                }}
                 onUsage=${() => { setChat(null); goSection("home"); }}
                 onTerm=${term.route && !remoteChat ? openTerm : null}
-                onOpenChat=${(talk) => openChat(talk.live
-                    ? { name: talk.name, id: null }
-                    : { name: talk.name, id: talk.id, archived: true, row: null })}
+                onOpenChat=${(talk) => {
+                    const next = talk.live
+                        ? { name: talk.name, id: talk.id || null, follow: true }
+                        : { name: talk.name, id: talk.id, archived: true, row: null, profile: talk.profile || "" };
+                    const target = linkChat(chat, next);
+                    if (target !== chat) openChat(target);
+                }}
             />
         </section>`;
     };
@@ -732,6 +750,7 @@ export function DesktopShell({
     return html`
         <div class=${`deskshell${labels ? "" : " compact"}`} ref=${shellRef}>
             <${MenuHost}>
+            <${LinkContext.Provider} value=${outerLinks}>
                 <div class="dktip" ref=${tipRef} role="tooltip"></div>
                 <div class="dkworkspace">
                     <nav class="dkrail" aria-label="Sections">
@@ -852,6 +871,7 @@ export function DesktopShell({
                         <button type="button" disabled=${updating} onClick=${onApplyUpdate}>update</button>
                     </div>
                 `}
+            <//>
             <//>
         </div>
     `;

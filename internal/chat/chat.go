@@ -62,6 +62,8 @@ type Item struct {
 	Use     string      `json:"use,omitempty"`
 	// A background task done: its id, by which its output or its agent opens.
 	Task string `json:"task,omitempty"`
+	// Session is a session name referenced explicitly by a panel question.
+	Session string `json:"session,omitempty"`
 	// A brief card: which document it is and how much of it asks something.
 	BriefID   string  `json:"id,omitempty"`
 	Eyebrow   string  `json:"eyebrow,omitempty"`
@@ -242,6 +244,33 @@ type ArchivePage struct {
 	Offset int          `json:"offset"`
 }
 
+// SessionNamesReq asks for the latest archived conversation per session name
+// within Days.
+type SessionNamesReq struct {
+	Days int `json:"days,omitempty"`
+}
+
+// SessionName is one archived session name returned by SessionNames.
+type SessionName struct {
+	Name    string `json:"name"`
+	ID      string `json:"id"`
+	LastAt  string `json:"lastAt,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	Alias   string `json:"alias,omitempty"`
+}
+
+// SessionNames returns the latest archived conversation per session name within days.
+func (c *Client) SessionNames(ctx context.Context, days int) ([]SessionName, error) {
+	reply, err := c.Feed(ctx, Req{Names: &SessionNamesReq{Days: days}})
+	if err != nil {
+		return nil, err
+	}
+	if reply.Names == nil {
+		return []SessionName{}, nil
+	}
+	return reply.Names, nil
+}
+
 // Archive returns a page of the session archive.
 func (c *Client) Archive(ctx context.Context, want ArchiveReq) (ArchivePage, error) {
 	reply, err := c.Feed(ctx, Req{Archive: &want})
@@ -269,6 +298,8 @@ type ToolCall struct {
 	// as an error. Each is absent rather than false when it does not hold.
 	Open   bool `json:"open,omitempty"`
 	Failed bool `json:"failed,omitempty"`
+	// Session is the target or granted session name of a session control call.
+	Session string `json:"session,omitempty"`
 	// Shots are the pictures the call returned: a file it read, a page it
 	// took a shot of.
 	Shots []Shot `json:"shots,omitempty"`
@@ -580,25 +611,26 @@ type Reply struct {
 	Media      string            `json:"media,omitempty"`
 	Data       string            `json:"data,omitempty"`
 	Call
-	Archive *ArchivePage `json:"archive,omitempty"`
-	Briefs  []BriefCard  `json:"briefs,omitempty"`
-	Brief   *Brief       `json:"brief,omitempty"`
-	Repo    *RepoOut     `json:"repo,omitempty"`
-	Pages   []PageCard   `json:"pages,omitempty"`
-	Page    *Page        `json:"page,omitempty"`
-	Dropped string       `json:"dropped,omitempty"`
-	State   *Work        `json:"state,omitempty"`
-	Text    string       `json:"text,omitempty"`
-	Cut     bool         `json:"cut,omitempty"`
-	Letters []Letter     `json:"letters,omitempty"`
-	Name    string       `json:"name,omitempty"`
-	Binary  bool         `json:"binary,omitempty"`
-	Kind    string       `json:"kind,omitempty"`
-	Mode    string       `json:"mode,omitempty"`
-	Offset  int64        `json:"offset"`
-	Next    int64        `json:"next,omitempty"`
-	TooBig  bool         `json:"tooBig,omitempty"`
-	Mtime   string       `json:"mtime,omitempty"`
+	Archive *ArchivePage  `json:"archive,omitempty"`
+	Names   []SessionName `json:"sessionNames,omitempty"`
+	Briefs  []BriefCard   `json:"briefs,omitempty"`
+	Brief   *Brief        `json:"brief,omitempty"`
+	Repo    *RepoOut      `json:"repo,omitempty"`
+	Pages   []PageCard    `json:"pages,omitempty"`
+	Page    *Page         `json:"page,omitempty"`
+	Dropped string        `json:"dropped,omitempty"`
+	State   *Work         `json:"state,omitempty"`
+	Text    string        `json:"text,omitempty"`
+	Cut     bool          `json:"cut,omitempty"`
+	Letters []Letter      `json:"letters,omitempty"`
+	Name    string        `json:"name,omitempty"`
+	Binary  bool          `json:"binary,omitempty"`
+	Kind    string        `json:"kind,omitempty"`
+	Mode    string        `json:"mode,omitempty"`
+	Offset  int64         `json:"offset"`
+	Next    int64         `json:"next,omitempty"`
+	TooBig  bool          `json:"tooBig,omitempty"`
+	Mtime   string        `json:"mtime,omitempty"`
 
 	BriefGuide *string `json:"briefGuide,omitempty"`
 
@@ -661,33 +693,34 @@ type Call struct {
 
 // Req is what is asked of the agent.
 type Req struct {
-	Waiting   []string    `json:"waiting,omitempty"`
-	Session   string      `json:"session"`
-	Parent    string      `json:"parent,omitempty"`
-	Limit     int         `json:"limit,omitempty"`
-	Before    *int64      `json:"before,omitempty"`
-	After     *int64      `json:"after,omitempty"`
-	Image     *ImageRef   `json:"image,omitempty"`
-	CallRef   *ImageRef   `json:"call,omitempty"`
-	Text      *TextRef    `json:"text,omitempty"`
-	Archive   *ArchiveReq `json:"archive,omitempty"`
-	Briefs    *BriefsReq  `json:"briefs,omitempty"`
-	Brief     string      `json:"brief,omitempty"`
-	Pages     *PagesReq   `json:"pages,omitempty"`
-	Page      string      `json:"page,omitempty"`
-	DropBrief *DropBrief  `json:"dropBrief,omitempty"`
-	Notes     *NotesReq   `json:"notes,omitempty"`
-	Task      *TaskRef    `json:"task,omitempty"`
-	Observer  *TaskRef    `json:"observer,omitempty"`
-	File      string      `json:"file,omitempty"`
-	Raw       string      `json:"raw,omitempty"`
-	Offset    int64       `json:"offset,omitempty"`
-	Bytes     int         `json:"bytes,omitempty"`
-	Agent     string      `json:"agent,omitempty"`
-	State     bool        `json:"state,omitempty"`
-	Repo      *RepoReq    `json:"repo,omitempty"`
-	Subagent  string      `json:"subagent,omitempty"`
-	Search    *SearchReq  `json:"search,omitempty"`
+	Waiting   []string         `json:"waiting,omitempty"`
+	Session   string           `json:"session"`
+	Parent    string           `json:"parent,omitempty"`
+	Limit     int              `json:"limit,omitempty"`
+	Before    *int64           `json:"before,omitempty"`
+	After     *int64           `json:"after,omitempty"`
+	Image     *ImageRef        `json:"image,omitempty"`
+	CallRef   *ImageRef        `json:"call,omitempty"`
+	Text      *TextRef         `json:"text,omitempty"`
+	Archive   *ArchiveReq      `json:"archive,omitempty"`
+	Names     *SessionNamesReq `json:"sessionNames,omitempty"`
+	Briefs    *BriefsReq       `json:"briefs,omitempty"`
+	Brief     string           `json:"brief,omitempty"`
+	Pages     *PagesReq        `json:"pages,omitempty"`
+	Page      string           `json:"page,omitempty"`
+	DropBrief *DropBrief       `json:"dropBrief,omitempty"`
+	Notes     *NotesReq        `json:"notes,omitempty"`
+	Task      *TaskRef         `json:"task,omitempty"`
+	Observer  *TaskRef         `json:"observer,omitempty"`
+	File      string           `json:"file,omitempty"`
+	Raw       string           `json:"raw,omitempty"`
+	Offset    int64            `json:"offset,omitempty"`
+	Bytes     int              `json:"bytes,omitempty"`
+	Agent     string           `json:"agent,omitempty"`
+	State     bool             `json:"state,omitempty"`
+	Repo      *RepoReq         `json:"repo,omitempty"`
+	Subagent  string           `json:"subagent,omitempty"`
+	Search    *SearchReq       `json:"search,omitempty"`
 
 	BriefGuide bool `json:"briefGuide,omitempty"`
 

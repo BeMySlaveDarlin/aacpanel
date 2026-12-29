@@ -98,6 +98,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/chat/file/download", g.page(s.apiChatDownload))
 	mux.Handle("GET /api/chat/file/page", g.page(s.apiChatFilePage))
 	mux.Handle("GET /api/sessions/archive", g.page(s.apiSessionsArchive))
+	mux.Handle("GET /api/sessions/names", g.page(s.apiSessionsNames))
 	// The viewer: everything about a repository comes through the agent, and
 	// the diff is cut and coloured here before it goes on the wire.
 	mux.Handle("GET /api/repo/refs", g.page(s.apiRepoRefs))
@@ -171,6 +172,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/profiles", g.page(s.apiProfiles))
 	mux.Handle("GET /api/tasks", g.page(s.apiTasks))
 	mux.Handle("GET /api/tasks/board", g.page(s.apiTaskBoard))
+	mux.Handle("GET /api/tasks/numbers", g.page(s.apiTaskNumbers))
 	mux.Handle("GET /api/tasks/period", g.page(s.apiTaskPeriod))
 	mux.Handle("GET /api/tasks/summary", g.page(s.apiTaskSummary))
 	mux.Handle("POST /api/tasks/summary", g.page(s.apiTaskSummary))

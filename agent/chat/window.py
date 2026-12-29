@@ -141,6 +141,10 @@ def fold(rows, limit, before, after):
             call["undelivered"] = mark["undelivered"]
         if mark.get("claim"):
             call["claim"] = mark["claim"]
+        if mark.get("arg"):
+            call["arg"] = mark["arg"]
+        if mark.get("session"):
+            call["session"] = mark["session"]
         touch(group, rows_of)
 
     def open_calls():
@@ -216,6 +220,8 @@ def fold(rows, limit, before, after):
                     "use": item.get("use", "")}
             if item.get("edited"):
                 call["edited"] = item["edited"]
+            if item.get("session"):
+                call["session"] = item["session"]
             if item.get("open"):
                 call["open"] = True
             kind = item.get("kind", "other")

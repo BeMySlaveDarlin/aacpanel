@@ -34,6 +34,7 @@ import { pure } from "../../ui/pure.js";
 import { useTick } from "./now.js";
 import { PlaceCard, readPlace } from "./place.js";
 import { CutNotice, useFullText } from "./fulltext.js";
+import { SessionRef, LinkContext } from "../../links.js";
 
 // FeedWrites is what the screen of a feed lends its messages for their
 // menus: quote(text) and edit(text) put words into the composer, where
@@ -54,6 +55,7 @@ export const FeedWrites = createContext(null);
 export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCommand, onShell, copies, onPage, onTask, onAgent, secrets, onSecret, act, onAct, onDock, onClaimWithdraw, chain }) {
     const menu = useMenu();
     const writes = useContext(FeedWrites) || {};
+    const links = useContext(LinkContext);
     const full = useFullText(session, id, item, writes.stay);
     if (item.role === "shots") {
         return html`<${Shots} shots=${item.shots} session=${session} id=${id} pos=${item.pos} />`;
@@ -77,7 +79,7 @@ export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCom
         return html`
             <div class="msg ai mmind">
                 ${item.head !== false && html`<div class="mmtag">thinking</div>`}
-                ${full.ready ? render(full.ready.text, { onRun: writes.onRun }) : render(item.text, { onRun: writes.onRun })}
+                ${full.ready ? render(full.ready.text, { onRun: writes.onRun, links }) : render(item.text, { onRun: writes.onRun, links })}
                 ${item.cut && html`<${CutNotice} item=${item} full=${full} kind="thinking" />`}
             </div>
         `;
@@ -235,8 +237,8 @@ export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCom
                 ${copied !== "" && html`<button class="cmdcopy msgcopy" type="button" aria-label="copy the message"
                                         data-md=${copied}>${Icon.copy()}</button>`}
                 ${placed && html`<${PlaceCard} place=${placed.place} />`}
-                ${placed ? render(placed.text, { breaks: mine, onRun: writes.onRun })
-                    : render(said, { breaks: mine, onRun: writes.onRun })}
+                ${placed ? render(placed.text, { breaks: mine, onRun: writes.onRun, links })
+                    : render(said, { breaks: mine, onRun: writes.onRun, links })}
                 ${!mine && html`<${FileAtts} files=${item.files} onOpen=${onFile} onSave=${save} />`}
                 ${item.cut && html`<${CutNotice} item=${item} full=${full} kind="message" />`}
                 ${failed && html`<p class="mwait crit">did not go out: ${item.error}</p>`}
@@ -354,6 +356,7 @@ const MAIL_WORD = {
 // gives claude's reason once opened. A letter copied by its head is copied by
 // its menu as well.
 function PauseCard({ item }) {
+    const links = useContext(LinkContext);
     // A pause with no end has no moment for its envelope, and its sender says
     // what it is.
     const open = item.source === "panel" && item.from === "pause with no end";
@@ -364,7 +367,7 @@ function PauseCard({ item }) {
     return html`<div class="sent pausecard">
         <div class="senthead"><span class="sentico">${paused ? Icon.pause() : Icon.play()}</span>
             <span class="sentlabel">${title}</span>${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}</div>
-        <details><summary>The instruction</summary><div class="sentcap">${render(item.text)}</div></details>
+        <details><summary>The instruction</summary><div class="sentcap">${render(item.text, { links })}</div></details>
     </div>`;
 }
 
@@ -393,6 +396,7 @@ function ClaimMark({ item, record, onWithdraw }) {
 function Letter({ item, record, onWithdraw }) {
     const menu = useMenu();
     const writes = useContext(FeedWrites) || {};
+    const links = useContext(LinkContext);
     const [open, setOpen] = useState(false);
     const cap = useRef(null);
     const [clamped, setClamped] = useState(false);
@@ -413,6 +417,11 @@ function Letter({ item, record, onWithdraw }) {
     const who = kind === "hook" || kind === "wake" || kind === "task" ? "" : (item.whoName || item.from || peer || MAIL_WHO[kind]);
     const word = MAIL_WORD[kind];
     const copies = item.role === "mail" && Boolean(item.text && item.text.trim());
+    const isChildQuestion = item.source === "panel" && item.from === "question" && Boolean(item.session);
+    const whoNode = !who ? null
+        : isChildQuestion ? html`question · <${SessionRef} name=${item.session} />`
+        : kind === "session" ? html`<${SessionRef} name=${who} />`
+        : who;
     return html`
         <div class=${`sent mletter k-${kind}${out ? " out" : ""}${open ? " open" : ""}`}
              onContextMenu=${menu && copies && menu(LetterMenu, { text: item.text }, "the letter")}>
@@ -427,9 +436,9 @@ function Letter({ item, record, onWithdraw }) {
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
             ${item.re && html`<div class="claimreply">re: ${record?.title || item.re} · ${item.outcome || "reply"}</div>`}
-            ${who && html`<div class="mletterwho" title=${item.from || ""}>${who}</div>`}
+            ${whoNode && html`<div class="mletterwho" title=${item.from || ""}>${whoNode}</div>`}
             ${open && lost && html`<p class="hint warn mletterwhy">${item.undelivered}</p>`}
-            <div class=${`sentcap mletterbody${open ? "" : " closed"}`} ref=${cap}>${render(open ? text : lead, { onRun: writes.onRun })}</div>
+            <div class=${`sentcap mletterbody${open ? "" : " closed"}`} ref=${cap}>${render(open ? text : lead, { onRun: writes.onRun, links })}</div>
             ${open && item.cut && html`<p class="hint warn">The ${word} is longer than shown — cut.</p>`}
             ${more && html`
                 <div class="mflist">

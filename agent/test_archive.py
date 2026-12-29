@@ -111,6 +111,66 @@ class Scan(unittest.TestCase):
         self.assertEqual(got["tokensIn"], 400)
         self.assertEqual(got["tokensOut"], 0)
 
+    def test_recent_names_filters_cutoff_dedupes_and_serves_chat_socket(self):
+        import time
+        import codex_archive
+        import agy_archive
+
+        now = time.time()
+        old_ts = now - 10 * 86400
+        mid_ts = now - 3 * 86400
+        new_ts = now - 1 * 86400
+        iso = lambda ts: archive.datetime.datetime.fromtimestamp(ts, archive.datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+
+        proj_dir = os.path.join(self.dir.name, "projects", "-srv-app")
+        os.makedirs(proj_dir)
+        uuid_old = "11111111-1111-4111-8111-111111111101"
+        uuid_dup_a = "11111111-1111-4111-8111-111111111102"
+        uuid_dup_b = "11111111-1111-4111-8111-111111111103"
+        uuid_agy = "11111111-1111-4111-8111-111111111104"
+        uuid_cx = "019a1f00-0000-7000-8000-00000000abcd"
+        uuid_sub = "11111111-1111-4111-8111-111111111105"
+
+        for sid, ts in ((uuid_old, old_ts), (uuid_dup_a, mid_ts), (uuid_dup_b, new_ts)):
+            p = os.path.join(proj_dir, f"{sid}.jsonl")
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(line({"type": "user", "timestamp": iso(ts), "cwd": "/srv/app", "message": {"content": "hi"}}))
+            os.utime(p, (ts, ts))
+
+        idx = archive.Index(path=os.path.join(self.dir.name, "idx.json"))
+        idx.names = {uuid_old: "ancient", uuid_dup_a: "worker", uuid_dup_b: "worker", uuid_agy: "gem-ui"}
+
+        agy_conv = {"id": uuid_agy, "home": self.dir.name, "contour": "personal", "transcript": "/t", "db": "", "size": 10, "mtime": new_ts}
+        agy_sub = {"id": uuid_sub, "home": self.dir.name, "contour": "personal", "transcript": "/s", "db": "", "size": 10, "mtime": new_ts}
+        cx_thread = {"id": uuid_cx, "contour": "work", "home": self.dir.name, "rollout": "/r", "cwd": "/srv/app",
+                     "createdMs": int(mid_ts * 1000), "updatedMs": int(new_ts * 1000), "model": "o3", "effort": "",
+                     "tokensUsed": 50, "called": "cx-helper"}
+
+        with patch.object(archive, "resolve_profiles", return_value=[("personal", os.path.join(self.dir.name, "projects"))]), \
+             patch.object(codex_archive, "threads", return_value=[cx_thread]), \
+             patch.object(codex_archive, "name_of", return_value=("cx-helper", False)), \
+             patch.object(agy_archive, "conversations", return_value=[agy_conv, agy_sub]), \
+             patch.object(agy_archive, "lineage", side_effect=lambda _h, sid: {"subagent": sid == uuid_sub}), \
+             patch.object(agy_archive, "metadata", return_value={"cwd": "/srv/gem"}), \
+             patch.object(agy_archive, "tail_stamp", return_value=iso(new_ts)), \
+             patch.object(chat_server, "archive_index", return_value=idx):
+            names = idx.recent_names(days=7)
+            by_name = {r["name"]: r for r in names}
+            self.assertNotIn("ancient", by_name)
+            self.assertEqual(by_name["worker"]["id"], uuid_dup_b)
+            self.assertEqual(by_name["worker"]["profile"], "personal")
+            self.assertEqual(by_name["cx-helper"]["id"], uuid_cx)
+            self.assertEqual(by_name["cx-helper"]["alias"], "codex-0000abcd")
+            self.assertEqual(by_name["gem-ui"]["id"], uuid_agy)
+            self.assertEqual(len(names), 3)
+
+            reply = chat_server.answer({"sessionNames": {"days": 7}})
+            self.assertTrue(reply["ok"])
+            self.assertEqual([r["name"] for r in reply["sessionNames"]], [r["name"] for r in names])
+
+            bad = chat_server.answer({"sessionNames": {"days": 0}})
+            self.assertFalse(bad["ok"])
+
     def test_a_service_record_does_not_zero_the_context(self):
         path = self.write(
             {"type": "assistant", "timestamp": "2026-08-24T10:00:00Z",

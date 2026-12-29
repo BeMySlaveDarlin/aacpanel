@@ -6,10 +6,11 @@
 // it only while the conversation is open — a question in passing, not a second
 // conversation — and the bin drops it.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { render } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { Icon } from "../../ui/icons.js";
 import { Sheet } from "../../ui/sheet.js";
 
@@ -122,6 +123,7 @@ function SideCard({ chat, feedRef }) {
 }
 
 function SideBody({ chat, card = false }) {
+    const links = useContext(LinkContext);
     const [text, setText] = useState("");
     const list = useRef(null);
     const field = useRef(null);
@@ -161,7 +163,7 @@ function SideBody({ chat, card = false }) {
                 <div class="btwturn" key=${t.key}>
                     <div class="btwq">${t.question}</div>
                     ${t.waiting && html`<p class="btwwait">thinking…</p>`}
-                    ${typeof t.answer === "string" && html`<div class="btwa msg ai">${render(t.answer)}</div>`}
+                    ${typeof t.answer === "string" && html`<div class="btwa msg ai">${render(t.answer, { links })}</div>`}
                     ${t.error && html`<p class="btwerr">${t.error}</p>`}
                 </div>
             `)}

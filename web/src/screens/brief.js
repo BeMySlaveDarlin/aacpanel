@@ -1,15 +1,17 @@
 // A brief: the task and decisions published by a session.
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { BackHead, useBackClose } from "../ui/back.js";
 import { UNTOLD, one } from "../data/briefs.js";
 import { useToast } from "../ui/toasts.js";
 import { BriefDecisions } from "./briefdecisions.js";
+import { LinkContext, SessionRef } from "../links.js";
 
 // onGone hears that the brief is off the shelf; the way back stands in for it.
 export function Brief({ id, snapshot, onBack, onSession, onGone = onBack, embedded }) {
     useBackClose(Boolean(onBack), onBack);
+    const links = useContext(LinkContext);
     const [doc, setDoc] = useState(null);
     const [draft, setDraft] = useState(null);
     const [error, setError] = useState("");
@@ -57,7 +59,14 @@ export function Brief({ id, snapshot, onBack, onSession, onGone = onBack, embedd
     const sessions = snapshot?.sessions || [];
     const target = sessions.find((s) => s.sessionId === doc.sessionId)
         || sessions.find((s) => doc.cwd && s.cwd === doc.cwd);
-    return html`<${BriefDecisions} key=${id} doc=${doc} draft=${draft}
+    const liveAuthor = doc.sessionId ? sessions.find((s) => s.sessionId === doc.sessionId) : null;
+    const knownAuthor = !liveAuthor && doc.sessionId && links ? links.byId(doc.sessionId) : null;
+    const authorName = (liveAuthor && liveAuthor.session) || (knownAuthor && knownAuthor.name) || "";
+    const tail = (doc.cwd || "").split("/").filter(Boolean).pop() || "";
+    const author = !embedded && doc.sessionId
+        ? html`<${SessionRef} name=${authorName} id=${doc.sessionId} live=${Boolean(liveAuthor)} label=${authorName || tail || String(doc.sessionId).slice(0, 8)} onAfterOpen=${onBack} />`
+        : null;
+    return html`<${BriefDecisions} key=${id} doc=${doc} draft=${draft} author=${author}
         embedded=${embedded} header=${!embedded ? head(doc.title) : null}
         onSent=${() => onSession && onSession(target?.session || "")}
         onGone=${onGone ? gone : null} />`;

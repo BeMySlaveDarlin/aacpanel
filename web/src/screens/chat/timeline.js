@@ -15,7 +15,7 @@
 //           the files it touched; works too close together for an entry of
 //           each share one that sums them.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
@@ -23,6 +23,7 @@ import { same as alike } from "../../ui/pure.js";
 import { stopwatch } from "../../format.js";
 import { callWord, countCalls, KIND_NAMES, kindIcon, stampText, turnLeft, turnTook } from "./labels.js";
 import { ChecklistBlock } from "./checklist.js";
+import { LinkContext, SessionRef } from "../../links.js";
 
 const WORK = new Set(["toolrow", "turn"]);
 
@@ -516,7 +517,22 @@ function RailStack({ g, onOpen }) {
     `;
 }
 
+// linked reports whether a call names a session the feed can open.
+function linked(c, links) {
+    return Boolean(c.session && links && links.openSession && links.session(c.session));
+}
+
+function CallWords({ c, links }) {
+    const label = callLabel(c);
+    if (!linked(c, links) || !label.endsWith(c.session)) return label;
+    return html`${label.slice(0, -c.session.length)}<${SessionRef} name=${c.session} />`;
+}
+
+// An entry is one button that opens its calls. One that names a session holds a
+// link as well, and a link cannot stand inside a button: there the head is the
+// button, and a press past the link still opens the calls.
 function DeskEntry({ g, onOpen }) {
+    const links = useContext(LinkContext);
     const s = g.sum;
     // A file tool says itself by its file: those calls are the chips under
     // the lines, the rest are lines.
@@ -528,30 +544,44 @@ function DeskEntry({ g, onOpen }) {
         ? stopwatch((g.until - g.from) / 1000)
         : "";
     const words = said(s) || "work";
-    return html`
-        <button type="button" class=${`tlentry ${toneOf(s)}${s.failed ? " failed" : ""}`}
-                style=${`top:${Math.round(g.y)}px;height:${g.h}px`} onClick=${() => onOpen(g)}
-                aria-label=${`${words} — open the calls`}>
-            <span class="tlhead">
-                <span class="tltime">${hhmm(g.first)}</span>
-                <span class="tlsum">${words}</span>
-                ${took && html`<span class="tldur">${took}</span>`}
+    const label = `${words} — open the calls`;
+    const look = `tlentry ${toneOf(s)}${s.failed ? " failed" : ""}`;
+    const place = `top:${Math.round(g.y)}px;height:${g.h}px`;
+    const head = html`
+        <span class="tltime">${hhmm(g.first)}</span>
+        <span class="tlsum">${words}</span>
+        ${took && html`<span class="tldur">${took}</span>`}
+    `;
+    const body = html`
+        ${shown.map((c, i) => html`
+            <span class=${`tlcall k-${c.kind}${c.failed ? " failed" : ""}`} key=${`${c.pos}-${c.index}-${i}`}>
+                <span class="tlicon">${kindIcon(c.kind)}</span>
+                <span class="tlarg"><${CallWords} c=${c} links=${links} /></span>
             </span>
-            ${shown.map((c, i) => html`
-                <span class=${`tlcall k-${c.kind}${c.failed ? " failed" : ""}`} key=${`${c.pos}-${c.index}-${i}`}>
-                    <span class="tlicon">${kindIcon(c.kind)}</span>
-                    <span class="tlarg">${callLabel(c)}</span>
-                </span>
-            `)}
-            ${rest > 0 && html`<span class="tlmore">+${rest} more ${callWord(rest)}</span>`}
-            ${files.length > 0 && html`
-                <span class="tlfiles">
-                    ${files.slice(0, 4).map((f) => html`
-                        <span class=${`tlfile${f.wrote ? " wrote" : ""}`} key=${f.path} title=${f.path}>${f.name}</span>
-                    `)}
-                    ${files.length > 4 && html`<span class="tlfile">+${files.length - 4}</span>`}
-                </span>
-            `}
+        `)}
+        ${rest > 0 && html`<span class="tlmore">+${rest} more ${callWord(rest)}</span>`}
+        ${files.length > 0 && html`
+            <span class="tlfiles">
+                ${files.slice(0, 4).map((f) => html`
+                    <span class=${`tlfile${f.wrote ? " wrote" : ""}`} key=${f.path} title=${f.path}>${f.name}</span>
+                `)}
+                ${files.length > 4 && html`<span class="tlfile">+${files.length - 4}</span>`}
+            </span>
+        `}
+    `;
+    if (shown.some((c) => linked(c, links))) {
+        const past = (event) => { if (!event.target.closest("a.sesref, button")) onOpen(g); };
+        return html`
+            <div class=${`${look} tlentry-split`} style=${place} onClick=${past}>
+                <button type="button" class="tlhead tlhead-btn" onClick=${() => onOpen(g)} aria-label=${label}>${head}</button>
+                ${body}
+            </div>
+        `;
+    }
+    return html`
+        <button type="button" class=${look} style=${place} onClick=${() => onOpen(g)} aria-label=${label}>
+            <span class="tlhead">${head}</span>
+            ${body}
         </button>
     `;
 }

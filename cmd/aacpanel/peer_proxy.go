@@ -56,6 +56,7 @@ var peerProxySpecs = []peerProxySpec{
 	{http.MethodGet, "GET /api/n/{id}/chat/file/download", "/peer/v1/chat/file/download", proxyDownload},
 	{http.MethodGet, "GET /api/n/{id}/chat/file/page", "/peer/v1/chat/file/page", proxyFilePage},
 	{http.MethodGet, "GET /api/n/{id}/sessions/archive", "/peer/v1/sessions/archive", proxyJSON},
+	{http.MethodGet, "GET /api/n/{id}/sessions/names", "/peer/v1/sessions/names", proxyJSON},
 	{http.MethodGet, "GET /api/n/{id}/session/permission", "/peer/v1/session/permission", proxyJSON},
 	{http.MethodGet, "GET /api/n/{id}/session/models", "/peer/v1/session/models", proxyJSON},
 	{http.MethodGet, "GET /api/n/{id}/session/commands", "/peer/v1/session/commands", proxyJSON},

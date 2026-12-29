@@ -1,4 +1,6 @@
 """Tool calls: label, badge kind and the gist in one line."""
+import re
+
 from .limits import MAX_ARG, cut
 
 
@@ -68,7 +70,49 @@ ARG_KEYS_BY_TOOL = {
     "SendFeedback": ("title",),
     "StructuredOutput": ("summary",),
     "EnterWorktree": ("name", "path"),
+    "mcp__aacpanel__session_open": ("name", "resume", "dir"),
+    "mcp__aacpanel__session_close": ("name",),
+    "mcp__aacpanel__session_restart": ("name",),
+    "mcp__aacpanel__session_convert": ("name", "agent"),
+    "mcp__aacpanel__session_answer": ("name",),
+    "mcp__aacpanel__session_move": ("name", "dir"),
+    "mcp__aacpanel__send_to_session": ("to",),
 }
+
+SESSION_OPEN_TOOL = "mcp__aacpanel__session_open"
+SESSION_TARGET_TOOLS = {
+    "mcp__aacpanel__session_close": "name",
+    "mcp__aacpanel__session_restart": "name",
+    "mcp__aacpanel__session_convert": "name",
+    "mcp__aacpanel__session_answer": "name",
+    "mcp__aacpanel__session_move": "name",
+    "mcp__aacpanel__send_to_session": "to",
+}
+
+OPENED_SESSION_RE = re.compile(
+    r":\s*session\s+([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s+(?:started|resumed|forked)\b"
+)
+
+
+def session_target(name, data):
+    """Returns the target session name for a session control call, or empty.
+
+    session_open is intentionally absent: its requested name can collide with a
+    live session, so the granted name comes from the tool result instead.
+    """
+    key = SESSION_TARGET_TOOLS.get(name)
+    if not key or not isinstance(data, dict):
+        return ""
+    value = data.get(key)
+    return value.strip() if isinstance(value, str) and value.strip() else ""
+
+
+def opened_session_name(text):
+    """Returns the session name granted by a session_open reply, or empty."""
+    if not isinstance(text, str) or not text:
+        return ""
+    found = OPENED_SESSION_RE.search(text)
+    return found.group(1) if found else ""
 
 # The calls that change a file. What a command changes is known to nobody but
 # git, so Bash is not here: the feed shows the command itself instead.

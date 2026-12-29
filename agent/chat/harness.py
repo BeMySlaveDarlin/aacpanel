@@ -95,6 +95,7 @@ IDLE_SAYS_RE = re.compile(r"Its harness reports:\s*«(.*?)»", re.S)
 
 HOOK_MARK = "Stop hook feedback:"
 HOOK_TAG_RE = re.compile(r"^\[([^\]]+)\]\s*")
+CHILD_QUESTION_RE = re.compile(r"\AChild ([A-Za-z0-9][A-Za-z0-9._-]{0,63}) \([^)\n]+\) asks a question\.")
 
 CLAIM_RE = re.compile(
     r"Claim ([0-9a-f]{32}) from [^\n]+: expects (a reply|the work done), "
@@ -172,6 +173,10 @@ def service(text, at, pos):
         out = []
         for who, source, said in mails(text):
             fields, said = claim_letter(said)
+            if source == "panel" and who == "question":
+                child = CHILD_QUESTION_RE.match(said)
+                if child:
+                    fields = {**fields, "session": child.group(1)}
             body, trimmed = cut(said, MAX_TEXT)
             out.append({"role": "mail", "from": who, "source": source,
                         "text": body, "cut": trimmed, "at": at, "pos": pos, **fields})

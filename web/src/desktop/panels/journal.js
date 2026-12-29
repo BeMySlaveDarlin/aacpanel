@@ -2,6 +2,7 @@
 import { html } from "../../html.js";
 import { actionName } from "../../actions/registry.js";
 import { ago, useJSON } from "./util.js";
+import { SessionRef } from "../../links.js";
 
 const RESULT = {
     ok: { word: "done", cls: "ok" },
@@ -29,7 +30,9 @@ export function Journal() {
                         <div class="dkentrytop">
                             <span class=${`dkdot dk${a.result === "ok" ? "ok" : a.result ? "crit" : "busy"}`}></span>
                             <span class="dkname">${actionName(a.kind)}</span>
-                            <span class="dkentrytarget">${a.target || ""}</span>
+                            <span class="dkentrytarget">${a.kind && a.kind.startsWith("session.") && a.target
+                                ? html`<${SessionRef} name=${a.target} id=${(a.params && (a.params.session || a.params.conversation)) || ""} />`
+                                : (a.target || "")}</span>
                             <span class="dkwhen">${ago(a.ts)}</span>
                         </div>
                         ${a.detail && html`<div class="dkentrydetail">${a.detail}</div>`}

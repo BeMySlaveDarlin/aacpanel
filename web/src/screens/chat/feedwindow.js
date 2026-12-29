@@ -91,6 +91,7 @@ export function flushAt() {
     positionTimer = null;
     const all = positions();
     for (const [key, box] of pendingPositions) {
+        if (box.isConnected === false || box.clientHeight === 0) continue;
         const edge = edgeOf(box), rows = feedRows(box);
         const row = rows.find((el) => el.getBoundingClientRect().bottom > edge) || rows.at(-1);
         if (!row) continue;
@@ -703,6 +704,6 @@ export function useFeedWindow({ name, id, parent = "", live }) {
 
     return {
         state, shown: shownItems, away: Boolean(away), more: upMore, later: downMore,
-        feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay,
+        feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay, flushFeed,
     };
 }

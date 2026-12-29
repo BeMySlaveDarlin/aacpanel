@@ -407,6 +407,105 @@ class Parse(unittest.TestCase):
         self.assertEqual(calls["toolu_1"]["subject"], "lighthouse",
                          "a permission for a letter says nothing of where it goes")
 
+    def test_session_control_calls_carry_target_and_open_uses_granted_name(self):
+        # Claude: session_open starts with requested name/dir, settled result grants free name.
+        calls = {}
+        open_use = {"type": "tool_use", "name": "mcp__aacpanel__session_open",
+                    "input": {"dir": "/srv/proj", "name": "gem"}, "id": "tu_open"}
+        open_rows = chat.parse(json.loads(assistant(open_use)), 0, calls=calls)
+        self.assertEqual(open_rows[0]["arg"], "gem")
+        self.assertNotIn("session", open_rows[0])
+        ok_res = line({"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": "tu_open",
+            "content": "The panel opened a session in /srv/proj, account personal: session gem-2 started. Tell the person.",
+        }]}})
+        settled = chat.parse(json.loads(ok_res), 1, calls=calls)
+        self.assertEqual(settled[0]["arg"], "gem-2")
+        self.assertEqual(settled[0]["session"], "gem-2")
+
+        # Folded window replaces arg and sets session on settled session_open.
+        tmp = test_barrier.tmp_dir()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, f"{UUID}-open.jsonl")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(assistant(open_use))
+            f.write(ok_res)
+        folded = chat.feed(path, 20)["items"]
+        self.assertEqual(folded[0]["calls"][0]["arg"], "gem-2")
+        self.assertEqual(folded[0]["calls"][0]["session"], "gem-2")
+
+        # Failed session_open keeps no granted session.
+        fail_calls = {}
+        chat.parse(json.loads(assistant(open_use)), 0, calls=fail_calls)
+        fail_res = line({"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": "tu_open", "is_error": True,
+            "content": "Nothing was opened: session gem-2 started already.",
+        }]}})
+        fail_settled = chat.parse(json.loads(fail_res), 1, calls=fail_calls)
+        self.assertNotIn("session", fail_settled[0])
+
+        # Control tools carry arg and session.
+        for tool_name, kwargs, want in (
+            ("mcp__aacpanel__session_close", {"name": "gem-2"}, "gem-2"),
+            ("mcp__aacpanel__session_restart", {"name": "gem-3"}, "gem-3"),
+            ("mcp__aacpanel__session_convert", {"name": "gem-4", "agent": "codex"}, "gem-4"),
+            ("mcp__aacpanel__session_answer", {"name": "gem-5"}, "gem-5"),
+            ("mcp__aacpanel__session_move", {"name": "gem-6", "dir": "/srv/wt"}, "gem-6"),
+            ("mcp__aacpanel__send_to_session", {"to": "gem-7"}, "gem-7"),
+        ):
+            row = self.items(assistant({"type": "tool_use", "name": tool_name, "input": kwargs}))[0]
+            self.assertEqual((row["arg"], row["session"]), (want, want), tool_name)
+
+        # Codex McpToolCall session_open uses granted name from result.
+        from chat import codex as codex_chat
+        cx_open = {
+            "type": "event_msg", "timestamp": "2026-12-01T10:00:00Z",
+            "payload": {"type": "item_completed", "item": {
+                "type": "McpToolCall", "id": "cx1", "server": "aacpanel", "tool": "session_open",
+                "status": "completed", "arguments": {"dir": "/srv/proj", "name": "helper"},
+                "result": {"content": [{"type": "text", "text": "The panel opened a session in /srv/proj, account work: session helper-2 started."}]},
+            }},
+        }
+        cx_row = codex_chat.rows(cx_open, 0)[0]
+        self.assertEqual((cx_row["arg"], cx_row["session"]), ("helper-2", "helper-2"))
+        cx_send = {
+            "type": "event_msg", "timestamp": "2026-12-01T10:00:01Z",
+            "payload": {"type": "item_completed", "item": {
+                "type": "McpToolCall", "id": "cx2", "server": "aacpanel", "tool": "send_to_session",
+                "status": "completed", "arguments": {"to": "helper-2"},
+                "result": {"content": [{"type": "text", "text": "Sent"}]},
+            }},
+        }
+        cx_send_row = codex_chat.rows(cx_send, 1)[0]
+        self.assertEqual((cx_send_row["arg"], cx_send_row["session"]), ("helper-2", "helper-2"))
+
+        # Gemini (agy) session_open sets arg and session from GENERIC result.
+        from chat import agy as agy_chat
+        state = {}
+        agy_plan = {
+            "type": "PLANNER_RESPONSE", "created_at": "2026-12-01T10:00:00Z",
+            "tool_calls": [{"id": "ag1", "name": "call_mcp_tool", "args": {
+                "ServerName": "aacpanel", "ToolName": "session_open",
+                "Arguments": {"dir": "/srv/proj", "name": "worker"},
+            }}],
+        }
+        agy_call = agy_chat.rows(agy_plan, 0, state)[0]
+        self.assertEqual(agy_call["arg"], "worker")
+        self.assertNotIn("session", agy_call)
+        agy_gen = {
+            "type": "GENERIC", "created_at": "2026-12-01T10:00:01Z", "tool_call_id": "ag1",
+            "content": "The panel opened a session in /srv/proj, account personal: session worker-9 forked in agy.",
+        }
+        agy_mark = agy_chat.rows(agy_gen, 1, state)[0]
+        self.assertEqual((agy_mark["arg"], agy_mark["session"]), ("worker-9", "worker-9"))
+
+    def test_panel_question_mail_extracts_child_session(self):
+        text = '<cross-session-message from-name="panel question">Child gem-1222 (personal) asks a question.\nAsk id: a1</cross-session-message>'
+        got = self.items(user(text))[0]
+        self.assertEqual(got["source"], "panel")
+        self.assertEqual(got["from"], "question")
+        self.assertEqual(got["session"], "gem-1222")
+
     def test_a_call_with_nothing_to_aim_at_has_no_argument(self):
         self.assertEqual(self.items(assistant(tool_block("ListAgents")))[0]["arg"], "")
 

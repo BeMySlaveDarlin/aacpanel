@@ -1,8 +1,9 @@
-import { useRef, useState } from "preact/hooks";
+import { useContext, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { ago, duration } from "../../format.js";
 import { autolink, render } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { Icon } from "../../ui/icons.js";
 import { clock, useTick } from "./now.js";
 import { scheduled } from "../../commandwindow.js";
@@ -81,6 +82,7 @@ export function ChainCard({ item, record, onAnswer, onChainRun, onChainStop, onC
 // Every step stands open: what it asked, its command, its output and note are
 // read in place, in an open chain and in a finished one alike.
 function ChainStep({ step, number, current, act, output, onAnswer, onRun, onStop, onTerm }) {
+    const links = useContext(LinkContext);
     const running = act.state === "open" && outputRunning(output);
     const before = Date.parse(step.from || "") > Date.now();
     const closed = Date.parse(step.until || "") <= Date.now();
@@ -118,7 +120,7 @@ function ChainStep({ step, number, current, act, output, onAnswer, onRun, onStop
         <div class="chainhead">
             <span class=${`chainicon${running ? " spin" : ""}`} role="img" aria-label=${`Step ${number}: ${state}`}>
                 ${running ? "" : state === "done" ? "✓" : state === "failed" ? "!" : state === "cant" ? "×" : current ? "●" : "○"}</span>
-            <div class="chainlead"><span class="chainwho">${number} · ${step.who}</span><div class="msg chaintext">${render(step.text)}</div></div>
+            <div class="chainlead"><span class="chainwho">${number} · ${step.who}</span><div class="msg chaintext">${render(step.text, { links })}</div></div>
         </div>
         ${content}
     </section>`;

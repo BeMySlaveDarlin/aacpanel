@@ -5,11 +5,12 @@
 // question codex asked without waiting has a word of claude's: it is asked
 // and answered as claude's question is.
 
-import { useState } from "preact/hooks";
+import { useContext, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { dedent, inline, render } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { stopwatch, tokens } from "../../format.js";
 import { sizeOf, stampText } from "./labels.js";
 import { GOAL_WORDS } from "./codexthread.js";
@@ -39,6 +40,7 @@ function planMeta(text, cut) {
 // collapsed to its lead line and a toggle button; expanding renders the full
 // markdown and any truncation notice in place.
 export function PlanCard({ item, full }) {
+    const links = useContext(LinkContext);
     const [open, setOpen] = useState(false);
     const text = full && full.ready ? full.ready.text : item.text;
     const lead = planLead(text);
@@ -50,8 +52,8 @@ export function PlanCard({ item, full }) {
                 <span class="sentlabel">plan</span>
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
-            ${!open && lead && html`<div class="xrplanlead">${inline(lead)}</div>`}
-            ${open && html`<div class="sentcap">${render(text)}</div>`}
+            ${!open && lead && html`<div class="xrplanlead">${inline(lead, { links })}</div>`}
+            ${open && html`<div class="sentcap">${render(text, { links })}</div>`}
             ${open && item.cut && (full
                 ? html`<${CutNotice} item=${item} full=${full} kind="plan" />`
                 : html`<p class="hint warn">The plan is longer than shown — cut.</p>`)}
@@ -86,6 +88,7 @@ function sure(score) {
 // finding under it. The answer codex writes after a review says the same and
 // is folded into the card (see rows in feed.js).
 export function ReviewCard({ item }) {
+    const links = useContext(LinkContext);
     if (item.state === "start") {
         return html`
             <div class="mside s-info xrstart">
@@ -107,7 +110,7 @@ export function ReviewCard({ item }) {
                 <b>${item.verdict || "no verdict"}</b>
                 ${sure(item.confidence) && html`<span>${sure(item.confidence)}</span>`}
             </div>
-            ${item.text && html`<div class="sentcap">${render(item.text)}</div>`}
+            ${item.text && html`<div class="sentcap">${render(item.text, { links })}</div>`}
             ${item.cut && html`<p class="hint warn">The explanation is longer than shown — cut.</p>`}
             ${findings.length > 0 && html`
                 <div class="mflist">
@@ -203,6 +206,7 @@ function whoOf(agent) {
 // the agent's own thread; the task it was given lies folded under it, as the
 // call of an agent of claude keeps its prompt inside.
 export function SpawnCard({ item, onAgent }) {
+    const links = useContext(LinkContext);
     const [open, setOpen] = useState(false);
     const agents = item.spawned || [];
     const failed = item.status === "failed";
@@ -227,7 +231,7 @@ export function SpawnCard({ item, onAgent }) {
                     </button>
                 `}
             </div>
-            ${open && html`<div class="sentcap xrtask">${render(task)}</div>`}
+            ${open && html`<div class="sentcap xrtask">${render(task, { links })}</div>`}
             ${open && item.cut && html`<p class="hint warn">The task is longer than shown — cut.</p>`}
         </div>
     `;

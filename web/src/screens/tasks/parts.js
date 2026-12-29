@@ -1,6 +1,7 @@
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { age } from "./state.js";
+import { SessionRef } from "../../links.js";
 
 export function Priority({ value }) {
     const pr = { HIGH: "H", MEDIUM: "M", LOW: "L" }[value] || "";
@@ -13,10 +14,14 @@ export function Issue({ value, url }) {
         : html`<span class="tqext">${value}</span>`;
 }
 
-export function Person({ person, count = false }) {
+export function Person({ person, count = false, onAfterOpen = null }) {
     const name = person.known ? person.name : person.name.slice(0, 8);
+    const id = (person.conversations && person.conversations[0]) || "";
+    const label = onAfterOpen
+        ? html`<${SessionRef} name=${person.known ? person.name : ""} id=${id} live=${person.live} label=${name} onAfterOpen=${onAfterOpen} />`
+        : name;
     return html`<span class="tqwho" data-tone=${person.live ? person.status : "gone"} title=${person.name}>
-        ${person.live && html`<i aria-hidden="true"></i>`}${name}
+        ${person.live && html`<i aria-hidden="true"></i>`}${label}
         ${count && html`<span class="tqconversations">${person.conversations.length} ${person.conversations.length === 1 ? "conversation" : "conversations"}</span>`}
     </span>`;
 }

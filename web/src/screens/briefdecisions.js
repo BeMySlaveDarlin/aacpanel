@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 
 import { html } from "../html.js";
 import { render } from "../md.js";
+import { LinkContext } from "../links.js";
 import { dismiss, drop, saveDraft, sendDecisions } from "../data/briefs.js";
 import { Icon } from "../ui/icons.js";
 import { DecisionNote, DecisionOption, DecisionSteps, DecisionSummary, OptionMore, SummaryRow } from "./decisioncard.js";
@@ -13,6 +14,7 @@ const recommended = (decision) => decision.options.filter((option) => option.rec
 const labels = (options) => options.map((option) => option.label).join(", ");
 
 function Decision({ decision, index, answer, locked, onAnswer }) {
+    const links = useContext(LinkContext);
     const label = `${index + 1} · ${decision.title}`;
     const picks = answer?.picks || [];
     // The pick of a single choice tapped again is the answer it already is.
@@ -26,7 +28,7 @@ function Decision({ decision, index, answer, locked, onAnswer }) {
     };
     return html`<article class="bdecision" data-decision=${decisionID(decision, index)}>
         <h3>${decision.title}</h3>
-        ${decision.ask && html`<div class="bdecision-ask">${render(decision.ask)}</div>`}
+        ${decision.ask && html`<div class="bdecision-ask">${render(decision.ask, { links })}</div>`}
         ${decision.multi && html`<p class="bdecision-hint">Several may be picked. Press Next when ready.</p>`}
         <div class="bdecision-options" role=${decision.multi ? "group" : "radiogroup"} aria-label=${label}>
             ${decision.options.map((option) => html`<${DecisionOption} key=${option.key}
@@ -62,7 +64,8 @@ function Summary({ doc, answers, onDecision }) {
     })}<//>`;
 }
 
-export function BriefDecisions({ doc, draft, embedded, header, onSent, onGone }) {
+export function BriefDecisions({ doc, draft, author = null, embedded, header, onSent, onGone }) {
+    const links = useContext(LinkContext);
     const [answers, setAnswers] = useState(() => draft?.answers || {});
     const [current, setCurrent] = useState(() => {
         if (draft?.sentAt) return doc.decisions.length;
@@ -200,12 +203,12 @@ export function BriefDecisions({ doc, draft, embedded, header, onSent, onGone })
     return html`<div class=${`brief-decisions${embedded ? " embedded" : ""}`} ref=${card} tabindex="0" onKeyDown=${keydown}>
         ${header}
         <div class="bdecision-body">
-            <header class="bdecision-head"><span>${Icon.plan()} Brief · ${doc.decisions.length} decisions</span>
+            <header class="bdecision-head"><span>${Icon.plan()} Brief · ${doc.decisions.length} decisions${author ? html` · ${author}` : null}</span>
                 ${embedded ? html`<h2>${doc.title}</h2>` : html`<h1>${doc.title}</h1>`}</header>
             <details class="bcontext"><summary>Task, why${doc.context?.length ? ` · context ${doc.context.length}` : ""}</summary>
                 <div class="btask"><div class="bdecision-label">Task</div><p>${doc.task}</p>
                     <div class="bdecision-label">Why</div><p>${doc.why}</p></div>
-                ${doc.context?.map((block, index) => html`<section key=${index}><h3>${block.title}</h3>${render(block.text)}</section>`)}
+                ${doc.context?.map((block, index) => html`<section key=${index}><h3>${block.title}</h3>${render(block.text, { links })}</section>`)}
             </details>
             <${DecisionSteps} label="Decisions" current=${current} onStep=${move} steps=${doc.decisions.map((decision, index) => ({
                 key: decisionID(decision, index), title: decision.title,

@@ -15,7 +15,7 @@ from .mail import LETTER_TOOL, panel_message, peer_name, peer_pid, sent_claim, u
 from .notices import hook_call, system_notice, worktree_note
 from .limits import MAX_NOTE, MAX_TEXT, cut
 from .queue import delivered, withdrawn
-from .tools import edited_path, tool_arg, tool_kind, tool_label
+from .tools import SESSION_OPEN_TOOL, edited_path, opened_session_name, session_target, tool_arg, tool_kind, tool_label
 
 
 def service_once(text, at, pos, pending, read=False):
@@ -372,6 +372,11 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
                                 claim = sent_claim(sesstate.result_text(b))
                                 if claim:
                                     mark["claim"] = claim
+                        if call.get("session_open") and not b.get("is_error"):
+                            given = opened_session_name(sesstate.result_text(b))
+                            if given:
+                                mark["arg"] = given
+                                mark["session"] = given
                         settled.append(mark)
                     if permits and use in permits:
                         allowed.append(permit_row(permits[use], call))
@@ -604,6 +609,8 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
                         calls[use]["worktree"] = "enter"
                     elif name == "ExitWorktree":
                         calls[use]["worktree"] = "exit"
+                    elif name == SESSION_OPEN_TOOL:
+                        calls[use]["session_open"] = True
                 # An alarm comes back through the queue in its own words, and
                 # the queue draws it as an alarm rather than as the person.
                 if name in ("ScheduleWakeup", "CronCreate") and pending is not None:
@@ -683,6 +690,10 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
                 edited = edited_path(name, block.get("input"))
                 if edited:
                     call["edited"] = edited
+                if name != SESSION_OPEN_TOOL:
+                    target = session_target(name, block.get("input"))
+                    if target:
+                        call["session"] = target
                 out.append(call)
         return out
 

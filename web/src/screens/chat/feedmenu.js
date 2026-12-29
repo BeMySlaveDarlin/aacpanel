@@ -87,6 +87,7 @@ export function usePieceMenu(onOpen) {
     if (!menu) return undefined;
     return (event) => {
         if (!(event.target instanceof Element)) return;
+        if (event.target.closest("a.sesref, a.taskref")) return;
         const link = event.target.closest("a[href]");
         if (link) {
             menu(LinkMenu, { href: link.href }, `link ${link.href}`)(event, link);

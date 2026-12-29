@@ -7,6 +7,7 @@ import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { bytes } from "../../format.js";
 import { render } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { useHoldMenu } from "../../ui/menu.js";
 import { FileMenu } from "./feedmenu.js";
 import { stampText } from "./labels.js";
@@ -115,6 +116,7 @@ function useFileMenu(ref, file, onOpen, onSave) {
 // session gave them, then one row per file. Every row opens the file the same
 // way an attachment named in a reply does.
 export function SentCard({ item, onOpen, onSave }) {
+    const links = useContext(LinkContext);
     const files = item.files || [];
     return html`
         <div class="sent">
@@ -123,7 +125,7 @@ export function SentCard({ item, onOpen, onSave }) {
                 <span class="sentlabel">${files.length > 1 ? "files for you" : "file for you"}</span>
                 ${item.at && html`<span class="sentat">${stampText(item.at)}</span>`}
             </div>
-            ${item.text && html`<div class="sentcap">${render(item.text)}</div>`}
+            ${item.text && html`<div class="sentcap">${render(item.text, { links })}</div>`}
             ${item.cut && html`<p class="hint warn">The caption is longer than shown — cut.</p>`}
             <div class="mflist">
                 ${files.map((file) => html`

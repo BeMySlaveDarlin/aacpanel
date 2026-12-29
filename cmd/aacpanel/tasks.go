@@ -283,6 +283,23 @@ func (s *Server) apiTaskBoard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, board)
 }
 
+func (s *Server) apiTaskNumbers(w http.ResponseWriter, r *http.Request) {
+	if !s.profilesReady(w) {
+		return
+	}
+	project, err := taskInt(r, "project")
+	if err != nil || project <= 0 {
+		http.Error(w, "a project id is required", http.StatusBadRequest)
+		return
+	}
+	tasks, err := s.db.ProjectTaskNumbers(r.Context(), project)
+	if err != nil {
+		profilesError(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"projectId": project, "tasks": tasks})
+}
+
 func (s *Server) apiTaskImport(w http.ResponseWriter, r *http.Request) {
 	project, err := taskInt(r, "project")
 	if err != nil {

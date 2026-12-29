@@ -37,7 +37,7 @@ from .cards import (BRIEF_TOOL, MAX_ASK_ANSWERS, MAX_ASK_QUESTIONS, MAX_ASK_TEXT
                     brief_card, call_card, secret_call, secret_card, sent_card, REQUEST_TOOL, request_card)
 from .limits import MAX_ARGS, MAX_RESULT, MAX_TEXT, cut
 from .mail import LETTER_TOOL, peer_name, sent_claim, undelivered
-from .tools import one_line, tool_arg, tool_kind, tool_label
+from .tools import SESSION_OPEN_TOOL, one_line, opened_session_name, session_target, tool_arg, tool_kind, tool_label
 
 KINDS = ("session_meta", "world_state", "turn_context", "response_item",
          "token_usage_record", "compacted", "event_msg", "retained_context")
@@ -548,8 +548,18 @@ def _mcp_call(item, use, at, pos, shelf=None):
         if args.get("re"):
             letter.update(re=args["re"], outcome=args.get("outcome") or "reply")
         return [letter]
-    return _call(tool_label(name, args), tool_arg(args, name), use, 0, _failed(item), at, pos,
-                 kind=tool_kind(name))
+    arg = tool_arg(args, name)
+    session = ""
+    if name == SESSION_OPEN_TOOL:
+        if not _failed(item):
+            given = opened_session_name(_mcp_said(item))
+            if given:
+                arg = given
+                session = given
+    else:
+        session = session_target(name, args)
+    return _call(tool_label(name, args), arg, use, 0, _failed(item), at, pos,
+                 kind=tool_kind(name), session=session)
 
 
 def command_line(command):
@@ -575,7 +585,7 @@ def _failed(item):
     return item.get("status") in FAILED
 
 
-def _call(name, arg, use, index, failed, at, pos, edited="", kind=""):
+def _call(name, arg, use, index, failed, at, pos, edited="", kind="", session=""):
     """Returns a call codex has finished: its row and the mark of its result at once.
 
     Codex writes a call once it is over, so the result comes with it.
@@ -586,6 +596,8 @@ def _call(name, arg, use, index, failed, at, pos, edited="", kind=""):
             "use": use, "pos": pos, "index": index}
     if edited:
         call["edited"] = edited
+    if session:
+        call["session"] = session
     mark = {"role": RESULT, "use": use, "at": at, "pos": pos}
     if failed:
         mark["failed"] = True

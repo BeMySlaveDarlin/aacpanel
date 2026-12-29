@@ -50,7 +50,7 @@ import { CommandsChip, CommandsSheet } from "./commands.js";
 import { QuickCommands } from "./quick.js";
 import { moveKey, movesOf, MovePill, withActReplies } from "./actform.js";
 import { BackgroundActions } from "./claudebg.js";
-import { Composer, deliver, messageID, outcome } from "./composer.js";
+import { Composer, deliver, messageID, outcome, useDraftFiles } from "./composer.js";
 import { knows, whyNot } from "../../exec.js";
 import { ANSWER_LAG_MS, answered, hidesAsk, lagging, permitUseOf, recall, remember, settle } from "./answered.js";
 import { useAction } from "../../actions/gate.js";
@@ -73,8 +73,9 @@ import { useViewing } from "../../viewing.js";
 import { useWide } from "../../ui/wide.js";
 import { useAsOf } from "../../ui/asof.js";
 import { agentKey, agentName, isAgy, isCodex, shownName, spoke } from "../../agent.js";
-import { isRemote, nodeIdOf, prefixKey, stripKey } from "../../nodes.js";
+import { isRemote, nodeIdOf, prefixKey, stripKey, adaptArchive } from "../../nodes.js";
 import { PathRoot } from "../../md.js";
+import { LinkContext, useSessionLinks } from "../../links.js";
 import { PlaceContext } from "./place.js";
 import { useHeld } from "./hold.js";
 
@@ -114,7 +115,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     useViewing(live ? name : "");
     const [sub, setSub] = useState(null);
     const {
-        state, shown, away, more, later, feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay,
+        state, shown, away, more, later, feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay, flushFeed,
     } = useFeedWindow({ name, id, live: live && !sub });
     const [calls, setCalls] = useState(null);
     const [look, setLook] = useState(null);
@@ -228,7 +229,38 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         const t = setTimeout(() => setSentAsk(null), 60000);
         return () => clearTimeout(t);
     }, [sentAsk, sentShown]);
-    const [files, setFiles] = useState([]);
+    const convId = id || (live && live.sessionId) || "";
+    const hasSnapshot = Boolean(snapshot && Array.isArray(snapshot.sessions));
+    const inSnapshot = hasSnapshot && Boolean(
+        (id && snapshot.sessions.some((s) => s && s.sessionId === id))
+        || (!id && name && snapshot.sessions.some((s) => s && s.session === name)),
+    );
+    const [loadedArchive, setLoadedArchive] = useState(null);
+    useEffect(() => {
+        if (!hasSnapshot || live || inSnapshot || archive || !id) {
+            setLoadedArchive(null);
+            return undefined;
+        }
+        let alive = true;
+        const url = remoteNodeId
+            ? `/api/n/${remoteNodeId}/sessions/archive?id=${encodeURIComponent(id)}`
+            : `/api/sessions/archive?id=${encodeURIComponent(id)}`;
+        fetch(url, { credentials: "same-origin" })
+            .then(async (r) => {
+                if (!r.ok) return null;
+                const raw = await r.json();
+                return remoteNodeId ? adaptArchive(remoteNodeId, raw) : raw;
+            })
+            .then((data) => {
+                if (!alive || !data || !Array.isArray(data.rows)) return;
+                const row = data.rows.find((one) => one && one.sessionId === id) || null;
+                if (row) setLoadedArchive(row);
+            })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [hasSnapshot, live, inSnapshot, archive, id, remoteNodeId]);
+    const effectiveArchive = archive || (loadedArchive && loadedArchive.sessionId === id ? loadedArchive : null);
+    const [files, setFiles] = useDraftFiles(id || name);
     const [asking, setAsking] = useState(false);
 
     const wide = useWide();
@@ -248,8 +280,33 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // Everything a conversation made is filtered by the directory it worked in.
     // A session that has ended leaves its pages and its briefs to the next one
     // in the same place, which is the session that carries the work on.
-    const here = remote ? "" : ((live && live.cwd) || (archive && archive.cwd) || "");
+    const here = remote ? "" : ((live && live.cwd) || (effectiveArchive && effectiveArchive.cwd) || "");
     const pathRoot = remote ? "" : (here || (live && live.project && live.project.path) || "");
+    const projectId = remote ? 0 : ((live && live.project && live.project.id) || (effectiveArchive && effectiveArchive.project && effectiveArchive.project.id) || 0);
+    const openLinkedChat = useCallback((talk) => {
+        flushFeed();
+        setCalls(null);
+        setLook(null);
+        setTaskSheet(null);
+        setCardOpen(false);
+        if (onOpenChat) onOpenChat(talk);
+    }, [flushFeed, onOpenChat]);
+    const openLinkedTask = useCallback((task) => {
+        setCalls(null);
+        setLook(null);
+        setCardOpen(false);
+        setTaskSheet(task);
+    }, []);
+    const links = useSessionLinks({
+        snapshot,
+        selfName: name,
+        selfLive: live,
+        selfId: convId,
+        remoteNodeId,
+        projectId,
+        onOpenChat: onOpenChat ? openLinkedChat : null,
+        onOpenTask: openLinkedTask,
+    });
     const repo = useRepo({ cwd: here, name, onFile: () => pickView("feed") });
     // Without a directory there is nothing to match on, and showing everything
     // would put the documents of other projects into this conversation.
@@ -346,7 +403,6 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         setActError("");
         setLocal([]);
         setTaken(new Set());
-        setFiles([]);
         setCalls(null);
         setLook(null);
         setPanel(false);
@@ -520,14 +576,15 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const openCardSession = useCallback((target) => {
         closeCard();
         if (onOpenChat && target && target.session) {
-            onOpenChat({ name: target.session, id: target.sessionId || null, live: true });
+            flushFeed();
+            onOpenChat({ name: target.session, id: target.sessionId || null, live: target.live !== false });
         }
-    }, [closeCard, onOpenChat]);
+    }, [closeCard, flushFeed, onOpenChat]);
     const openCardTask = useCallback((task) => {
         closeCard();
         setTaskSheet(task);
     }, [closeCard]);
-    const cardBody = html`<${SessionCard} name=${name} live=${live} archive=${archive} snapshot=${snapshot} exec=${exec}
+    const cardBody = html`<${SessionCard} name=${name} live=${live} archive=${effectiveArchive} snapshot=${snapshot} exec=${exec}
         checklist=${checklist} card=${card} phone=${!wide}
         onEditRole=${openCardRole} onOpenSession=${openCardSession} onOpenTask=${openCardTask} />`;
 
@@ -749,10 +806,12 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     if (sub) {
         const fresh = ((state.work && state.work.agents) || []).find((a) => a.id === sub.id);
         const shownSub = fresh ? { ...sub, ...fresh } : sub;
-        const convId = id || (live && live.sessionId) || (archive && archive.sessionId) || "";
+        const subConvId = id || (live && live.sessionId) || (effectiveArchive && effectiveArchive.sessionId) || "";
         return html`<${PathRoot.Provider} value=${pathRoot}>
-            <${SubChat} session=${name} id=${sub.feedId} parent=${isAgy(shownSub) ? convId : ""} agent=${shownSub}
-                        live=${Boolean(live)} onBack=${() => setSub(null)} />
+            <${LinkContext.Provider} value=${links}>
+                <${SubChat} session=${name} id=${sub.feedId} parent=${isAgy(shownSub) ? subConvId : ""} agent=${shownSub}
+                            live=${Boolean(live)} onBack=${() => setSub(null)} />
+            <//>
         <//>`;
     }
 
@@ -775,9 +834,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // A thread of codex in the archive keeps no fill of its context: its head
     // says what the thread spent instead, as its row in the archive does, and
     // nothing when it spent nothing. Null is the archive that keeps the fill.
-    const pastCodex = !live && isCodex(archive);
-    const pct = live ? live.pct : (archive && !pastCodex ? archive.pctMax : null);
-    const spent = pastCodex ? (spoke(archive) ? `${tokens(archive.tokensUsed)} tokens` : "") : null;
+    const pastCodex = !live && isCodex(effectiveArchive);
+    const pct = live ? live.pct : (effectiveArchive && !pastCodex ? effectiveArchive.pctMax : null);
+    const spent = pastCodex ? (spoke(effectiveArchive) ? `${tokens(effectiveArchive.tokensUsed)} tokens` : "") : null;
     // Acts refresh on Run before the host snapshot catches up, so the head
     // takes the same current turns as the pill and the chain card.
     const standing = live ? { ...live, waiting: moves.map((item) => {
@@ -786,7 +845,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     }) } : live;
     const stand = stateOf(standing, still, move, snapshot && snapshot.limits);
     const tools = {
-        name, live, archive, pct, spent, exec, snapshot, wait, cwd: here, view, sides, win, way, work: state.work,
+        name, live, archive: effectiveArchive, pct, spent, exec, snapshot, wait, cwd: here, view, sides, win, way, work: state.work,
         sections: parts.sections, onTerm: term.route ? onTerm : null, onWindow: place.onWindow, onLook: (kind) => setLook({ kind }),
     };
     const deskTools = html`
@@ -816,9 +875,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
 
     return html`
         <${PathRoot.Provider} value=${pathRoot}>
+        <${LinkContext.Provider} value=${links}>
         <${PlaceContext.Provider} value=${placeActions}>
         ${wide
-            ? html`<${DeskHead} limits=${snapshot && snapshot.limits} name=${shownName(live, name)} live=${standing} archive=${archive} pct=${pct} spent=${spent}
+            ? html`<${DeskHead} limits=${snapshot && snapshot.limits} name=${shownName(live, name)} live=${standing} archive=${effectiveArchive} pct=${pct} spent=${spent}
                                 move=${move} yours=${yourMoves} tools=${deskTools} exec=${exec} taken=${takenNames(snapshot, name)}
                                 cardOpen=${cardOpen} onCard=${() => setCardOpen((v) => !v)} onCardClose=${closeCard}
                                 cardBody=${cardBody} cardButtonRef=${cardBtn} />`
@@ -850,7 +910,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                         <span class="chatspent">${spent}</span>
                         <span class="sep">·</span>
                     `}
-                    <span class="talkword" data-tone=${yourMoves ? "waiting" : stand.tone}>${yourMoves ? "your move" : stand.word || (archive ? "peak" : "")}</span>
+                    <span class="talkword" data-tone=${yourMoves ? "waiting" : stand.tone}>${yourMoves ? "your move" : stand.word || (effectiveArchive ? "peak" : "")}</span>
                 </div>
             </div>
         <//>
@@ -992,14 +1052,14 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             </div>
         `}
 
-        ${!live && feedShown && (archive?.sessionId || (!wide && checklistOf(checklist))) && html`
+        ${!live && feedShown && (effectiveArchive?.sessionId || (!wide && checklistOf(checklist))) && html`
             <div class="resumebox">
                 ${!wide && checklistOf(checklist) && html`
                     <div class="workbar status checklisted">
                         <${ChecklistLine} checklist=${checklist} onOpen=${() => setLook({ kind: "checklist" })} />
                     </div>
                 `}
-                ${archive?.sessionId && html`<${ClosedResume} key=${archive.sessionId} row=${archive} exec=${exec} />`}
+                ${effectiveArchive?.sessionId && html`<${ClosedResume} key=${effectiveArchive.sessionId} row=${effectiveArchive} exec=${exec} />`}
             </div>
         `}
 
@@ -1072,7 +1132,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                                         onDone=${() => setLook(null)} />`
                 : WORK_LISTS.has(look.kind)
                 ? html`<${WorkList} session=${name} id=${id} kind=${look.kind} work=${state.work}
-                                    exec=${exec} onAgent=${openAgent} agy=${isAgy(live || archive)}
+                                    exec=${exec} onAgent=${openAgent} agy=${isAgy(live || effectiveArchive)}
                                     pages=${myPages} briefs=${myBriefs} onBrief=${openBrief}
                                     onPage=${(card) => setLook({ kind: "artifact", card })} />`
                 : html`<${Look} session=${name} id=${id} look=${look}
@@ -1087,6 +1147,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         ${parts.aside(ctx)}
 
         <${QuoteTip} quote=${quote} onQuote=${takeQuote} />
+        <//>
         <//>
         <//>
     `;

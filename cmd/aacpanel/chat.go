@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -672,12 +673,31 @@ func (s *Server) apiSessionsArchive(w http.ResponseWriter, r *http.Request) {
 	if raw := q.Get("skip"); raw != "" {
 		skip = strings.Split(raw, ",")
 	}
+	var ids []string
+	for _, raw := range q["id"] {
+		for _, part := range strings.Split(raw, ",") {
+			id := strings.TrimSpace(part)
+			if id == "" {
+				continue
+			}
+			if !uuidRE.MatchString(id) {
+				http.Error(w, "the conversation id does not look like an id", http.StatusBadRequest)
+				return
+			}
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 2000 {
+		http.Error(w, "the archive accepts at most 2000 conversation ids", http.StatusBadRequest)
+		return
+	}
 
 	req := chat.ArchiveReq{
-		Limit:  limit,
-		Offset: offset,
-		Skip:   skip,
-		Q:      strings.TrimSpace(q.Get("q")),
+		Limit:         limit,
+		Offset:        offset,
+		Skip:          skip,
+		Q:             strings.TrimSpace(q.Get("q")),
+		Conversations: ids,
 	}
 	var picks []string
 	for _, name := range q["profile"] {
@@ -712,6 +732,56 @@ func (s *Server) apiSessionsArchive(w http.ResponseWriter, r *http.Request) {
 	s.lastOfArchive(r.Context(), page.Rows)
 	s.parentOfArchive(r.Context(), page.Rows)
 	writeJSON(w, page)
+}
+
+const sessionNamesTTL = time.Minute
+
+type sessionNamesCache struct {
+	mu      sync.Mutex
+	entries map[int]cachedSessionNames
+}
+
+type cachedSessionNames struct {
+	names   []chat.SessionName
+	expires time.Time
+}
+
+func (s *Server) apiSessionsNames(w http.ResponseWriter, r *http.Request) {
+	if !s.chat.Available() {
+		http.Error(w, "session names are unavailable: the collector socket is not mounted", http.StatusServiceUnavailable)
+		return
+	}
+	days := 7
+	if raw := strings.TrimSpace(r.URL.Query().Get("days")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 30 {
+			http.Error(w, "days must be between 1 and 30", http.StatusBadRequest)
+			return
+		}
+		days = n
+	}
+	now := time.Now()
+	s.sessionNames.mu.Lock()
+	if hit, ok := s.sessionNames.entries[days]; ok && now.Before(hit.expires) {
+		names := hit.names
+		s.sessionNames.mu.Unlock()
+		writeJSON(w, map[string]any{"names": names})
+		return
+	}
+	s.sessionNames.mu.Unlock()
+
+	names, err := s.chat.SessionNames(r.Context(), days)
+	if err != nil {
+		chatFail(w, err)
+		return
+	}
+	s.sessionNames.mu.Lock()
+	if s.sessionNames.entries == nil {
+		s.sessionNames.entries = make(map[int]cachedSessionNames)
+	}
+	s.sessionNames.entries[days] = cachedSessionNames{names: names, expires: now.Add(sessionNamesTTL)}
+	s.sessionNames.mu.Unlock()
+	writeJSON(w, map[string]any{"names": names})
 }
 
 // projectArchive sends ownership before pagination, so worktrees count in the
