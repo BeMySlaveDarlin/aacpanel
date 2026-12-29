@@ -197,7 +197,7 @@ func TestThePhoneCardsOfferRestartAndCloseThroughThePie(t *testing.T) {
 		}
 		switch {
 		case g.Kind == "restart":
-			if g.OK != "Restart" || !strings.Contains(g.Effect, "empty context") || len(g.Harsher) != 0 {
+			if g.OK != "Restart" || !strings.Contains(g.Effect, "save its work and a handoff") || len(g.Harsher) != 0 {
 				t.Errorf("restart reached the wrong confirmation: %+v", g)
 			}
 			if g.Name == "lab" {

@@ -151,7 +151,7 @@ window.done = (async () => {
     const out = {};
     render(h(ToastHost, null, h(GateHost, null, h(Cards))), cards);
     await until(() => card("lab") && heard, "the cards");
-    out.restart = await around("restart", "Restart as auto-restart");
+    out.restart = await around("restart", "Restart with handoff");
     out.close = await around("close");
 
     // A paused session is what a preparation hangs on: of all its pie, the

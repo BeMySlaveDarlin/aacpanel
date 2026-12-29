@@ -139,7 +139,7 @@ func TestDesktopSessionPanelBehaviorAndStates(t *testing.T) {
 
 	// Header actions call the exact same action kinds and params through the gate.
 	if !got.ClaudeRestart.UsedGate || got.ClaudeRestart.Sent.Kind != "session.restart" ||
-		got.ClaudeRestart.Sent.Target != "shop" || got.ClaudeRestart.Sent.Params["clean"] != true {
+		got.ClaudeRestart.Sent.Target != "shop" || got.ClaudeRestart.Sent.Params["prepare"] != true {
 		t.Errorf("non-home claude header restart: %+v", got.ClaudeRestart)
 	}
 	if !got.ClaudeReset.UsedGate || got.ClaudeReset.Sent.Kind != "session.reset" || got.ClaudeReset.Sent.Target != "shop" {

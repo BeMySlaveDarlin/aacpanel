@@ -323,8 +323,8 @@ func TestTheKeyboardOpensTheMenuOfTheRow(t *testing.T) {
 // which at the desk a card leaves to its pie.
 func TestEveryObjectHasItsMenu(t *testing.T) {
 	got := ctxMenuPage(t)
-	if got.CodexRestart == nil || got.CodexRestart.Kind != "session.restart" || got.CodexRestart.Target != "codex-1" || len(got.CodexRestart.Params) != 1 || got.CodexRestart.Params["clean"] != true {
-		t.Errorf("the codex menu restarted with %+v, expected the thread's name and a clean restart", got.CodexRestart)
+	if got.CodexRestart == nil || got.CodexRestart.Kind != "session.restart" || got.CodexRestart.Target != "codex-1" || len(got.CodexRestart.Params) != 1 || got.CodexRestart.Params["prepare"] != true {
+		t.Errorf("the codex menu restarted with %+v, expected the thread's name and a restart with handoff", got.CodexRestart)
 	}
 	wantCopies := []string{"cd /srv/blog && CODEX_HOME=/home/u/.codex-profiles/work codex resume th-cx",
 		"cd /srv/aacpanel && codex resume th-cx2", "cd /srv/blog && CODEX_HOME=/srv/codex-archive codex resume c-cx"}
@@ -477,7 +477,7 @@ func TestMenuItemsSendWhatTheButtonsSend(t *testing.T) {
 			}
 		}
 	}
-	if r := got.Restarted; r == nil || r.Kind != "session.restart" || r.Target != "aacpanel" || len(r.Params) != 1 || r.Params["clean"] != true {
+	if r := got.Restarted; r == nil || r.Kind != "session.restart" || r.Target != "aacpanel" || len(r.Params) != 1 || r.Params["prepare"] != true {
 		t.Errorf("Restart of a session that is not the home one sent %+v — expected session.restart of aacpanel", r)
 	}
 	if d := got.Detached; d == nil || d.Kind != "session.detach" || d.Target != "review" || len(d.Params) != 0 {

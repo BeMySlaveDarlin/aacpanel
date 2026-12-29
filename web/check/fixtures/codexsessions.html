@@ -353,7 +353,7 @@ window.done = (async () => {
     await settled();
     const deskRestartMenu = await openDeskMenu(deskRow);
     toolRow(deskRestartMenu, "Restart the session").click();
-    out.restarts["desktop row"] = await closeSheet(desk);
+    out.restarts["desktop row"] = await closeSheet(desk, 2);
     await openPie(phoneRow);
     sector("restart").click();
     out.restarts["phone row"] = await closeSheet(phone, 1);
@@ -366,7 +366,7 @@ window.done = (async () => {
     const restart = toolRow(pop(), "Restart the session");
     if (restart) {
         restart.click();
-        out.restarts["desktop tools"] = await closeSheet(chat, 2);
+        out.restarts["desktop tools"] = await closeSheet(chat);
     }
 
     const probe = document.createElement("div");
@@ -387,7 +387,7 @@ window.done = (async () => {
     await until(() => phoneCard(original.session));
     await openPie(phoneCard(original.session));
     sector("restart").click();
-    out.restarts["waiting row"] = await closeSheet(probe);
+    out.restarts["waiting row"] = await closeSheet(probe, 2);
     await settled();
     await until(() => lifecycle.wait.of("restart", original.session) && probe.querySelector(".pjblock .scbusy"), "the rendered restart wait");
     const pending = () => Boolean(lifecycle.wait.of("restart", original.session));

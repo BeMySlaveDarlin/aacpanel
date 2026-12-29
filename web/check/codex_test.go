@@ -341,7 +341,7 @@ func TestACodexThreadOnAPhoneTakesTextAndAnswersItsPermission(t *testing.T) {
 		saysCodexClose(t, "the close in the tools on a phone", got.Close.Note)
 	}
 	checkCodexCloseSheet(t, "the tools on a phone", "codex-5afc361b", got.CloseSheet)
-	checkCodexRestartSheet(t, "the tools on a phone", "codex-5afc361b", "clean", got.RestartSheet)
+	checkCodexRestartSheet(t, "the tools on a phone", "codex-5afc361b", "prepare", got.RestartSheet)
 	if strings.Join(got.ResumeCopied, ",") != "cd /srv/shop && codex resume 0199c3a2-7f10-7b2e-9c41-6e1d5afc361b" {
 		t.Errorf("the tools on a phone copied %q", got.ResumeCopied)
 	}
@@ -461,9 +461,9 @@ func checkCodexRestartSheet(t *testing.T, where, name, mode string, sheet *gateS
 		return
 	}
 	for i, wants := range [][]string{
-		{"Clean restart", "empty context", "no first message", "archive", "Interrupts the running turn", "daemon unloads"},
+		{"Restart with handoff", "save its work", "wait for readiness", "restart message", "five minutes"},
 		{"Restart and continue", "Unload and reload this same thread", "conversation intact", "ends background terminals", "daemon keeps running"},
-		{"Restart as auto-restart", "save its work", "wait for readiness", "restart message", "five minutes"},
+		{"Clean restart", "empty context", "no first message", "archive", "Interrupts the running turn", "daemon unloads"},
 	} {
 		for _, want := range wants {
 			if !strings.Contains(sheet.Choices[i], want) {

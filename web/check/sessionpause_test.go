@@ -224,13 +224,13 @@ func TestSessionPauseAndRestartChoices(t *testing.T) {
 					t.Errorf("morning %d: %s", i, p.Mornings[i])
 				}
 			}
-			if len(p.Options) != 3 || !strings.HasPrefix(p.Options[0], "Clean restart") || !strings.Contains(p.Options[0], "no first message") || !strings.HasPrefix(p.Options[1], "Restart and continue") || !strings.HasPrefix(p.Options[2], "Restart as auto-restart") {
+			if len(p.Options) != 3 || !strings.HasPrefix(p.Options[0], "Restart with handoff") || !strings.HasPrefix(p.Options[1], "Restart and continue") || !strings.HasPrefix(p.Options[2], "Clean restart") || !strings.Contains(p.Options[2], "no first message") {
 				t.Errorf("restart choices: %v", p.Options)
 			}
 			if len(p.Restart) != 3 {
 				t.Fatalf("restart actions: %+v", p.Restart)
 			}
-			for i, key := range []string{"clean", "resume", "prepare"} {
+			for i, key := range []string{"prepare", "resume", "clean"} {
 				r := p.Restart[i]
 				if r.Kind != "session.restart" || r.Target != "evirma-billing" || len(r.Params) != 1 || r.Params[key] != true {
 					t.Errorf("restart %s: %+v", key, r)

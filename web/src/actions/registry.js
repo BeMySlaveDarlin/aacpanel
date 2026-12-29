@@ -171,22 +171,22 @@ function restartChoice(target) {
     const continueLost = stopsOf(live, { keepHeld: true });
     const continueStops = continueLost ? ` Stops ${continueLost}.` : "";
     return {
-        label: "restart mode", layout: "list", value: "clean",
+        label: "restart mode", layout: "list", value: "prepare",
         apply: (value) => value === "continue" ? { resume: true } : value === "prepare" ? { prepare: true } : { clean: true },
         options: [
-            { value: "clean", label: "Clean restart", note: codex
-                ? "A fresh thread in the same directory and under the same parent, with an empty context and no first message; the old thread stays in the archive. Interrupts the running turn; background terminals end when the daemon unloads the old thread."
-                : agy
-                ? "A fresh Gemini conversation in the same directory and under the same parent, with an empty context and no first message; the old transcript stays in the archive." + stops
-                : "A new conversation with an empty context and no first message; the old transcript stays in the archive." + stops },
+            { value: "prepare", label: "Restart with handoff", note: "Ask the session to save its work and a handoff, stop background work, wait for readiness, then start a fresh "
+                + (codex ? "thread with its restart message. After a reminder, unfinished preparation has five minutes."
+                    : "conversation with its restart message." + stops) },
             { value: "continue", label: "Restart and continue", note: codex
                 ? "Unload and reload this same thread with its conversation intact, without a first message. Interrupts the running turn and ends background terminals; the shared daemon keeps running."
                 : agy
                 ? "Restart the holder and reload this same Gemini conversation intact, without a first message." + continueStops
                 : "Restart the process and resume this same conversation." + continueStops },
-            { value: "prepare", label: "Restart as auto-restart", note: "Ask the session to save its work and stop background work, wait for readiness, then start a fresh "
-                + (codex ? "thread with its restart message. After a reminder, unfinished preparation has five minutes."
-                    : "conversation with its restart message." + stops) },
+            { value: "clean", label: "Clean restart", note: codex
+                ? "A fresh thread in the same directory and under the same parent, with an empty context and no first message; the old thread stays in the archive. Interrupts the running turn; background terminals end when the daemon unloads the old thread."
+                : agy
+                ? "A fresh Gemini conversation in the same directory and under the same parent, with an empty context and no first message; the old transcript stays in the archive." + stops
+                : "A new conversation with an empty context and no first message; the old transcript stays in the archive." + stops },
         ],
     };
 }
