@@ -83,6 +83,8 @@ window.done = (async () => {
     };
     sel(".cdchangedfile").click();
     await until(".cdln");
+    all(".cdmodes .cdcontrol").find((b) => text(b) === "Changes").click();
+    await until(".cdln.add");
     await quiet();
     const line = document.querySelector(".cdln");
     const gut = line.querySelector(".cdgut");

@@ -5,9 +5,10 @@
 
 import { useCallback, useEffect, useState } from "preact/hooks";
 
-async function ask(path, params) {
+async function ask(path, params, opts) {
     const query = new URLSearchParams(params);
-    const r = await fetch(`${path}?${query}`);
+    const init = opts && opts.signal ? { signal: opts.signal } : undefined;
+    const r = await fetch(`${path}?${query}`, init);
     if (!r.ok) {
         const text = (await r.text()).trim();
         const err = new Error(text || `response ${r.status}`);
@@ -19,9 +20,10 @@ async function ask(path, params) {
 
 export const changesOf = (cwd, base) => ask("/api/repo/changes", clean({ cwd, base }));
 export const treeOf = (cwd, path) => ask("/api/repo/tree", clean({ cwd, path }));
-export const findOf = (cwd, q) => ask("/api/repo/find", clean({ cwd, q }));
-export const fileOf = (cwd, path, rev, first, lines) =>
-    ask("/api/repo/file", clean({ cwd, path, rev, first, lines }));
+export const findOf = (cwd, q, opts) => ask("/api/repo/find", clean({ cwd, q }), opts);
+export const searchOf = (cwd, q, path, opts) => ask("/api/repo/search", clean({ cwd, q, path }), opts);
+export const fileOf = (cwd, path, rev, first, lines, tail, opts) =>
+    ask("/api/repo/file", clean({ cwd, path, rev, first: tail ? "" : first, lines, tail: tail ? 1 : "" }), opts);
 export const diffOf = (cwd, path, base, rev, layer) =>
     ask("/api/repo/diff", clean({ cwd, path, base, rev, layer }));
 export const refsOf = (cwd) => ask("/api/repo/refs", { cwd });

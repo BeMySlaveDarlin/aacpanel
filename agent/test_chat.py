@@ -2280,6 +2280,8 @@ class SecretFiles(unittest.TestCase):
         asked += [{"op": "tree", "cwd": self.home, "path": rel}, {"op": "tree", "cwd": self.secrets},
                   {"op": "blob", "cwd": self.secrets, "path": "github-token"},
                   {"op": "find", "cwd": self.secrets, "query": "github"},
+                  {"op": "search", "cwd": self.secrets, "query": "ghp_"},
+                  {"op": "search", "cwd": self.home, "query": "ghp_", "path": rel},
                   {"op": "diff", "cwd": self.home, "path": f"{rel}/github-token"},
                   {"op": "blame", "cwd": self.home, "path": f"{rel}/github-token"}]
         for request in asked:
@@ -3213,19 +3215,18 @@ class ExecutableFile(unittest.TestCase):
         os.chmod(path, mode)
         return path
 
-    def test_the_x_bit_hides_the_contents(self):
+    def test_a_text_script_with_the_x_bit_is_shown(self):
         self.put("run.sh", b"echo hi\n", 0o755)
         got = chat.read_file("run.sh", self.cwd)
-        self.assertEqual(got["kind"], "exec")
-        self.assertNotIn("text", got)
-        self.assertNotIn("data", got)
-        self.assertEqual(got["name"], "run.sh")
+        self.assertEqual(got["kind"], "text")
+        self.assertEqual(got["text"], "echo hi\n")
         self.assertEqual(got["size"], len("echo hi\n"))
-        self.assertTrue(got["mode"].endswith("rwxr-xr-x"), got["mode"])
 
-    def test_an_x_bit_for_others_counts_the_same(self):
+    def test_a_text_file_with_other_x_bit_is_shown(self):
         self.put("tool", b"payload\n", 0o654)
-        self.assertEqual(chat.read_file("tool", self.cwd)["kind"], "exec")
+        got = chat.read_file("tool", self.cwd)
+        self.assertEqual(got["kind"], "text")
+        self.assertEqual(got["text"], "payload\n")
 
     def test_a_compiled_program_header_without_the_x_bit(self):
         for name, head in (("bin", b"\x7fELF\x02\x01"), ("app.dll", b"MZ\x90\x00")):
@@ -3234,7 +3235,7 @@ class ExecutableFile(unittest.TestCase):
             self.assertEqual(got["kind"], "exec", name)
             self.assertNotIn("text", got, name)
 
-    def test_the_x_bit_decides_not_the_shebang(self):
+    def test_a_shebang_script_stays_text_even_when_executable(self):
         body = b"#!/usr/bin/env python3\nprint('hi')\n"
         path = self.put("tool.py", body, 0o644)
 
@@ -3244,8 +3245,8 @@ class ExecutableFile(unittest.TestCase):
 
         os.chmod(path, 0o755)
         got = chat.read_file("tool.py", self.cwd)
-        self.assertEqual(got["kind"], "exec")
-        self.assertNotIn("text", got)
+        self.assertEqual(got["kind"], "text")
+        self.assertIn("print('hi')", got["text"])
 
     def test_a_program_named_like_an_image_does_not_travel_as_an_image(self):
         self.put("logo.png", b"\x7fELF\x02\x01" + b"\x00" * 64, 0o755)
@@ -3414,14 +3415,15 @@ class RawRange(unittest.TestCase):
         self.assertEqual(data, self.body)
 
     def test_an_executable_travels_too(self):
-        path = os.path.join(self.cwd, "run.sh")
+        body = b"\x7fELF\x02\x01\x00\x00"
+        path = os.path.join(self.cwd, "tool.bin")
         with open(path, "wb") as f:
-            f.write(b"#!/bin/sh\necho hi\n")
+            f.write(body)
         os.chmod(path, 0o755)
 
-        self.assertEqual(chat.read_file("run.sh", self.cwd)["kind"], "exec")
-        _, data = self.raw("run.sh")
-        self.assertEqual(data, b"#!/bin/sh\necho hi\n")
+        self.assertEqual(chat.read_file("tool.bin", self.cwd)["kind"], "exec")
+        _, data = self.raw("tool.bin")
+        self.assertEqual(data, body)
 
     def test_a_file_of_another_directory_travels_too(self):
         for path in (os.path.join(self.root, "away.txt"), "../away.txt"):

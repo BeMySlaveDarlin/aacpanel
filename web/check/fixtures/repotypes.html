@@ -1,0 +1,142 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<!-- File modes and rendering by type across desktop and phone: md, svg, html,
+     csv, png, mp4, mp3, pdf, unknown binary, big log (>2 MiB), and Ask. -->
+<div class="shell no-nav" style="height:100vh;display:flex;flex-direction:column">
+  <div id="root" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { FilesButton, RepoView, useRepo } from "/src/screens/repo/view.js";
+import { PlaceContext } from "/src/screens/chat/place.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { all, quiet, sel, text, until } from "/check/fixtures/repo-scene.js";
+
+const CHANGES = {
+    root: "/srv/proj", branch: "work", base: "main", baseFrom: "project",
+    head: "abc", rev: "r1", files: [], total: 0, cut: false,
+};
+const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const asked = [];
+const fileReqs = [];
+
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    const p = u.pathname;
+    if (p === "/api/repo/changes") return ok(CHANGES);
+    if (p === "/api/repo/tree") return ok({ root: "/srv/proj", path: "", entries: [], total: 0, cut: false });
+    if (p === "/api/repo/file") {
+        const fp = u.searchParams.get("path") || "";
+        const tail = u.searchParams.get("tail") === "1";
+        fileReqs.push({ path: fp, tail, first: u.searchParams.get("first") || "" });
+        if (fp === "doc.md") return ok({ rev: "r1", path: fp, size: 20, mode: "-rw-r--r--", first: 1, total: 2, more: false, lines: ["# Title", "hello"] });
+        if (fp === "data.csv") return ok({ rev: "r1", path: fp, size: 30, mode: "-rw-r--r--", first: 1, total: 405, more: true, lines: ["name,count", "alpha,1", "beta,2"] });
+        if (fp === "app.sqlite") return ok({ rev: "r1", path: fp, size: 123456, mode: "-rw-r-----", binary: true });
+        if (fp === "big.log") {
+            return ok(tail
+                ? { rev: "r1", path: fp, size: 3000000, mode: "-rw-r--r--", first: 9801, total: 10000, more: false, lines: ["tail line 9801", "tail line 9802"] }
+                : { rev: "r1", path: fp, size: 3000000, mode: "-rw-r--r--", first: 1, total: 10000, more: true, lines: ["start line 1", "start line 2"] });
+        }
+        return ok({ rev: "r1", path: fp, size: 10, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: ["code"] });
+    }
+    if (p === "/api/chat/file") {
+        const fp = u.searchParams.get("path") || "";
+        if (fp.endsWith(".svg")) return ok({ kind: "image", media: "image/svg+xml", name: "map.svg", size: 50, data: btoa('<svg xmlns="http://www.w3.org/2000/svg"></svg>') });
+        if (fp.endsWith(".png")) return ok({ kind: "image", media: "image/png", name: "pic.png", size: 68, data: PNG_B64 });
+        if (fp.endsWith(".mp4")) return ok({ kind: "video", media: "video/mp4", name: "clip.mp4", size: 9000000, tooBig: true });
+        if (fp.endsWith(".mp3")) return ok({ kind: "audio", media: "audio/mpeg", name: "tone.mp3", size: 9000000, tooBig: true });
+        if (fp.endsWith(".pdf")) return ok({ kind: "pdf", media: "application/pdf", name: "act.pdf", size: 1000, data: btoa("%PDF-1.4") });
+    }
+    if (p === "/api/chat/file/page") return { ok: true, status: 200, text: async () => "<h1>hi</h1>", json: async () => ({}) };
+    return ok({});
+};
+const ok = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+
+function Scene() {
+    const repo = useRepo({ cwd: "/srv/proj", name: "work", id: "conv-types" });
+    window.__repo = repo;
+    return h(PlaceContext.Provider, { value: { ask: (p) => asked.push(p) } },
+        h("div", { style: "display:flex;flex:1;min-height:0;flex-direction:column" },
+            h("header", { class: "phead" }, h("h2", null, "work"), h(FilesButton, { repo })),
+            h(RepoView, { repo, label: "work", feed: h("div", { class: "chatfeed" }, "Feed") },
+                h("div", { class: "composerbox" }, "Composer"))));
+}
+
+localStorage.clear();
+render(h(ToastHost, null, h(Scene)), document.getElementById("root"));
+
+const modeLabels = () => all(".cdmodes .cdcontrol").map(text);
+const openType = async (path, check) => {
+    window.__repo.openFile(path);
+    await until(check, path);
+    await quiet();
+};
+
+window.done = (async () => {
+    const wide = matchMedia("(min-width:1100px)").matches;
+    await until(() => window.__repo);
+    const out = { wide };
+
+    await openType("doc.md", () => sel(".mmbody.doc .mdh1"));
+    out.mdModes = modeLabels();
+    out.mdRendered = text(sel(".mmbody.doc .mdh1")) === "Title";
+
+    await openType("map.svg", () => sel(".filepic img"));
+    out.svgModes = modeLabels();
+    out.svgRendered = Boolean(sel(".filepic img"));
+
+    await openType("report.html", () => sel("iframe.filehtml"));
+    out.htmlModes = modeLabels();
+    out.htmlSrc = sel("iframe.filehtml").getAttribute("src") || "";
+
+    await openType("data.csv", () => sel(".filesheet table"));
+    out.csvModes = modeLabels();
+    out.csvRows = all(".filesheet tbody tr").length;
+    out.csvCap = text(sel(".fv-cap"));
+
+    await openType("pic.png", () => sel(".filepic img"));
+    out.pngModes = modeLabels();
+
+    await openType("clip.mp4", () => sel("video"));
+    out.mp4Modes = modeLabels();
+
+    await openType("tone.mp3", () => sel("audio"));
+    out.mp3Modes = modeLabels();
+
+    await openType("act.pdf", () => (wide ? sel("iframe.filepdf") : sel(".fileopen a")));
+    out.pdfModes = modeLabels();
+    out.pdfKind = wide ? Boolean(sel("iframe.filepdf")) : sel(".fileopen a").getAttribute("target") === "_blank";
+
+    await openType("app.sqlite", () => sel(".fileface"));
+    out.binText = text(sel(".fileface"));
+    out.binDownload = Boolean(sel('.fv-two a[download="app.sqlite"]'));
+    out.binAsk = Boolean(all(".fv-two button").find((b) => text(b) === "Ask about this file"));
+    all(".fv-two button").find((b) => text(b) === "Ask about this file").click();
+    await quiet();
+
+    await openType("big.log", () => sel(".cdsrc")?.textContent.includes("tail line 9801"));
+    out.logModes = modeLabels();
+    out.logDefaultEnd = text(sel('.cdmodes [aria-pressed="true"]'));
+    out.logTailReq = fileReqs.some((r) => r.path === "big.log" && r.tail);
+    all(".cdmodes .cdcontrol").find((b) => text(b) === "Start").click();
+    await until(() => sel(".cdsrc")?.textContent.includes("start line 1"), "log start");
+    out.logStartText = text(sel(".cdsrc"));
+
+    // Copy on >2 MB big log refuses and tells the user to use Download.
+    sel(".fvb-more").click();
+    await until(() => all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents"));
+    all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents").click();
+    await until(() => document.body.textContent.includes("Download") && document.body.textContent.includes("2 MB"), "big log copy refusal");
+    out.bigLogCopyRefused = document.body.textContent.includes("2 MB");
+
+    if (wide) {
+        sel(".fv-ask").click();
+        await quiet();
+    }
+    out.asked = asked;
+    return out;
+})();
+</script>

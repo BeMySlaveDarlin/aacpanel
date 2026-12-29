@@ -257,7 +257,8 @@ async function runChatAndRepo() {
     const openTree = countOf("tree");
     const openChanges = countOf("changes") - changesBeforeOpen;
 
-    document.querySelector('button[aria-label="close Files"]').click();
+    const closeBtn = document.querySelector('button[aria-label="close Files"]') || document.querySelector(".sheet.on .sheetclose");
+    closeBtn.click();
     await quiet();
     const closeTree = countOf("tree");
     const closeChanges = countOf("changes") - changesBeforeOpen - openChanges;

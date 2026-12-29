@@ -21,6 +21,8 @@ answer is "stale" and the screen asks again.
 import hashlib
 import os
 import re
+import select
+import stat
 import subprocess
 import time
 from collections import deque
@@ -31,12 +33,22 @@ from .locate import conversation_of
 
 # What one reply may carry. A file past the ceiling is not cut silently: the
 # reply says how much there is and the screen says it out loud.
-MAX_BLOB = 2 * 1024 * 1024
+MAX_BLOB = 256 * 1024 * 1024
+BLOB_CHUNK = 64 * 1024
+MAX_OID = 2 * 1024 * 1024
+MAX_LINE_BYTES = 64 * 1024
+MAX_WINDOW_BYTES = 2 * 1024 * 1024
 MAX_DIFF = 2 * 1024 * 1024
 MAX_FILES = 3000
 MAX_ENTRIES = 2000
 MAX_FOUND = 60
 MAX_LINES = 20000
+
+SEARCH_MAX_FILES = 100
+SEARCH_MAX_LINES = 50
+SEARCH_MAX_CHARS = 240
+SEARCH_TIMEOUT = 5.0
+SEARCH_STDERR_CAP = 4096
 
 GIT_TIMEOUT = 20
 
@@ -605,25 +617,329 @@ def _entries(top, where, entries):
             "cut": len(rows) > MAX_ENTRIES}
 
 
-def _oid_bytes(raw):
-    """Returns the id git gives a file of this content, counted without git.
+def _snippet(text, want, limit=SEARCH_MAX_CHARS):
+    """Returns text trimmed to limit characters around the first literal match."""
+    if len(text) <= limit:
+        return text
+    hit = re.search(re.escape(want), text, re.IGNORECASE)
+    if not hit:
+        return text[:limit - 1] + "\u2026"
+    span = hit.end() - hit.start()
+    if span >= limit - 2:
+        start = hit.start()
+        left = "\u2026" if start > 0 else ""
+        room = limit - len(left)
+        if start + room < len(text):
+            room -= 1
+            return left + text[start:start + room] + "\u2026"
+        return left + text[start:start + room]
+    pad = (limit - span) // 2
+    start = max(0, hit.start() - pad)
+    end = min(len(text), start + limit)
+    if end == len(text):
+        start = max(0, end - limit)
+    left = start > 0
+    right = end < len(text)
+    if left:
+        if start < hit.start():
+            start += 1
+        elif right:
+            end -= 1
+    if right:
+        if end > hit.end():
+            end -= 1
+        elif left and start < hit.start():
+            start += 1
+    return ("\u2026" if left else "") + text[start:end] + ("\u2026" if right else "")
 
-    The id of the blob travels with it: it is what a coloured copy is kept
-    under in the service, and it changes with the content and nothing else.
-    Counting from the bytes already read avoids opening the file twice and
-    keeps the id and content from drifting across a concurrent edit.
+
+def _parse_grep_records(buf, eof=False):
+    """Parses NUL-delimited git grep records: <path>\\0<line>\\0<text>\\n."""
+    records = []
+    pos = 0
+    n = len(buf)
+    while pos < n:
+        z1 = buf.find(b"\0", pos)
+        if z1 < 0:
+            break
+        z2 = buf.find(b"\0", z1 + 1)
+        if z2 < 0:
+            break
+        nl = buf.find(b"\n", z2 + 1)
+        if nl < 0:
+            if not eof:
+                break
+            nl = n
+        rel = buf[pos:z1]
+        num_b = buf[z1 + 1:z2]
+        line_b = buf[z2 + 1:nl]
+        pos = nl + 1 if nl < n else n
+        try:
+            lineno = int(num_b)
+        except ValueError:
+            continue
+        records.append((os.fsdecode(rel), lineno, line_b))
+    return records, buf[pos:]
+
+
+def search(cwd, query, path=""):
+    """Searches file contents in a git repository with literal, case-insensitive git grep.
+
+    Plain directories are not walked: searching a whole home directory would
+    stall the collector. Secrets and symlinks pointing into the secrets
+    directory are excluded before matches leave the collector.
     """
-    digest = hashlib.sha1()
-    digest.update(b"blob %d\0" % len(raw))
-    digest.update(raw)
-    return digest.hexdigest()
+    if isinstance(cwd, str) and cwd:
+        _no_secret(os.path.realpath(os.path.expanduser(cwd)))
+    top, kept = _root(cwd)
+    if not kept:
+        raise NotARepo(top)
+    where = path.strip("/")
+    if where:
+        real = _file(top, where)
+        if not os.path.isdir(real):
+            raise RepoError("that path is not a directory")
+        rel_where = os.path.relpath(real, top)
+        where = "" if rel_where == "." else rel_where
+    want = query.strip()
+    if len(want) < 2 or "\0" in want:
+        return {"root": top, "query": query, "path": where, "matches": [], "total": 0, "cut": False}
+
+    # C.UTF-8 folds Cyrillic case while keeping git diagnostics in English.
+    env = dict(os.environ, LC_ALL="C.UTF-8", LANG="C.UTF-8", GIT_PAGER="cat", GIT_OPTIONAL_LOCKS="0")
+    args = [
+        "git", "-C", top, "-c", "grep.threads=2", "--no-pager", "grep",
+        "--untracked", "-I", "-n", "-i", "-F", "-z",
+        f"--max-count={SEARCH_MAX_LINES + 1}",
+        "-e", want,
+        "--",
+        f":(literal){where or '.'}",
+    ]
+    sec = os.path.realpath(secrets_dir())
+    try:
+        if os.path.commonpath([sec, top]) == top:
+            rel_sec = os.path.relpath(sec, top)
+            if rel_sec == ".":
+                raise RepoError("the panel does not open the directory of secrets")
+            args.append(f":(exclude,literal){rel_sec}")
+    except ValueError:
+        pass
+
+    try:
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    except OSError as e:
+        raise RepoError(f"git could not be run: {e}")
+
+    deadline = time.monotonic() + SEARCH_TIMEOUT
+    out_fd = proc.stdout.fileno()
+    err_fd = proc.stderr.fileno()
+    open_fds = [out_fd, err_fd]
+    buf = b""
+    err_buf = bytearray()
+    files = []
+    by_path = {}
+    allowed = {}
+    total_lines = 0
+    cut = False
+    stopped = False
+
+    def ingest(records):
+        nonlocal total_lines, cut, stopped
+        for rel_path, lineno, line_b in records:
+            ok = allowed.get(rel_path)
+            if ok is None:
+                ok = opens(os.path.join(top, rel_path), None) is not None
+                allowed[rel_path] = ok
+            if not ok:
+                continue
+            entry = by_path.get(rel_path)
+            if entry is None:
+                if len(files) >= SEARCH_MAX_FILES:
+                    cut = True
+                    stopped = True
+                    return
+                entry = {"path": rel_path, "lines": []}
+                by_path[rel_path] = entry
+                files.append(entry)
+            if len(entry["lines"]) >= SEARCH_MAX_LINES:
+                entry["cut"] = True
+                cut = True
+                continue
+            raw_text = line_b.decode("utf-8", "replace").rstrip("\r")
+            entry["lines"].append({"line": lineno, "text": _snippet(raw_text, want)})
+            total_lines += 1
+
+    try:
+        while open_fds and not stopped:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                cut = True
+                stopped = True
+                break
+            try:
+                ready, _, _ = select.select(open_fds, [], [], left)
+            except OSError:
+                break
+            if not ready:
+                cut = True
+                stopped = True
+                break
+            for fd in ready:
+                chunk = os.read(fd, BLOB_CHUNK)
+                if not chunk:
+                    open_fds.remove(fd)
+                    continue
+                if fd == err_fd:
+                    if len(err_buf) < SEARCH_STDERR_CAP:
+                        err_buf.extend(chunk[:SEARCH_STDERR_CAP - len(err_buf)])
+                    continue
+                buf += chunk
+                records, buf = _parse_grep_records(buf, eof=False)
+                ingest(records)
+                if stopped:
+                    break
+        if not stopped and buf:
+            records, _ = _parse_grep_records(buf, eof=True)
+            ingest(records)
+    finally:
+        if stopped:
+            proc.kill()
+        try:
+            rc = proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            rc = proc.wait()
+        proc.stdout.close()
+        proc.stderr.close()
+
+    if not stopped and rc not in (0, 1):
+        why = err_buf.decode("utf-8", "replace").strip().splitlines()
+        raise RepoError(why[0] if why else "git grep failed")
+
+    return {"root": top, "query": query, "path": where, "matches": files, "total": total_lines, "cut": cut}
 
 
-def blob(cwd, path, rev="", first=1, lines=MAX_LINES):
+def _trim_utf8(data):
+    """Returns data without an incomplete UTF-8 character at its end."""
+    for back in range(1, min(4, len(data)) + 1):
+        byte = data[-back]
+        if byte < 0x80:
+            return data
+        if byte >= 0xC0:
+            need = 2 if byte < 0xE0 else (3 if byte < 0xF0 else 4)
+            return data if back >= need else data[:-back]
+    return data
+
+
+def _blob_lines(f, size, want, lo, hi, tail):
+    """Streams raw lines from f in chunks, capping line length and reply size."""
+    digest = hashlib.sha1(b"blob %d\0" % size) if size <= MAX_OID else None
+    head = bytearray()
+    ring = deque(maxlen=want) if tail else None
+    window_raw = [] if not tail else None
+    carry = bytearray()
+    carry_cut = False
+    win_bytes = 0
+    total = 0
+    has_tail = False
+    read_total = 0
+
+    def append_carry(part):
+        nonlocal carry_cut
+        if carry_cut:
+            return
+        room = MAX_LINE_BYTES - len(carry)
+        if len(part) > room:
+            if room > 0:
+                carry.extend(part[:room])
+            carry_cut = True
+        else:
+            carry.extend(part)
+
+    def push_line(raw_bytes, is_cut):
+        nonlocal hi, win_bytes
+        if tail:
+            ring.append((raw_bytes, is_cut))
+            return
+        if lo <= total < hi:
+            cost = len(raw_bytes) + 1
+            if window_raw and win_bytes + cost > MAX_WINDOW_BYTES:
+                hi = total
+                return
+            window_raw.append((raw_bytes, is_cut))
+            win_bytes += cost
+
+    while True:
+        chunk = f.read(BLOB_CHUNK)
+        if not chunk:
+            break
+        read_total += len(chunk)
+        if read_total > MAX_BLOB:
+            return {"tooBig": True, "size": max(size, read_total)}
+        if len(head) < 8000:
+            head.extend(chunk[:8000 - len(head)])
+            if b"\0" in head:
+                return {"binary": True, "size": size}
+        if digest is not None:
+            digest.update(chunk)
+        if b"\n" not in chunk:
+            has_tail = True
+            if tail or lo <= total < hi:
+                append_carry(chunk)
+            continue
+        if not tail and total >= hi:
+            total += chunk.count(b"\n")
+            has_tail = chunk[-1] != 10
+            continue
+        parts = chunk.split(b"\n")
+        if tail or lo <= total < hi:
+            append_carry(parts[0])
+            push_line(bytes(carry), carry_cut)
+        carry.clear()
+        carry_cut = False
+        total += 1
+        mids = parts[1:-1]
+        if tail and len(mids) > want:
+            skip = len(mids) - want
+            total += skip
+            mids = mids[skip:]
+        for mid in mids:
+            if tail or lo <= total < hi:
+                if len(mid) > MAX_LINE_BYTES:
+                    push_line(mid[:MAX_LINE_BYTES], True)
+                else:
+                    push_line(mid, False)
+            total += 1
+        last_part = parts[-1]
+        has_tail = bool(last_part)
+        if has_tail and (tail or lo <= total < hi):
+            append_carry(last_part)
+    if has_tail:
+        if tail or lo <= total < hi:
+            push_line(bytes(carry), carry_cut)
+        total += 1
+    oid = digest.hexdigest() if digest is not None and read_total == size else ""
+    if tail:
+        kept = []
+        acc = 0
+        for item in reversed(ring):
+            cost = len(item[0]) + 1
+            if kept and acc + cost > MAX_WINDOW_BYTES:
+                break
+            kept.append(item)
+            acc += cost
+        kept.reverse()
+    else:
+        kept = window_raw
+    return {"oid": oid, "size": read_total, "total": total, "items": kept}
+
+
+def blob(cwd, path, rev="", first=1, lines=MAX_LINES, tail=False):
     """Returns a window of one file of the working tree.
 
     The window is lines, not bytes: the screen counts in lines, and a window
-    that ends mid-line has to be stitched by whoever draws it.
+    that ends mid-line has to be stitched by whoever draws it. Streaming keeps
+    multi-megabyte logs out of memory while counting true line numbers.
     """
     top, kept = _root(cwd)
     real = _file(top, path)
@@ -637,34 +953,48 @@ def blob(cwd, path, rev="", first=1, lines=MAX_LINES):
         if rev and rev != now:
             return {"stale": True, "rev": now}
 
-    with open(real, "rb") as f:
-        size = os.fstat(f.fileno()).st_size
-        if size > MAX_BLOB:
-            return {"rev": now, "path": path, "size": size, "tooBig": True}
-        raw = f.read(MAX_BLOB + 1)
-    if len(raw) > MAX_BLOB:
-        return {"rev": now, "path": path, "size": max(size, len(raw)), "tooBig": True}
-    size = len(raw)
-    oid = _oid_bytes(raw)
-    if b"\0" in raw[:8000]:
-        return {"rev": now, "path": path, "oid": oid, "size": size, "binary": True}
-
-    text = raw.decode("utf-8", "replace").split("\n")
-    if text and text[-1] == "":
-        text.pop()
-    start = max(1, int(first or 1))
     want = max(1, min(int(lines or MAX_LINES), MAX_LINES))
-    window = text[start - 1:start - 1 + want]
-    return {
+    start = max(1, int(first or 1))
+    lo = start - 1
+    hi = lo + want
+    with open(real, "rb") as f:
+        st = os.fstat(f.fileno())
+        size = st.st_size
+        mode = stat.filemode(st.st_mode)
+        if size > MAX_BLOB:
+            return {"rev": now, "path": path, "size": size, "mode": mode, "tooBig": True}
+        scanned = _blob_lines(f, size, want, lo, hi, bool(tail))
+    if scanned.get("tooBig"):
+        return {"rev": now, "path": path, "size": scanned["size"], "mode": mode, "tooBig": True}
+    if scanned.get("binary"):
+        return {"rev": now, "path": path, "size": scanned["size"], "mode": mode, "binary": True}
+
+    raw_items = scanned["items"]
+    total = scanned["total"]
+    actual_first = (total - len(raw_items) + 1) if tail and raw_items else (1 if tail else start)
+    window = []
+    cut_lines = []
+    for i, (raw_line, is_cut) in enumerate(raw_items):
+        if is_cut:
+            window.append(_trim_utf8(raw_line).decode("utf-8", "replace") + "\u2026")
+            cut_lines.append(actual_first + i)
+        else:
+            window.append(raw_line.decode("utf-8", "replace"))
+    out = {
         "rev": now,
         "path": path,
-        "oid": oid,
-        "size": size,
-        "first": start,
+        "size": scanned["size"],
+        "mode": mode,
+        "first": actual_first,
         "lines": window,
-        "total": len(text),
-        "more": start - 1 + len(window) < len(text),
+        "total": total,
+        "more": actual_first - 1 + len(window) < total,
     }
+    if cut_lines:
+        out["cutLines"] = cut_lines
+    if scanned["oid"]:
+        out["oid"] = scanned["oid"]
+    return out
 
 
 def diff(cwd, path, base_named="", rev="", layer=""):
@@ -756,8 +1086,18 @@ def blame(cwd, path, rev="", first=1, lines=MAX_LINES):
         return {"stale": True, "rev": now}
 
     with open(real, "rb") as f:
-        raw = f.read(MAX_BLOB)
-    total = raw.count(b"\n") + (1 if raw and not raw.endswith(b"\n") else 0)
+        if os.fstat(f.fileno()).st_size > MAX_BLOB:
+            raise RepoError("the file is too large to blame")
+        total = 0
+        last_byte = b""
+        while True:
+            chunk = f.read(BLOB_CHUNK)
+            if not chunk:
+                break
+            total += chunk.count(b"\n")
+            last_byte = chunk[-1:]
+    if last_byte and last_byte != b"\n":
+        total += 1
     start = max(1, int(first or 1))
     want = max(1, min(int(lines or MAX_LINES), MAX_LINES))
     if start > max(total, 1):
@@ -807,9 +1147,12 @@ def answer(request):
             out = tree(cwd, str(request.get("path") or ""))
         elif op == "find":
             out = find(cwd, str(request.get("query") or ""))
+        elif op == "search":
+            out = search(cwd, str(request.get("query") or ""), str(request.get("path") or ""))
         elif op == "blob":
             out = blob(cwd, str(request.get("path") or ""), str(request.get("rev") or ""),
-                       request.get("first") or 1, request.get("lines") or MAX_LINES)
+                       request.get("first") or 1, request.get("lines") or MAX_LINES,
+                       bool(request.get("tail")))
         elif op == "diff":
             out = diff(cwd, str(request.get("path") or ""), str(request.get("base") or ""),
                        str(request.get("rev") or ""), str(request.get("layer") or ""))

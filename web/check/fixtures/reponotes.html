@@ -169,7 +169,8 @@ window.done = (async () => {
     const kept = puts().length ? puts()[puts().length - 1].body.notes : [];
     const started = panel.calls.filter((c) => c.method === "POST").length;
 
-    // Notes opens the reading from the file toolbar.
+    // Notes opens from the file menu.
+    sel(".fvb-more").click();
     const chip = await until(".cdnotetab");
     const chipReads = text(chip);
     chip.click();
@@ -184,9 +185,11 @@ window.done = (async () => {
     render(null, root);
     await quiet();
     draw();
+    sel('button[aria-label="Files"]').click();
     (await showChanged()).click();
-    await until(".cdstrip");
+    await until(".fvb-more");
     await quiet();
+    sel(".fvb-more").click();
     const backChip = await until(".cdnotetab");
     backChip.click();
     await until(".cdnotes");

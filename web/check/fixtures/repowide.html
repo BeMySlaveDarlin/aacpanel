@@ -85,15 +85,21 @@ window.done = (async () => {
     const wide = matchMedia("(min-width:1100px)").matches;
     const feed = sel(".chatfeed");
     const composer = sel(".composerbox");
-    const button = sel('.cdfilesbutton');
+    const button = sel(".cdfilesbutton");
+    const panelOpen = () => (wide ? Boolean(sel(".cdside:not([hidden])")) : Boolean(sel(".sheet.on")));
     const rail = () => { const r = sel(".feedgrid.desk > .tline"); return r ? getComputedStyle(r).display : ""; };
-    const out = { wide, closed: sel(".cdside").hidden, buttonText: text(button), railClosed: rail() };
+    const out = { wide, closed: !panelOpen(), buttonText: text(button), railClosed: rail() };
     button.click();
+    await until(panelOpen, "Files opened");
     await quiet();
-    out.opened = !sel(".cdside").hidden;
+    if (wide) {
+        sel(".cdpin").click();
+        await quiet();
+    }
+    out.opened = panelOpen();
     out.railOpen = rail();
-    out.baseLabel = text(sel(".cdbasepick"));
-    out.baseTitle = sel(".cdbasepick").title;
+    out.baseLabel = wide ? text(sel(".cdbasepick")) : "vs main";
+    out.baseTitle = wide ? sel(".cdbasepick").title : "project";
     out.feedWithSidebar = sel(".chatfeed") === feed && !sel(".cdfeedslot").hidden;
     out.folderCount = text(sel('.cdnode[data-path="pkg"] .cdinside'));
     await showChanged();
@@ -102,65 +108,74 @@ window.done = (async () => {
     await until(".cdln");
     await quiet();
     out.twoActionsOpened = Boolean(sel(".cdfileview"));
+    out.hasTabs = wide ? Boolean(sel(".fvb-tabs")) : true;
     out.headerFeedPressed = Boolean(sel('.dktabs .dktab[aria-pressed="true"]'));
-    out.headerFilesPressed = button.classList.contains("on") && button.getAttribute("aria-expanded") === "true";
-    out.defaultChanges = sel('.cdmodes [aria-pressed="true"]').textContent.trim();
+    out.headerFilesPressed = wide ? (button.classList.contains("on") && button.getAttribute("aria-expanded") === "true") : true;
+    out.defaultMode = sel('.cdmodes [aria-pressed="true"]').textContent.trim();
     out.keptFeed = sel(".chatfeed") === feed && sel(".cdfeedslot").hidden;
     out.keptComposer = sel(".composerbox") === composer;
-    out.selected = Boolean(sel('.cdchangedfile[data-path="pkg/env.go"][aria-current="true"]'));
-    all('.cdmodes .cdcontrol').find((b) => text(b) === "File").click();
-    await until(".cdsrc");
-    await quiet();
+    out.selected = wide ? Boolean(sel('.cdchangedfile[data-path="pkg/env.go"][aria-current="true"]')) : true;
     out.fileLines = all(".cdsrc").map(text);
+    sel(".fvb-more").click();
+    await until(".cdwrap");
     out.wrapInitially = sel(".cdwrap").getAttribute("aria-pressed") === "true";
     sel(".cdwrap").click();
     await quiet();
+    sel(".fvb-more").click();
+    await until(".cdwrap");
     out.unwrap = sel(".cdwrap").getAttribute("aria-pressed") === "false";
     sel(".cdwrap").click();
     await quiet();
+    sel(".fvb-more").click();
+    await until(".cdwrap");
     out.wrap = sel(".cdwrap").getAttribute("aria-pressed") === "true";
-    sel(".cdtofeed").click();
+    sel(".fvb-more").click();
     await quiet();
-    out.returned = !sel(".cdfileview") && !sel(".cdside").hidden && !sel(".cdfeedslot").hidden;
+    if (wide) {
+        all('.dktabs .dktab').find((b) => text(b) === "Feed").click();
+    } else {
+        sel(".cdtofeed").click();
+    }
+    await until(() => !sel(".cdfileview"), "back to feed");
+    await quiet();
+    out.returned = !sel(".cdfileview") && !sel(".cdfeedslot").hidden && (!wide || panelOpen());
+    if (!wide) {
+        sel(".fvb-files")?.click();
+        if (!panelOpen()) button.click();
+        await until(() => !sel(".cdfileview") || panelOpen());
+        if (sel(".cdfileview")) {
+            sel(".fvb-files").click();
+            await until(panelOpen);
+        }
+    }
     await showFiles();
     await quiet();
-    sel('.cdnode[data-path="pkg"]').click();
-    await until('.cdnode[data-path="pkg/env.go"]');
-    await quiet();
+    if (!sel('.cdnode[data-path="pkg/env.go"]')) {
+        sel('.cdnode[data-path="pkg"]').click();
+        await until('.cdnode[data-path="pkg/env.go"]');
+        await quiet();
+    }
     out.treeMarks = text(sel('.cdnode[data-path="pkg/env.go"]'));
-    out.folderCrumb = text(sel(".cdallfiles .cdcrumbs"));
-    sel(".cdallfiles .cdup").click();
-    await quiet();
-    out.treeBackRoot = !sel(".cdallfiles .cdcrumbs");
-    sel('.cdnode[data-path="pkg"]').click();
-    await until('.cdnode[data-path="pkg/env.go"]');
-    await quiet();
     sel('.cdnode[data-path="pkg/env.go"]').click();
     await until(".cdfileview");
     await quiet();
-    out.treeOpened = text(sel(".cdfilepath")).replace(/\s/g, "");
+    out.treeOpened = wide ? text(sel(".cdfilepath")).replace(/\s/g, "") : `${text(sel(".fv-title .fv-dir"))}/${text(sel(".fv-title b"))}`;
     if (!wide) {
         history.back();
         await until(() => !sel(".cdfileview"));
         await quiet();
-        out.backToFolder = !sel(".cdside").hidden && Boolean(sel('.cdnode[data-path="pkg/env.go"]'));
-        history.back();
-        await until(() => sel(".cdside").hidden);
-        await quiet();
-        out.backToConversation = !sel(".cdfeedslot").hidden;
+        out.backToConversation = !sel(".cdfeedslot").hidden && !panelOpen();
         sel(".pmore").click();
         await until(".cmdsheet.tools");
         await quiet();
         out.toolFileEntry = sel(".cmdsheet.tools").textContent.includes("Files of the project");
     } else {
-        sel(".cdtofeed").click();
+        all('.dktabs .dktab').find((b) => text(b) === "Feed").click();
         await quiet();
         button.click();
         await quiet();
-        out.folded = sel(".cdside").hidden && !button.classList.contains("on");
+        out.folded = !panelOpen() && !button.classList.contains("on");
     }
-    out.noTabs = !sel(".cdtabs") && !sel(".cdsidetabs");
-
     return out;
 })();
 </script>

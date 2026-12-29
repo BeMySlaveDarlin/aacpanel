@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -107,5 +110,81 @@ func TestAFilePastTheColouringCeilingStaysText(t *testing.T) {
 	}
 	if reads != 0 {
 		t.Error("a file past the ceiling was read whole for nothing")
+	}
+}
+
+func TestRepoSearchForwardsQueryAndPreservesMatches(t *testing.T) {
+	reply := map[string]any{
+		"ok": true, "op": "search",
+		"repo": map[string]any{
+			"root": "/srv/proj", "query": "retry", "path": "pkg", "total": 2, "cut": true,
+			"matches": []map[string]any{
+				{
+					"path": "pkg/a.go", "cut": true,
+					"lines": []map[string]any{
+						{"line": 12, "text": "func retry() {}"},
+						{"line": 40, "text": "return retry()"},
+					},
+				},
+			},
+		},
+	}
+	agent := startAgent(t, reply)
+	srv := &Server{chat: chat.New(agent.path)}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodGet, "/api/repo/search?cwd=/srv/proj&q=retry&path=pkg", nil)
+	srv.apiRepoSearch(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	req := <-agent.got
+	if req.Repo == nil || req.Repo.Op != "search" || req.Repo.Cwd != "/srv/proj" || req.Repo.Query != "retry" || req.Repo.Path != "pkg" {
+		t.Fatalf("unexpected collector request: %+v", req.Repo)
+	}
+	var got chat.RepoOut
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode reply: %v: %s", err, w.Body.String())
+	}
+	if !got.Cut || got.Total != 2 || len(got.Matches) != 1 || got.Matches[0].Path != "pkg/a.go" || !got.Matches[0].Cut ||
+		len(got.Matches[0].Lines) != 2 || got.Matches[0].Lines[1].Line != 40 || got.Matches[0].Lines[1].Text != "return retry()" {
+		t.Fatalf("search reply lost fields: %+v", got)
+	}
+
+	// Plain directory returns noRepo cleanly.
+	plainAgent := startAgent(t, map[string]any{"ok": true, "op": "search", "repo": map[string]any{"noRepo": true, "root": "/srv/notes"}})
+	plainSrv := &Server{chat: chat.New(plainAgent.path)}
+	pw := httptest.NewRecorder()
+	plainSrv.apiRepoSearch(pw, httptest.NewRequest(http.MethodGet, "/api/repo/search?cwd=/srv/notes&q=hi", nil))
+	if pw.Code != http.StatusOK || !strings.Contains(pw.Body.String(), `"noRepo":true`) {
+		t.Fatalf("plain search reply %d: %s", pw.Code, pw.Body.String())
+	}
+}
+
+func TestRepoFileForwardsTailAndPreservesMode(t *testing.T) {
+	reply := map[string]any{
+		"ok": true, "op": "blob",
+		"repo": map[string]any{
+			"rev": "rev1", "path": "run.log", "size": 3000000, "mode": "-rw-r--r--",
+			"first": 9801, "total": 10000, "more": false, "cutLines": []int{9801}, "lines": []string{"last line"},
+		},
+	}
+	agent := startAgent(t, reply)
+	srv := &Server{chat: chat.New(agent.path), paint: repo.NewCache(4)}
+	w := httptest.NewRecorder()
+	srv.apiRepoFile(w, httptest.NewRequest(http.MethodGet, "/api/repo/file?cwd=/srv/proj&path=run.log&lines=200&tail=1", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	req := <-agent.got
+	if req.Repo == nil || !req.Repo.Tail || req.Repo.Lines != 200 || req.Repo.Path != "run.log" {
+		t.Fatalf("unexpected collector blob request: %+v", req.Repo)
+	}
+	var got RepoFile
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode reply: %v: %s", err, w.Body.String())
+	}
+	if got.Mode != "-rw-r--r--" || got.First != 9801 || got.Total != 10000 || got.Size != 3000000 ||
+		len(got.CutLines) != 1 || got.CutLines[0] != 9801 || len(got.Lines) != 1 || got.Lines[0] != "last line" {
+		t.Fatalf("file reply lost fields: %+v", got)
 	}
 }

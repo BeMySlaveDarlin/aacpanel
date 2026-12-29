@@ -60,23 +60,27 @@ const type = async (what) => {
     const box = sel(".cdfindin");
     box.value = what;
     box.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => sel(".cdfindlist") && !sel(".cdfindlist").textContent.includes("Finding files"), "plain search results");
     await quiet();
 };
 window.done = (async () => {
     await until(".cdtree .cdnode");
     await quiet();
     const wide = matchMedia("(min-width:1100px)").matches;
-    const branchControls = () => all(".cdmodes, .cdnotetab, .cdbasepick, .cdchanged, .cdstatus").length;
+    const panelOpen = () => (wide ? Boolean(sel(".cdside:not([hidden])")) : Boolean(sel(".sheet.on")));
+    const branchControls = () => all(".cdnotetab, .cdbasepick, .cdchanged, .cdstatus").length;
     const out = {
-        wide, treeShown: !sel(".cdside").hidden,
+        wide, treeShown: panelOpen(),
         branchBefore: branchControls(), button: text(sel(".cdfilesbutton")),
     };
     sel('.cdnode[data-path="drafts"]').click();
     await until('.cdnode[data-path="drafts/plan.md"]');
     await quiet();
     out.inner = all(".cdnode").map(text);
-    if (!wide) { sel(".cdup").click(); await quiet(); }
     sel('.cdnode[data-path="todo.md"]').click();
+    await until(".cdfileview");
+    await until(() => all(".cdmodes .cdcontrol").find((b) => text(b) === "Source"), "Source mode button");
+    all(".cdmodes .cdcontrol").find((b) => text(b) === "Source").click();
     await until(".cdln");
     await quiet();
     out.lines = all(".cdsrc").map(text);
@@ -85,21 +89,34 @@ window.done = (async () => {
     await quiet();
     out.noteBox = Boolean(sel(".cdnote"));
     out.picked = Boolean(sel(".cdln.picked"));
-    sel(".cdtofeed").click();
+    if (wide) {
+        sel(".cdfilesbutton").click();
+    } else {
+        sel(".fvb-files").click();
+    }
+    await until(panelOpen, "reopened plain panel");
     await quiet();
     await type("todo");
     out.partial = all(".cdfindlist .cdcut").map(text);
+    out.noSearchNote = sel(".cdfindlist").textContent.includes("git repository");
     await type("plan");
     out.rows = all(".cdfindrow").map(text);
     sel(".cdfindrow").click();
-    await until(() => sel(".cdfilepath")?.textContent.includes("plan.md"));
+    await until(() => all(".cdmodes .cdcontrol").find((b) => text(b) === "Source"), "plan Source button");
+    all(".cdmodes .cdcontrol").find((b) => text(b) === "Source").click();
+    await until(".cdln");
     await quiet();
     out.foundLines = all(".cdsrc").map(text);
-    out.path = text(sel(".cdfilepath")).replace(/\s/g, "");
-    sel(".cdtofeed").click();
+    out.path = wide ? text(sel(".cdfilepath")).replace(/\s/g, "") : `${text(sel(".fv-title .fv-dir"))}/${text(sel(".fv-title b"))}`;
+    if (wide) {
+        history.back();
+        await until(() => !sel(".cdfileview"));
+    } else {
+        sel(".cdtofeed").click();
+    }
     await quiet();
-    out.returned = !sel(".cdfileview") && !sel(".cdside").hidden && !sel(".cdfeedslot").hidden;
-    out.askedBranch = window.__asked.filter((u) => /\/api\/repo\/(diff|refs|blame)|\/api\/reviews/.test(u));
+    out.returned = !sel(".cdfileview") && !sel(".cdfeedslot").hidden;
+    out.askedBranch = window.__asked.filter((u) => /\/api\/repo\/(diff|refs|blame|search)|\/api\/reviews/.test(u));
     return out;
 })();
 </script>

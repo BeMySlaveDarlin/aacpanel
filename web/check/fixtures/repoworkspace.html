@@ -1,0 +1,370 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<!-- Workspace behavior on desktop and phone: tabs LRU and reload persistence,
+     Pin persistence, single phone Back, window scroll reset, Go to line,
+     debounced search with stale response rejection, N more expansion,
+     tree auto-reveal and single-child compaction, missing file handling. -->
+<div class="shell no-nav" style="height:100vh;display:flex;flex-direction:column">
+  <div id="root" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+</div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { useEffect } from "preact/hooks";
+import { FilesButton, RepoView, useRepo } from "/src/screens/repo/view.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { useBackClose } from "/src/ui/back.js";
+import { all, quiet, sel, text, until } from "/check/fixtures/repo-scene.js";
+
+const CHANGES = {
+    root: "/srv/proj", branch: "work", base: "main", baseFrom: "project",
+    head: "abc", rev: "r1",
+    files: [{ path: "a/b/deep.go", layer: "worktree", add: 1, delete: 0, status: "M" }],
+    total: 1, cut: false,
+};
+const TREES = {
+    "": [{ name: "a", dir: true }, { name: "long.go", dir: false }, ...Array.from({ length: 9 }, (_, i) => ({ name: `f${i + 1}.go`, dir: false }))],
+    "a": [{ name: "b", dir: true }],
+    "a/b": [{ name: "deep.go", dir: false }],
+};
+const longLines = (first, count) => {
+    const start = Math.max(1, first);
+    const out = [];
+    for (let i = start; i < start + count && i <= 500; i += 1) out.push(`line ${i} ${"x".repeat(40)}`);
+    return { rev: "r1", path: "long.go", oid: "l1", size: 22000, mode: "-rw-r--r--", first: start, total: 500, more: start - 1 + out.length < 500, lines: out, spans: out.map(() => []) };
+};
+
+let holdOldSearch = null;
+let releaseOldSearch = null;
+let searchCalls = 0;
+const copied = [];
+const otherFileReqs = [];
+
+Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: async (s) => { copied.push(s); } },
+});
+
+window.fetch = async (url) => {
+    const u = new URL(String(url), location.href);
+    const p = u.pathname;
+    if (p === "/api/repo/changes") return ok(CHANGES);
+    if (p === "/api/repo/diff") return ok({ rev: "r1", path: u.searchParams.get("path") || "", base: "main", baseFrom: "project", files: [] });
+    if (p === "/api/repo/tree") {
+        const path = u.searchParams.get("path") || "";
+        return ok({ root: "/srv/proj", path, entries: TREES[path] || [], total: (TREES[path] || []).length, cut: false });
+    }
+    if (p === "/api/repo/find") {
+        const q = u.searchParams.get("q") || "";
+        if (q === "oldq") {
+            return new Promise((resolve) => {
+                holdOldSearch = true;
+                releaseOldSearch = () => resolve(ok({ root: "/srv/proj", query: q, paths: ["f1.go"], total: 1, cut: false }));
+            });
+        }
+        return ok({ root: "/srv/proj", query: q, paths: q === "deep" ? ["a/b/deep.go"] : [], total: q === "deep" ? 1 : 0, cut: false });
+    }
+    if (p === "/api/repo/search") {
+        searchCalls += 1;
+        const q = u.searchParams.get("q") || "";
+        if (q === "oldq") {
+            await new Promise((r) => setTimeout(r, 80));
+            return ok({ root: "/srv/proj", query: q, path: "", total: 1, cut: false, matches: [{ path: "f1.go", lines: [{ line: 1, text: "stale oldq hit" }] }] });
+        }
+        return ok({
+            root: "/srv/proj", query: q, path: "", total: 6, cut: false,
+            matches: [{
+                path: "long.go",
+                lines: [
+                    { line: 10, text: `hit ${q} one` },
+                    { line: 20, text: `hit ${q} two` },
+                    { line: 30, text: `hit ${q} three` },
+                    { line: 40, text: `hit ${q} four` },
+                    { line: 250, text: `hit ${q} five` },
+                    { line: 260, text: `hit ${q} six` },
+                ],
+            }],
+        });
+    }
+    if (p === "/api/repo/file") {
+        const cwdParam = u.searchParams.get("cwd") || "";
+        const fp = u.searchParams.get("path") || "";
+        if (cwdParam === "/srv/other") otherFileReqs.push(fp);
+        if (fp === "gone.go") return { ok: false, status: 404, text: async () => "there is no such file in the working tree", json: async () => ({}) };
+        if (fp === "long.go") {
+            const first = Number(u.searchParams.get("first") || 1);
+            const lines = Number(u.searchParams.get("lines") || 200);
+            return ok(longLines(first, lines));
+        }
+        if (fp === "trunc.go") return ok({ rev: "r1", path: fp, oid: fp, size: 70000, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: ["long line…"], cutLines: [1], spans: [[]] });
+        return ok({ rev: "r1", path: fp, oid: fp, size: 10, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: [`content of ${fp}`], spans: [[]] });
+    }
+    return ok({});
+};
+const ok = (body) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) });
+
+function Scene({ cwd = "/srv/proj", name = "work", id = "conv-ws" }) {
+    useBackClose(true, () => {});
+    const repo = useRepo({ cwd, name, id });
+    window.__repo = repo;
+    return h("div", { style: "display:flex;flex:1;min-height:0;flex-direction:column" },
+        h("header", { class: "phead" }, h("h2", null, name), h(FilesButton, { repo })),
+        h(RepoView, { repo, label: name, feed: h("div", { class: "chatfeed" }, "Feed") },
+            h("div", { class: "composerbox" }, h("textarea", { placeholder: "Write" }))));
+}
+
+const root = document.getElementById("root");
+const mount = (props = {}) => render(h(ToastHost, null, h(Scene, props)), root);
+localStorage.clear();
+mount();
+
+window.done = (async () => {
+    const wide = matchMedia("(min-width:1100px)").matches;
+    await until(() => window.__repo, "repo hook");
+    const out = { wide };
+
+    // 1. Tabs: open 9 files (f1..f9), confirm cap 8 and f1 (LRU) evicted; visit f2 so f3 becomes LRU.
+    for (let i = 1; i <= 8; i += 1) {
+        window.__repo.openFile(`f${i}.go`);
+        await quiet();
+    }
+    window.__repo.openFile("f2.go");
+    await quiet();
+    window.__repo.openFile("f9.go");
+    await quiet();
+    out.tabsAfterCap = window.__repo.tabs.map((t) => t.path);
+
+    if (wide) {
+        await until(".fvb-tabs");
+        out.roleTabs = all('.fvb-tabs [role="tab"]').length;
+        const tabBtn = all(".fvb-tab").find((el) => text(el).includes("f4.go"));
+        out.separateClose = Boolean(tabBtn && tabBtn.querySelector(".fvb-tabx") && !tabBtn.querySelector('[role="tab"] .fvb-tabx'));
+        // ArrowRight moves focus and active selection across role="tab".
+        const activeTabBtn = sel('.fvb-tabs [role="tab"][aria-selected="true"]');
+        activeTabBtn.focus();
+        activeTabBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+        await quiet();
+        out.tabArrowMoved = document.activeElement?.getAttribute("role") === "tab" && document.activeElement !== activeTabBtn;
+        // Return to f9.go and switch it to Changes mode before reload.
+        all('.fvb-tabs [role="tab"]').find((b) => text(b) === "f9.go").click();
+        await quiet();
+        all(".cdmodes .cdcontrol").find((b) => text(b) === "Changes").click();
+        await quiet();
+        // Middle-click closes f4.go.
+        tabBtn.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+        await quiet();
+        out.middleClosed = !window.__repo.tabs.some((t) => t.path === "f4.go");
+    } else {
+        all(".cdmodes .cdcontrol").find((b) => text(b) === "Changes").click();
+        await quiet();
+    }
+
+    // 2. Pin persists across reload (desktop) & tabs survive reload.
+    if (wide) {
+        sel(".cdfilesbutton").click();
+        await until(".cdpin");
+        sel(".cdpin").click();
+        await quiet();
+        out.pinnedSaved = localStorage.getItem("aacpanel.desktop.files.pinned") === "1";
+    }
+    render(null, root);
+    await quiet();
+    mount();
+    await until(() => window.__repo, "reloaded repo");
+    await quiet();
+    out.tabsAfterReload = window.__repo.tabs.map((t) => t.path);
+    if (wide) {
+        out.pinnedAfterReload = window.__repo.pinned;
+        window.__repo.openFile("f9.go");
+        await until(() => sel('.cdmodes [aria-pressed="true"]'), "reopened f9.go mode");
+        await quiet();
+        out.modeAfterReload = text(sel('.cdmodes [aria-pressed="true"]'));
+    } else {
+        // Phone Files button opens the last file (f9.go) straight away.
+        sel(".cdfilesbutton").click();
+        await until(() => window.__repo.file === "f9.go", "last file reopened on phone");
+        await quiet();
+        out.phoneReopenedLast = window.__repo.file;
+        out.modeAfterReload = text(sel('.cdmodes [aria-pressed="true"]'));
+        // One back step returns straight to the conversation.
+        history.back();
+        await until(() => !sel(".cdfileview"), "single back closed file");
+        out.phoneSingleBack = !sel(".cdfileview") && !sel(".sheet.on");
+        // Write to ... closes file and focuses composer textarea.
+        sel(".cdfilesbutton").click();
+        await until(".fvb-say");
+        sel(".fvb-say").click();
+        await until(() => !sel(".cdfileview"), "say closed file");
+        await quiet();
+        out.phoneSayFocused = document.activeElement === sel(".composerbox textarea");
+    }
+
+    // 3. Missing file closes its tab cleanly.
+    window.__repo.openFile("gone.go");
+    await until(() => window.__repo.tabs.some((t) => t.path === "gone.go"), "missing file opened");
+    await until(() => !window.__repo.tabs.some((t) => t.path === "gone.go"), "missing file closed");
+    out.missingClosed = !window.__repo.tabs.some((t) => t.path === "gone.go");
+
+    // 4. Truncated line badge, whole-file Copy the contents, window pagination
+    //    scrollTop reset, before above / next below, and Go to line.
+    window.__repo.openFile("trunc.go");
+    await until(() => sel('.cdln[data-line="1"] .cdtrunc'), "truncated line mark");
+    out.line1Truncated = Boolean(sel('.cdln[data-line="1"] .cdtrunc'));
+
+    window.__repo.openFile("long.go");
+    await until(() => all(".cdln").length === 200, "first 200 lines");
+    // Copy the contents reads the whole 500-line file, not just the 200 shown.
+    sel(".fvb-more").click();
+    await until(() => all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents"));
+    all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents").click();
+    await until(() => copied.length > 0, "copied whole file");
+    out.copiedLineCount = copied[copied.length - 1].split("\n").length;
+
+    const body = sel(".fv-body");
+    body.scrollTop = body.scrollHeight;
+    await quiet();
+    all(".cdopen").find((b) => text(b).includes("next 200")).click();
+    await until(() => sel('.cdln[data-line="201"]'), "window 201");
+    await quiet();
+    out.nextScrollTop = body.scrollTop;
+    out.nextFirstLine = sel(".cdln")?.dataset.line;
+    const prevBtn = all(".cdopen").find((b) => text(b).includes("200 before"));
+    const nextBtn = all(".cdopen").find((b) => text(b).includes("next 200"));
+    const hunk = sel(".cdhunk");
+    out.beforeAboveHunk = Boolean(prevBtn && hunk && (prevBtn.compareDocumentPosition(hunk) & Node.DOCUMENT_POSITION_FOLLOWING));
+    out.nextBelowHunk = Boolean(nextBtn && hunk && (hunk.compareDocumentPosition(nextBtn) & Node.DOCUMENT_POSITION_FOLLOWING));
+
+    body.scrollTop = body.scrollHeight;
+    await quiet();
+    prevBtn.click();
+    await until(() => sel('.cdln[data-line="1"]'), "window 1");
+    await quiet();
+    out.prevScrollTop = body.scrollTop;
+
+    sel(".fv-go").click();
+    await until(".fv-goin");
+    sel(".fv-goin").value = "350";
+    sel(".fv-goin").dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+    sel(".fv-gobar").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await until(() => sel('.cdln[data-line="350"]'), "go to line 350");
+    await quiet();
+    out.jumpedLine = Boolean(sel('.cdln[data-line="350"]'));
+
+    // 5. Panel stays above composer (unpinned & pinned on desktop).
+    if (wide) {
+        if (!sel(".cdside:not([hidden])")) sel(".cdfilesbutton").click();
+        await until(() => sel(".cdside:not([hidden])"));
+        if (sel(".cdpin")?.getAttribute("aria-pressed") === "true") sel(".cdpin").click();
+        await quiet();
+        const compTop = sel(".composerbox").getBoundingClientRect().top;
+        out.unpinnedAboveComposer = sel(".cdside").getBoundingClientRect().bottom <= compTop + 1;
+        sel(".cdpin").click();
+        await quiet();
+        out.pinnedAboveComposer = sel(".cdside").getBoundingClientRect().bottom <= sel(".composerbox").getBoundingClientRect().top + 1;
+    }
+
+    // 6. Debounced search hides tree/tabs, rejects stale, expands N more,
+    //    navigates from Names into Inside files with ArrowDown, persists query &
+    //    expanded state with selection on reopen, and clears on Escape.
+    if (wide) {
+        if (!sel(".cdside:not([hidden])")) sel(".cdfilesbutton").click();
+        await until(() => sel(".cdside:not([hidden]) .cdfindin"));
+    } else {
+        sel(".fvb-files").click();
+        await until(() => sel(".sheet.on .cdfindin"));
+    }
+    const input = sel(".cdfindin");
+    input.value = "oldq";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => holdOldSearch, "old search started");
+    input.value = "deep";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => sel(".fv-hitfile"), "new search rendered");
+    releaseOldSearch();
+    await quiet();
+    out.staleIgnored = !sel(".fv-found").textContent.includes("stale oldq hit");
+    out.treeHiddenWhileSearching = !sel(".cdlisttabs") && Boolean(sel(".cdtree")?.closest("[hidden]"));
+    out.initialHits = all(".fv-hit").length;
+    sel(".fv-rest").click();
+    await quiet();
+    out.expandedHits = all(".fv-hit").length;
+
+    // ArrowDown walks from the 1 Name row down to the 5th line hit (line 250) and Enter opens it.
+    for (let k = 0; k < 5; k += 1) {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    }
+    await until(() => all(".fv-hit")[4]?.classList.contains("on"), "5th hit selected by ArrowDown");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => sel('.cdln[data-line="250"]'), "Enter opened matched line 250");
+    out.searchOpenedLine = Boolean(sel('.cdln[data-line="250"]'));
+
+    // Reopen search: query and expanded N more remain, text is selected.
+    if (wide) {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true, cancelable: true }));
+        await until(() => sel(".cdside:not([hidden]) .cdfindin"));
+    } else {
+        sel(".fvb-files").click();
+        await until(() => sel(".sheet.on .cdfindin"));
+    }
+    await quiet();
+    const reopenedIn = sel(".cdfindin");
+    out.searchKept = reopenedIn.value === "deep";
+    out.searchSelected = reopenedIn.selectionStart === 0 && reopenedIn.selectionEnd === 4;
+    await until(() => all(".fv-hit").length === 6, "expanded hits kept on reopen").catch(() => {});
+    out.expandedKept = all(".fv-hit").length === 6;
+
+    // Empty names case: Enter opens the first matched line.
+    reopenedIn.value = "onlytext";
+    reopenedIn.dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => all(".fv-hit").length === 4 && all(".fv-name").length === 0, "onlytext hits");
+    reopenedIn.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => sel('.cdln[data-line="10"]'), "Enter opened first text hit");
+    out.emptyNamesOpenedFirstHit = Boolean(sel('.cdln[data-line="10"]'));
+
+    // Clear search with Escape so tree returns.
+    if (wide) {
+        if (!sel(".cdside:not([hidden])")) sel(".cdfilesbutton").click();
+        await until(() => sel(".cdside:not([hidden]) .cdfindin"));
+    } else {
+        sel(".fvb-files").click();
+        await until(() => sel(".sheet.on .cdfindin"));
+    }
+    sel(".cdfindin").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await quiet();
+    out.clearedOnEscape = sel(".cdfindin").value === "" && !sel(".cdfindlist");
+
+    // 7. Tree auto-reveals active file and compacts single-child dir a/b.
+    window.__repo.openFile("a/b/deep.go");
+    await quiet();
+    if (wide) {
+        if (!sel(".cdside:not([hidden])")) sel(".cdfilesbutton").click();
+        await until(() => sel(".cdside:not([hidden]) .cdtree"));
+    } else {
+        sel(".fvb-files").click();
+        await until(() => sel(".sheet.on .cdtree"));
+    }
+    await until(() => sel('.cdnode[data-path="a/b/deep.go"]'), "revealed deep.go");
+    await quiet();
+    out.revealedDeep = Boolean(sel('.cdnode[data-path="a/b/deep.go"].on'));
+    out.compactedFolder = text(sel('.cdnode[data-path="a/b"] .cdnm')).replace(/\s/g, "");
+    const firstNode = sel(".cdtree .cdnode");
+    firstNode.focus();
+    firstNode.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    out.treeArrowMoved = Boolean(document.activeElement && document.activeElement.classList.contains("cdnode") && document.activeElement !== firstNode);
+
+    // 8. Switching conversations never leaks tabs into the new key or requests old path in new cwd.
+    const savedBefore = JSON.parse(localStorage.getItem("aacpanel.repo.tabs") || "{}");
+    const wsTabsBefore = (savedBefore["conv-ws|/srv/proj"]?.tabs || []).map((t) => t.path);
+    mount({ cwd: "/srv/other", name: "other", id: "conv-other" });
+    await quiet();
+    const savedAfter = JSON.parse(localStorage.getItem("aacpanel.repo.tabs") || "{}");
+    out.otherAskedOldPath = otherFileReqs.length > 0;
+    out.otherWroteOldTabs = Boolean(savedAfter["conv-other|/srv/other"]);
+    out.wsTabsIntact = JSON.stringify((savedAfter["conv-ws|/srv/proj"]?.tabs || []).map((t) => t.path)) === JSON.stringify(wsTabsBefore);
+    out.searchCalls = searchCalls;
+    return out;
+})();
+</script>

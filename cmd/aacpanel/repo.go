@@ -106,6 +106,22 @@ func (s *Server) apiRepoFind(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// apiRepoSearch answers with matching lines inside files of a git repository.
+func (s *Server) apiRepoSearch(w http.ResponseWriter, r *http.Request) {
+	cwd, _, ok := s.repoProject(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	out, ok := s.repoAsk(w, r, chat.RepoReq{
+		Op: "search", Cwd: cwd, Query: q.Get("q"), Path: q.Get("path"),
+	})
+	if !ok {
+		return
+	}
+	writeJSON(w, out)
+}
+
 // RepoFile is a window of a file with its lines coloured.
 type RepoFile struct {
 	*chat.RepoOut
@@ -127,9 +143,10 @@ func (s *Server) apiRepoFile(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	first, _ := strconv.Atoi(q.Get("first"))
 	lines, _ := strconv.Atoi(q.Get("lines"))
+	tail := q.Get("tail") == "1" || q.Get("tail") == "true"
 	out, ok := s.repoAsk(w, r, chat.RepoReq{
 		Op: "blob", Cwd: cwd, Path: q.Get("path"), Rev: q.Get("rev"),
-		First: first, Lines: lines,
+		First: first, Lines: lines, Tail: tail,
 	})
 	if !ok {
 		return
@@ -157,7 +174,7 @@ const wholeLines = 20000
 // came. A file past what is coloured at all stays text, whichever window of it
 // is asked for.
 func paintWindow(cache *repo.Cache, out *chat.RepoOut, whole func() (*chat.RepoOut, error)) ([][]repo.Span, string) {
-	if out.Size > repo.MaxPaint {
+	if out.Size > repo.MaxPaint || out.OID == "" || len(out.CutLines) > 0 {
 		return nil, ""
 	}
 	window := strings.Join(out.Lines, "\n")

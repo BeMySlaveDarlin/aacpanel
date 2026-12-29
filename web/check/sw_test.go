@@ -164,13 +164,17 @@ func TestWorkerLetsTheSearchOfAConversationPastIt(t *testing.T) {
 	const origin = "https://panel.example"
 	got := runWorker(t, []swWorld{
 		{Name: "the search", Requests: []string{"/api/chat/search?session=warden&q=kestrel"}},
+		{Name: "the repo search", Requests: []string{"/api/repo/search?cwd=/srv/proj&q=retry"}},
 		{Name: "the feed beside it", Requests: []string{"/api/chat?session=warden&limit=40"}},
 	})
 	if strings.Join(got[0].Asked, " ") != "" || strings.Join(got[0].Bodies, " ") != "past the worker" {
 		t.Errorf("the worker took the search: it asked %v and answered %v", got[0].Asked, got[0].Bodies)
 	}
-	if strings.Join(got[1].Asked, " ") != origin+"/api/chat?session=warden&limit=40" {
-		t.Errorf("the feed went to %v — the search let more than itself past the worker", got[1].Asked)
+	if strings.Join(got[1].Asked, " ") != "" || strings.Join(got[1].Bodies, " ") != "past the worker" {
+		t.Errorf("the worker took the repo search: it asked %v and answered %v", got[1].Asked, got[1].Bodies)
+	}
+	if strings.Join(got[2].Asked, " ") != origin+"/api/chat?session=warden&limit=40" {
+		t.Errorf("the feed went to %v — the search let more than itself past the worker", got[2].Asked)
 	}
 }
 

@@ -751,5 +751,299 @@ class Dispatch(Repo):
         self.assertIn("rm", out["error"])
 
 
+class BigBlobAndTail(Repo):
+    def test_a_file_larger_than_two_megabytes_streams_by_window_and_tail(self):
+        line_text = "x" * 95
+        total_lines = 24000
+        # 24000 * 102 bytes is over 2.4 MiB, past the former 2 MiB ceiling.
+        body = "".join(f"{i:05d} {line_text}\n" for i in range(1, total_lines + 1))
+        write(self.dir, "big.log", body)
+        head = repo.blob(self.dir, "big.log", first=1, lines=5)
+        self.assertFalse(head.get("tooBig"))
+        self.assertGreater(head["size"], 2 * 1024 * 1024)
+        self.assertNotIn("oid", head)
+        self.assertEqual(head["first"], 1)
+        self.assertEqual(head["total"], total_lines)
+        self.assertTrue(head["more"])
+        self.assertEqual(head["lines"][0], f"00001 {line_text}")
+        self.assertTrue(head["mode"].startswith("-"))
+
+        mid = repo.blob(self.dir, "big.log", first=12000, lines=3)
+        self.assertEqual(mid["first"], 12000)
+        self.assertEqual(mid["total"], total_lines)
+        self.assertEqual(mid["lines"], [f"{n:05d} {line_text}" for n in (12000, 12001, 12002)])
+
+        end = repo.blob(self.dir, "big.log", lines=4, tail=True)
+        self.assertEqual(end["first"], total_lines - 3)
+        self.assertEqual(end["total"], total_lines)
+        self.assertFalse(end["more"])
+        self.assertEqual(end["lines"], [f"{n:05d} {line_text}" for n in range(total_lines - 3, total_lines + 1)])
+
+    def test_tail_with_fewer_lines_than_requested_starts_at_one(self):
+        out = repo.blob(self.dir, "keep.txt", lines=200, tail=True)
+        self.assertEqual(out["first"], 1)
+        self.assertEqual(out["total"], 3)
+        self.assertFalse(out["more"])
+        self.assertEqual(out["lines"], ["one", "two", "three"])
+
+    def test_a_file_without_a_trailing_newline_counts_its_last_line(self):
+        write(self.dir, "nonl.txt", "alpha\nbeta\ngamma")
+        head = repo.blob(self.dir, "nonl.txt", first=1, lines=2)
+        self.assertEqual(head["total"], 3)
+        self.assertTrue(head["more"])
+        self.assertEqual(head["lines"], ["alpha", "beta"])
+
+        last = repo.blob(self.dir, "nonl.txt", first=3, lines=2)
+        self.assertEqual(last["total"], 3)
+        self.assertFalse(last["more"])
+        self.assertEqual(last["lines"], ["gamma"])
+
+        end = repo.blob(self.dir, "nonl.txt", lines=2, tail=True)
+        self.assertEqual(end["first"], 2)
+        self.assertEqual(end["total"], 3)
+        self.assertEqual(end["lines"], ["beta", "gamma"])
+
+    def test_an_empty_file_works_from_start_and_end(self):
+        write(self.dir, "empty.txt", "")
+        for tail in (False, True):
+            with self.subTest(tail=tail):
+                out = repo.blob(self.dir, "empty.txt", lines=10, tail=tail)
+                self.assertEqual(out["first"], 1)
+                self.assertEqual(out["total"], 0)
+                self.assertEqual(out["lines"], [])
+                self.assertFalse(out["more"])
+
+    def test_mode_is_present_on_binary_and_toobig_replies(self):
+        bin_path = os.path.join(self.dir, "bin.dat")
+        with open(bin_path, "wb") as f:
+            f.write(b"\x00\x01\x02")
+        self.assertTrue(repo.blob(self.dir, "bin.dat")["mode"].startswith("-"))
+
+        write(self.dir, "huge.txt", "x" * 100)
+        was = repo.MAX_BLOB
+        repo.MAX_BLOB = 64
+        self.addCleanup(setattr, repo, "MAX_BLOB", was)
+        out = repo.blob(self.dir, "huge.txt")
+        self.assertTrue(out.get("tooBig"))
+        self.assertTrue(out["mode"].startswith("-"))
+
+    def test_a_hundred_megabyte_single_line_is_capped_fast(self):
+        import time as _time
+        path = os.path.join(self.dir, "oneline.txt")
+        block = b"a" * (1024 * 1024)
+        with open(path, "wb") as f:
+            for _ in range(100):
+                f.write(block)
+        for tail in (False, True):
+            with self.subTest(tail=tail):
+                t0 = _time.monotonic()
+                out = repo.blob(self.dir, "oneline.txt", lines=200, tail=tail)
+                elapsed = _time.monotonic() - t0
+                self.assertLess(elapsed, 2.0, f"100 MB single line took {elapsed:.2f}s")
+                self.assertEqual(out["total"], 1)
+                self.assertFalse(out["more"])
+                self.assertEqual(out["cutLines"], [1])
+                self.assertEqual(len(out["lines"]), 1)
+                self.assertEqual(len(out["lines"][0]), repo.MAX_LINE_BYTES + 1)
+                self.assertTrue(out["lines"][0].endswith("\u2026"))
+
+    def test_response_window_stops_at_two_megabytes_with_honest_more(self):
+        line = "b" * (50 * 1024)
+        total = 60
+        write(self.dir, "wide.log", "".join(f"{line}\n" for _ in range(total)))
+
+        head = repo.blob(self.dir, "wide.log", first=1, lines=200)
+        self.assertEqual(head["total"], total)
+        self.assertTrue(head["more"])
+        self.assertLess(len(head["lines"]), total)
+        head_bytes = sum(len(x.encode("utf-8")) + 1 for x in head["lines"])
+        self.assertLessEqual(head_bytes, repo.MAX_WINDOW_BYTES)
+
+        rest = repo.blob(self.dir, "wide.log", first=1 + len(head["lines"]), lines=200)
+        self.assertEqual(rest["first"], 1 + len(head["lines"]))
+        self.assertEqual(rest["total"], total)
+
+        end = repo.blob(self.dir, "wide.log", lines=200, tail=True)
+        self.assertEqual(end["total"], total)
+        self.assertFalse(end["more"])
+        self.assertLess(len(end["lines"]), total)
+        self.assertEqual(end["first"], total - len(end["lines"]) + 1)
+        end_bytes = sum(len(x.encode("utf-8")) + 1 for x in end["lines"])
+        self.assertLessEqual(end_bytes, repo.MAX_WINDOW_BYTES)
+
+
+class Search(Repo):
+    def test_matches_literally_and_case_insensitively_including_cyrillic(self):
+        write(self.dir, "notes.txt", "-needle a.*b[0] line\n\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440\n")
+        git(self.dir, "add", "notes.txt")
+
+        flag_like = repo.search(self.dir, "-NEEDLE")
+        self.assertEqual([m["path"] for m in flag_like["matches"]], ["notes.txt"])
+        self.assertEqual(flag_like["matches"][0]["lines"][0]["line"], 1)
+
+        meta = repo.search(self.dir, "A.*B[0]")
+        self.assertEqual([m["path"] for m in meta["matches"]], ["notes.txt"])
+        self.assertEqual(repo.search(self.dir, "axxb0")["matches"], [])
+
+        cyr = repo.search(self.dir, "\u043f\u0440\u0438\u0432\u0435\u0442")
+        self.assertEqual([m["path"] for m in cyr["matches"]], ["notes.txt"])
+        self.assertEqual(cyr["matches"][0]["lines"][0]["line"], 2)
+
+    def test_includes_untracked_skips_ignored_and_binary_and_short_queries(self):
+        write(self.dir, ".gitignore", "ignored.txt\n")
+        write(self.dir, "ignored.txt", "beacon ignored\n")
+        write(self.dir, "fresh.txt", "BEACON untracked\n")
+        with open(os.path.join(self.dir, "raw.bin"), "wb") as f:
+            f.write(b"\x00\x01beacon\n")
+        git(self.dir, "add", ".gitignore", "raw.bin")
+
+        out = repo.search(self.dir, "beacon")
+        self.assertEqual([m["path"] for m in out["matches"]], ["fresh.txt"])
+        self.assertEqual(repo.search(self.dir, "b")["matches"], [])
+        self.assertEqual(repo.search(self.dir, "  ")["matches"], [])
+
+    def test_excludes_secrets_directory_and_symlinks_into_it(self):
+        sec = os.path.join(self.dir, ".local", "state", "aacpanel", "secrets")
+        os.makedirs(sec)
+        secret_file = os.path.join(sec, "tok.env")
+        with open(secret_file, "w") as f:
+            f.write("SECRET_NEEDLE=1\n")
+        os.symlink(secret_file, os.path.join(self.dir, "tok-link.env"))
+        git(self.dir, "add", "tok-link.env")
+        write(self.dir, "ok.txt", "SECRET_NEEDLE in code\n")
+
+        old_state = os.environ.get("XDG_STATE_HOME")
+        os.environ["XDG_STATE_HOME"] = os.path.join(self.dir, ".local", "state")
+        try:
+            out = repo.search(self.dir, "SECRET_NEEDLE")
+            self.assertEqual([m["path"] for m in out["matches"]], ["ok.txt"])
+            with self.assertRaises(repo.RepoError):
+                repo.search(sec, "SECRET_NEEDLE")
+            with self.assertRaises(repo.RepoError):
+                repo.search(self.dir, "SECRET_NEEDLE", path=".local/state/aacpanel/secrets")
+        finally:
+            if old_state is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old_state
+
+    def test_scopes_to_subdirectory_and_refuses_traversal(self):
+        write(self.dir, "sub/in.txt", "scope_token\n")
+        write(self.dir, "other/out.txt", "scope_token\n")
+        out = repo.search(self.dir, "scope_token", path="sub")
+        self.assertEqual([m["path"] for m in out["matches"]], ["sub/in.txt"])
+        self.assertEqual(out["path"], "sub")
+        with self.assertRaises(repo.RepoError):
+            repo.search(self.dir, "scope_token", path="../")
+
+    def test_filename_with_space_and_newline_is_parsed(self):
+        weird = "has space\nline.txt"
+        write(self.dir, weird, "alpha\nweird_needle here\n")
+        out = repo.search(self.dir, "weird_needle")
+        self.assertEqual(len(out["matches"]), 1)
+        self.assertEqual(out["matches"][0]["path"], weird)
+        self.assertEqual(out["matches"][0]["lines"][0]["line"], 2)
+
+    def test_enforces_file_line_and_char_ceilings(self):
+        for i in range(4):
+            write(self.dir, f"f{i}.txt", "cap_hit\n" * 6)
+        write(self.dir, "long.txt", ("a" * 500) + "long_needle" + ("b" * 500) + "\n")
+
+        was_files, was_lines = repo.SEARCH_MAX_FILES, repo.SEARCH_MAX_LINES
+        repo.SEARCH_MAX_FILES, repo.SEARCH_MAX_LINES = 2, 3
+        self.addCleanup(setattr, repo, "SEARCH_MAX_FILES", was_files)
+        self.addCleanup(setattr, repo, "SEARCH_MAX_LINES", was_lines)
+
+        out = repo.search(self.dir, "cap_hit")
+        self.assertTrue(out["cut"])
+        self.assertEqual(len(out["matches"]), 2)
+        for m in out["matches"]:
+            self.assertEqual(len(m["lines"]), 3)
+            self.assertTrue(m.get("cut"))
+
+        snippet = repo.search(self.dir, "long_needle")["matches"][0]["lines"][0]["text"]
+        self.assertLessEqual(len(snippet), repo.SEARCH_MAX_CHARS)
+        self.assertIn("long_needle", snippet)
+
+    def test_timeout_returns_matches_collected_so_far_marked_cut(self):
+        import time as _time
+        write(self.dir, "a.txt", "slow_needle\n")
+        was_timeout = repo.SEARCH_TIMEOUT
+        repo.SEARCH_TIMEOUT = 0.05
+        self.addCleanup(setattr, repo, "SEARCH_TIMEOUT", was_timeout)
+
+        r_out, w_out = os.pipe()
+        r_err, w_err = os.pipe()
+        os.write(w_out, b"a.txt\x001\x00slow_needle\n")
+        self.addCleanup(os.close, w_out)
+        self.addCleanup(os.close, w_err)
+
+        class FakeProc:
+            def __init__(self):
+                self.stdout = os.fdopen(r_out, "rb", buffering=0)
+                self.stderr = os.fdopen(r_err, "rb", buffering=0)
+                self.killed = False
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self, timeout=None):
+                return -9 if self.killed else 0
+
+        fake = FakeProc()
+        real_popen = repo.subprocess.Popen
+        real_select = repo.select.select
+        calls = 0
+
+        def fake_popen(args, **kwargs):
+            if "grep" in args:
+                return fake
+            return real_popen(args, **kwargs)
+
+        def slow_select(rlist, wlist, xlist, timeout=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return real_select(rlist, wlist, xlist, timeout)
+            _time.sleep(0.06)
+            return [], [], []
+
+        repo.subprocess.Popen = fake_popen
+        repo.select.select = slow_select
+        self.addCleanup(setattr, repo.subprocess, "Popen", real_popen)
+        self.addCleanup(setattr, repo.select, "select", real_select)
+
+        out = repo.search(self.dir, "slow_needle")
+        self.assertTrue(fake.killed)
+        self.assertTrue(out["cut"])
+        self.assertEqual([m["path"] for m in out["matches"]], ["a.txt"])
+
+    def test_plain_directory_returns_no_repo(self):
+        plain = test_barrier.tmp_path(prefix="plainsearch")
+        self.addCleanup(subprocess.run, ("rm", "-rf", plain))
+        write(plain, "note.txt", "anything\n")
+        out = repo.answer({"op": "search", "cwd": plain, "query": "anything"})
+        self.assertTrue(out["ok"])
+        self.assertTrue(out["repo"].get("noRepo"))
+
+    def test_git_grep_caps_threads_at_two(self):
+        write(self.dir, "t.txt", "thread_needle\n")
+        seen = []
+        real_popen = repo.subprocess.Popen
+
+        def spy_popen(args, **kwargs):
+            if "grep" in args:
+                seen.append(list(args))
+            return real_popen(args, **kwargs)
+
+        repo.subprocess.Popen = spy_popen
+        self.addCleanup(setattr, repo.subprocess, "Popen", real_popen)
+        out = repo.search(self.dir, "thread_needle")
+        self.assertEqual(len(out["matches"]), 1)
+        self.assertEqual(len(seen), 1)
+        idx = seen[0].index("grep.threads=2")
+        self.assertEqual(seen[0][idx - 1], "-c")
+
+
 if __name__ == "__main__":
     unittest.main()

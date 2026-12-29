@@ -34,6 +34,7 @@ window.fetch = async (url) => {
     const at = String(url);
     window.__asked.push(at);
     const body = at.includes("/api/repo/find") ? (at.includes("q=zzz") ? EMPTY : FOUND)
+        : at.includes("/api/repo/search") ? { root: "/srv/proj", query: "", path: "", matches: [], total: 0, cut: false }
         : at.includes("/api/repo/changes") ? CHANGES
         : at.includes("/api/repo/tree") ? TREE
         : at.includes("/api/repo/file") ? FILE
@@ -104,17 +105,16 @@ window.done = (async () => {
     const secondOn = all(".cdfindrow")[1] ? all(".cdfindrow")[1].classList.contains("on") : false;
 
     press("Enter", sel(".cdfindin"));
-    await until(() => sel(".cdfilepath")?.textContent.includes("env_test.go") && !sel(".cdfindlist"), "the picked file");
+    await until(() => sel(".cdfilepath")?.textContent.includes("env_test.go") && sel(".cdside")?.hidden, "the picked file");
 
-    const closed = !sel(".cdfindlist");
+    const closed = Boolean(sel(".cdside")?.hidden);
     const tabs = [sel(".cdfilepath")?.textContent.replace(/\s/g, "") || ""];
 
-    // Escape leaves without opening anything.
+    // Reopening keeps the query selected; Escape clears it and blurs.
     press("k");
     await until(() => sel(".cdside:not([hidden])"), "the reopened finder");
     const reopened = Boolean(sel(".cdside:not([hidden])"));
     await quiet();
-    await type("env", found);
     press("Escape", sel(".cdfindin"));
     await quiet();
     const escaped = document.activeElement !== sel(".cdfindin") && !sel(".cdfindlist");

@@ -41,12 +41,12 @@ window.done = (async () => {
     (await until(".cdbasepick")).click();
     await quiet();
     (await showChanged()).click();
-    await until(".cdstrip");
+    await until(".fvb-phead, .cdstrip");
     draw(2);
     await quiet();
     return {
         heads: document.querySelectorAll(".phead").length,
-        strips: document.querySelectorAll(".cdstrip").length,
+        strips: document.querySelectorAll(".fvb-phead, .cdstrip").length,
         pages: document.querySelectorAll(".cdfileview").length,
     };
 })();

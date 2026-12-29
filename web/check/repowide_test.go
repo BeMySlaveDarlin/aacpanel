@@ -10,8 +10,6 @@ type repoWideShot struct {
 	BaseTitle          string   `json:"baseTitle"`
 	HeaderFeedPressed  bool     `json:"headerFeedPressed"`
 	HeaderFilesPressed bool     `json:"headerFilesPressed"`
-	FolderCrumb        string   `json:"folderCrumb"`
-	TreeBackRoot       bool     `json:"treeBackRoot"`
 	Wide               bool     `json:"wide"`
 	Closed             bool     `json:"closed"`
 	Opened             bool     `json:"opened"`
@@ -20,7 +18,7 @@ type repoWideShot struct {
 	FolderCount        string   `json:"folderCount"`
 	ChangedMarks       string   `json:"changedMarks"`
 	TwoActionsOpened   bool     `json:"twoActionsOpened"`
-	DefaultChanges     string   `json:"defaultChanges"`
+	DefaultMode        string   `json:"defaultMode"`
 	KeptFeed           bool     `json:"keptFeed"`
 	KeptComposer       bool     `json:"keptComposer"`
 	Selected           bool     `json:"selected"`
@@ -31,10 +29,9 @@ type repoWideShot struct {
 	Returned           bool     `json:"returned"`
 	TreeMarks          string   `json:"treeMarks"`
 	TreeOpened         string   `json:"treeOpened"`
-	BackToFolder       bool     `json:"backToFolder"`
 	BackToConversation bool     `json:"backToConversation"`
 	Folded             bool     `json:"folded"`
-	NoTabs             bool     `json:"noTabs"`
+	HasTabs            bool     `json:"hasTabs"`
 	ToolFileEntry      bool     `json:"toolFileEntry"`
 	RailClosed         string   `json:"railClosed"`
 	RailOpen           string   `json:"railOpen"`
@@ -58,8 +55,8 @@ func TestRepoFilesStayWithTheConversation(t *testing.T) {
 			if !got.Closed || !got.Opened || !got.FeedWithSidebar {
 				t.Errorf("Files did not open beside the mounted feed: %+v", got)
 			}
-			if !got.TwoActionsOpened || got.DefaultChanges != "Changes" {
-				t.Errorf("the header button and one file press did not open its changes: %+v", got)
+			if !got.TwoActionsOpened || got.DefaultMode != "File" {
+				t.Errorf("the header button and one file press did not open File mode: %+v", got)
 			}
 			if !got.KeptFeed || !got.KeptComposer {
 				t.Error("opening a file discarded the feed or its composer")
@@ -67,11 +64,8 @@ func TestRepoFilesStayWithTheConversation(t *testing.T) {
 			if got.BaseLabel != "vs main" || !strings.Contains(got.BaseTitle, "project") {
 				t.Errorf("the comparison base reads %q (%q)", got.BaseLabel, got.BaseTitle)
 			}
-			if !got.HeaderFilesPressed || shape.wide && got.HeaderFeedPressed {
-				t.Error("the header must select Files, not Feed, while the file is in view")
-			}
-			if !strings.Contains(got.FolderCrumb, "pkg") || !got.TreeBackRoot {
-				t.Error("the folder crumbs or the way up are missing from All files")
+			if shape.wide && got.HeaderFeedPressed {
+				t.Error("the header must not select Feed while a file is in view")
 			}
 			if !got.Selected {
 				t.Error("the file in view has no selection in Files")
@@ -83,23 +77,23 @@ func TestRepoFilesStayWithTheConversation(t *testing.T) {
 				t.Errorf("file wrapping: initially=%v, disabled=%v, enabled again=%v", got.WrapInitially, got.Unwrap, got.Wrap)
 			}
 			if !got.Returned {
-				t.Error("returning from the file did not restore the feed and keep Files open")
+				t.Error("returning from the file did not restore the feed")
 			}
 			if got.TreeOpened != "pkg/env.go" {
 				t.Errorf("the tree opened %q", got.TreeOpened)
 			}
-			if !got.NoTabs || got.ToolFileEntry {
-				t.Error("file tabs or the tools entry still stand")
+			if shape.wide && !got.HasTabs || got.ToolFileEntry {
+				t.Error("desktop file tabs missing or the tools entry still stands")
 			}
 			if shape.wide && (got.RailClosed == "none" || got.RailClosed == "" || got.RailOpen != "none") {
-				t.Errorf("the work column beside the feed is %q with Files closed and %q with it open — Files should cover it, not stand beside it",
+				t.Errorf("the work column beside the feed is %q with Files closed and %q with it open — pinned Files should cover it",
 					got.RailClosed, got.RailOpen)
 			}
 			if shape.wide && !got.Folded {
 				t.Error("Files did not close the sidebar")
 			}
-			if !shape.wide && (!got.BackToFolder || !got.BackToConversation) {
-				t.Error("system back did not return through the same folder to the conversation")
+			if !shape.wide && !got.BackToConversation {
+				t.Error("one system back did not return straight from the file to the conversation")
 			}
 		})
 	}

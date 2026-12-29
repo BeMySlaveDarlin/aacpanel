@@ -149,21 +149,31 @@ function type(el, what) {
     el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-const sideTab = (name) => sel(name === "Files" ? ".cdbackfiles" : ".cdnotetab");
-const chip = (name) => all(".cdstrip .chip").find((c) => c.textContent.trim() === name);
+const openNotes = async () => {
+    sel(".fvb-more").click();
+    const btn = await until(".cdnotetab");
+    const label = text(btn);
+    btn.click();
+    await until(".cdnotes");
+    await quiet();
+    return label;
+};
+const backToFiles = async () => {
+    sel(".cdbackfiles").click();
+    await quiet();
+};
 
 window.done = (async () => {
     (await showChanged()).click();
+    await until(".cdln");
+    all(".cdmodes .cdcontrol").find((b) => text(b) === "Changes").click();
     await until(".cdln.del");
     await quiet();
-    sideTab("Notes").click();
-    await until(".cdnotes");
-    await quiet();
+    await openNotes();
     const sendDisabledEmpty = sel(".cdnsend").disabled;
     const emptyHint = text(sel(".cdnotes .hint"));
     const treeGoneOnNotes = Boolean(sel(".cdsidebody[hidden] .cdtree"));
-    sideTab("Files").click();
-    await quiet();
+    await backToFiles();
 
     sel(".cdln.del .cdgut").click();
     await until(".cdnote");
@@ -180,11 +190,8 @@ window.done = (async () => {
     const notedCount = all(".cdln.noted").length;
 
     // The reading, and the button that hands it over.
-    sideTab("Notes").click();
-    await until(".cdnotes");
-    await quiet();
+    const tabCounts = await openNotes();
     const listed = all(".cdnrow").map((r) => text(r.querySelector(".cdnat")));
-    const tabCounts = text(sideTab("Notes"));
     const sendReads = text(sel(".cdnsend"));
     const sendDisabledFull = sel(".cdnsend").disabled;
 
@@ -199,7 +206,7 @@ window.done = (async () => {
 
     // Writing on a reading that has gone starts the next one rather than
     // changing what the session was handed.
-    sideTab("Files").click();
+    await backToFiles();
     await quiet();
     sel(".cdln.add .cdgut").click();
     await until(".cdnote");

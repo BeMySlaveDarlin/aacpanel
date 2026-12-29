@@ -290,6 +290,65 @@ func TestLocalPanelRefusesFrames(t *testing.T) {
 	}
 }
 
+func TestLocalPanelAllowsOwnFramedResponsesOnly(t *testing.T) {
+	srv, err := (&Server{}).localServer(":8777")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string, wantFrame bool) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8777"+path, nil)
+		r.Host = "127.0.0.1:8777"
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, r)
+		xfo := rec.Header().Get("X-Frame-Options")
+		csp := rec.Header().Get("Content-Security-Policy")
+		if wantFrame {
+			if xfo != "SAMEORIGIN" {
+				t.Errorf("%s: X-Frame-Options = %q, want SAMEORIGIN", path, xfo)
+			}
+			if strings.Contains(csp, "frame-ancestors 'none'") {
+				t.Errorf("%s: CSP forbids framing: %q", path, csp)
+			}
+			return
+		}
+		if xfo != "DENY" || (!strings.HasPrefix(path, "/api/n/") && !strings.Contains(csp, "frame-ancestors 'none'")) {
+			t.Errorf("%s: expected DENY and frame-ancestors 'none', got X-Frame-Options=%q CSP=%q", path, xfo, csp)
+		}
+	}
+	for _, p := range []string{
+		"/api/chat/file/page?session=s&path=a.html",
+		"/api/chat/file/download?session=s&path=a.pdf&inline=1",
+		"/api/artifacts/demo/page",
+		"/api/plugins/instances/p1/pages/v1",
+		"/api/n/2/chat/file/page?session=s&path=a.html",
+		"/api/n/2/chat/file/download?session=s&path=a.pdf&inline=1",
+	} {
+		check(p, true)
+	}
+	for _, p := range []string{
+		"/healthz",
+		"/api/chat/file/download?session=s&path=a.pdf",
+		"/api/artifacts/demo",
+		"/api/plugins/instances/p1/pages/",
+		"/api/n/2/chat/file/download?session=s&path=a.pdf",
+	} {
+		check(p, false)
+	}
+	// /app requires parsed templates on Server, and /api/n/ overwrites CSP downstream,
+	// so exercise frameDeny directly for both.
+	for _, p := range []string{"/app", "/api/n/2/chat/file/download?session=s&path=a.pdf"} {
+		rec := httptest.NewRecorder()
+		frameDeny(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8777"+p, nil))
+		if rec.Header().Get("X-Frame-Options") != "DENY" || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+			t.Errorf("%s: expected DENY and frame-ancestors 'none', got X-Frame-Options=%q CSP=%q",
+				p, rec.Header().Get("X-Frame-Options"), rec.Header().Get("Content-Security-Policy"))
+		}
+	}
+}
+
 func TestTheLocalListenerSignsForTheMachine(t *testing.T) {
 	s := &Server{}
 	var got string

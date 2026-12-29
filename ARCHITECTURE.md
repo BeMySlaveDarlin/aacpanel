@@ -92,13 +92,35 @@ counted twice they come apart, and the file a person taps is not the file they
 were shown. A file that is both in a commit and changed again since is marked as
 not yet committed — that is the half still unanswered for.
 
-**Files stay with the conversation.** At a desk the list is a column beside
-the feed. One file takes the feed's place while its composer stays; returning
-to the feed keeps the list open. The phone opens that same list as a full page
-and takes one back step through the file before closing it. Notes replace the
-list with a way back to Files; there is one file in view and no row of open
-file tabs. The side chat docks to the central column, so it leaves the files
-column free even when the feed is showing code.
+**Files stay with the conversation.** At a desk the open file takes the feed's
+place while its composer stays, under a row of open tabs (up to 8 per
+conversation, kept in `localStorage` with least-recently-used eviction and
+per-tab mode, window and scroll position). Returning to the feed leaves the
+tabs intact. The directory tree and unified search open as an overlay drawer on
+the right (`Files` button or `Ctrl K`), and `Pin` turns that drawer into a
+resizable side column remembered on the device; while the feed is visible, open
+files stand at the top of the panel under `Open`. On a phone, `Files` opens the
+last file when one is open or the files sheet otherwise; the file fills the
+screen with one back step straight back to the conversation, while the tree,
+search and `Open` list open in a sheet above it. The tree expands directories
+inline on both screens, compacts single-child folder chains into one row and
+reveals the active file. File modes follow the file kind (`md`, `svg` and
+`html` open in `Preview`, `csv`/`tsv` in `Table`, images, audio, video and PDF
+in their viewers, logs over 2 MB at their `End` with `End / Start`, and unknown
+binaries with name, size, mode, `Download` and `Ask about this file`), reusing
+the viewer pieces from `filebody.js`. Large files stream line windows up to
+256 MB without loading the whole file into memory, and a `tail` request reads
+the last window with true line numbers. Unified search pairs file-name matching
+with `GET /api/repo/search`, which runs literal case-insensitive `git grep`
+(`LC_ALL=C.UTF-8`, untracked included, ignored and binary skipped, optional
+subdirectory scope, capped at 100 files, 50 lines per file, 240 chars per
+match and 5 seconds) and bypasses the service worker. Text scripts with the
+execute bit are shown as code in both viewers; only compiled binaries stay
+hidden. The local listener allows same-origin framing (`SAMEORIGIN` /
+`frame-ancestors 'self'`) only for embedded page and inline-file routes and
+keeps `DENY` / `frame-ancestors 'none'` everywhere else. Notes replace the list
+inside the panel with a way back to Files. The side chat docks to the central
+column, so it leaves the files column free even when the feed is showing code.
 
 **A revision travels with every window.** It holds the head, the branch, the
 index state and the working-tree changes, independent of the comparison base.

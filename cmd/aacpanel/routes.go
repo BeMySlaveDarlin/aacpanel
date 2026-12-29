@@ -105,6 +105,7 @@ func (s *Server) routes(g gate) *http.ServeMux {
 	mux.Handle("GET /api/repo/changes", g.page(s.apiRepoChanges))
 	mux.Handle("GET /api/repo/tree", g.page(s.apiRepoTree))
 	mux.Handle("GET /api/repo/find", g.page(s.apiRepoFind))
+	mux.Handle("GET /api/repo/search", g.page(s.apiRepoSearch))
 
 	mux.Handle("GET /api/reviews", g.page(s.apiReviews))
 	mux.Handle("POST /api/reviews", g.page(s.apiReviewNew))

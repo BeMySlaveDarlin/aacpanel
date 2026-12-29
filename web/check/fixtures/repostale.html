@@ -50,6 +50,7 @@ const blameBody = (rev, path) => ({
 function EarlyScene({ cwd, name, openPath = "" }) {
     const repo = useRepo({ cwd, name });
     window.__reloadRepoChanges = repo.reloadChanges;
+    window.__setRepoOpen = repo.setOpen;
     useEffect(() => {
         repo.setOpen(true);
         if (openPath) repo.openFile(openPath);
@@ -137,18 +138,30 @@ window.done = (async () => {
     const initialFileRevs = revs("/api/repo/file");
     const earlyChangesCalls = count("/api/repo/changes");
 
-    window.__calls = [];
-    sel(".cdtofeed").click();
+    const reopen = async () => {
+        if (sel(".sheet.on") || sel(".cdside:not([hidden])")) return;
+        window.__setRepoOpen(true);
+        await until(() => sel(".sheet.on") || sel(".cdside:not([hidden])"), "reopened Files");
+    };
+    const closeFile = async () => {
+        const back = sel(".cdtofeed") || sel('.dktabs .dktab');
+        if (back) back.click();
+        await quiet();
+    };
+    await closeFile();
+    await reopen();
     await until(".cdtree", "tree after early open");
+    await quiet();
+    window.__calls = [];
     await showChanged();
     sel(".cdchangedfile").click();
-    await until(".cdln", "diff view");
-    await quiet();
-    buttonByText("File").click();
     await until(() => all(".cdsrc").some((el) => text(el).includes("initial rev1")), "a.go file view");
     await quiet();
     buttonByText("Who wrote").click();
     await until(".cdblame", "blame view");
+    await quiet();
+    buttonByText("Changes").click();
+    await until(".cdln.add", "diff view");
     await quiet();
     const earlyAndUnchanged = {
         earlyFileCalls,
@@ -163,11 +176,13 @@ window.done = (async () => {
     // 2. Retry budget resets after fresh content: two separate stale events in the same FileBody both recover.
     phase = "twice1";
     staleCount = 0;
-    window.__calls = [];
-    sel(".cdtofeed").click();
+    await closeFile();
+    await reopen();
     await until(".cdlisttab", "tabs before twice");
     sel('.cdlisttab[data-tab="files"]').click();
     await until('.cdnode[data-path="b.go"]', "b.go in tree before twice");
+    await quiet();
+    window.__calls = [];
     sel('.cdnode[data-path="b.go"]').click();
     await until(() => all(".cdsrc").some((el) => text(el).includes("fresh rev2")), "first stale recovery");
     await quiet();
@@ -197,9 +212,11 @@ window.done = (async () => {
     phase = "sameRev";
     revNow = "rev4";
     staleCount = 0;
-    window.__calls = [];
-    sel(".cdtofeed").click();
+    await closeFile();
+    await reopen();
     await until('.cdnode[data-path="b.go"]', "b.go in tree before sameRev");
+    await quiet();
+    window.__calls = [];
     sel('.cdnode[data-path="b.go"]').click();
     await until(() => all(".cdsrc").some((el) => text(el).includes("same rev4 fresh")), "same-rev recovery");
     await quiet();
@@ -213,9 +230,11 @@ window.done = (async () => {
     phase = "always";
     revNow = "rev5";
     staleCount = 0;
-    window.__calls = [];
-    sel(".cdtofeed").click();
+    await closeFile();
+    await reopen();
     await until('.cdnode[data-path="b.go"]', "b.go in tree before exhausted stale");
+    await quiet();
+    window.__calls = [];
     sel('.cdnode[data-path="b.go"]').click();
     await until(() => Boolean(buttonByText("Reload")), "reload button after repeated stale");
     await quiet();

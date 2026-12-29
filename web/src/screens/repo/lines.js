@@ -34,11 +34,12 @@ export function Painted({ text, spans }) {
 }
 
 // CodeLine is one line: the gutter, the sign and the code.
-export function CodeLine({ kind, no, old, text, spans, noted, picked, onPick }) {
+export function CodeLine({ kind, no, old, text, spans, noted, picked, cut, onPick }) {
     const sign = kind === "add" ? "+" : kind === "del" ? "−" : "";
     const number = kind === "del" ? old : no;
     return html`
-        <div class=${`cdln${kind && kind !== "ctx" ? ` ${kind}` : ""}${noted ? " noted" : ""}${picked ? " picked" : ""}`}>
+        <div class=${`cdln${kind && kind !== "ctx" ? ` ${kind}` : ""}${noted ? " noted" : ""}${picked ? " picked" : ""}${cut ? " truncated" : ""}`}
+             data-line=${number == null ? undefined : number}>
             <button
                 class="cdgut"
                 type="button"
@@ -48,7 +49,7 @@ export function CodeLine({ kind, no, old, text, spans, noted, picked, onPick }) 
                 <span class="cdno">${number == null ? "" : number}</span>
                 <span class="cdsign">${sign}</span>
             </button>
-            <span class="cdsrc"><${Painted} text=${text} spans=${spans} /></span>
+            <span class="cdsrc"><${Painted} text=${text} spans=${spans} />${cut && html` <span class="cdtrunc" title="Line truncated at 64 KB">truncated</span>`}</span>
         </div>
     `;
 }
@@ -104,25 +105,28 @@ function standsOn(mark, path, line) {
 
 // FileLines is a window of a whole file, not a diff: the same rows without the
 // signs and the two layers.
-export function FileLines({ path, first, lines, spans, notes, picked, onPick, composer, head }) {
+export function FileLines({ path, first, lines, spans, notes, picked, cutLines, onPick, composer, head, headAction }) {
     const rows = lines.map((text, i) => ({ kind: "ctx", new: first + i, text }));
     const { byIndex } = place(notes, path, rows);
+    const cuts = cutLines && cutLines.length ? new Set(cutLines) : null;
     return html`
         <div class="cdhunk">
-            <div class="cdhead"><span class="cdpath">${head || path}</span></div>
+            <div class="cdhead"><span class="cdpath">${head || path}</span>${headAction}</div>
             <div class="cdlines">
                 ${lines.map((text, i) => {
-                    const line = { kind: "ctx", new: first + i, text };
+                    const lineNo = first + i;
+                    const line = { kind: "ctx", new: lineNo, text };
                     return [
                         html`
                             <${CodeLine}
                                 key=${i}
                                 kind="ctx"
-                                no=${first + i}
+                                no=${lineNo}
                                 text=${text}
                                 spans=${spans && spans[i]}
                                 noted=${byIndex.has(i)}
                                 picked=${standsOn(picked, path, line)}
+                                cut=${Boolean(cuts && cuts.has(lineNo))}
                                 onPick=${onPick ? (no, t) => onPick(path, no, t, "ctx") : null}
                             />
                         `,

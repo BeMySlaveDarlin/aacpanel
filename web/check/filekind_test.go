@@ -38,9 +38,9 @@ func TestExecutableIsShownByNameOnly(t *testing.T) {
 			"deploy.sh", "code",
 		},
 		{
-			"the same script with the x bit is not shown",
-			map[string]any{"form": "exec", "size": 31, "mode": "-rwxr-xr-x"},
-			"deploy.sh", "exec",
+			"the same script with the x bit is still shown as code",
+			map[string]any{"form": "text", "text": "#!/usr/bin/env bash\necho hi\n"},
+			"deploy.sh", "code",
 		},
 		{
 			"an executable with a page name is not rendered as a page",

@@ -115,8 +115,6 @@ PLAY_MEDIA = {
 
 EXEC_MAGIC = (b"\x7fELF", b"MZ")
 
-EXEC_BITS = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
-
 TICKED = re.compile(r"`([^`\n]{1,200})`")
 
 LINE_SUFFIX = re.compile(r":\d+(?::\d+)?$")
@@ -143,9 +141,11 @@ def as_is(name):
 
 
 def is_exec(real, st):
-    """Reports whether the file is a program, by its mode bits or its header."""
-    if st.st_mode & EXEC_BITS:
-        return True
+    """Reports whether the file is a compiled program by its header.
+
+    Text scripts carrying the execute bit are shown as code; the panel still
+    never runs them.
+    """
     try:
         with open(real, "rb") as f:
             head = f.read(4)
@@ -449,7 +449,8 @@ def read_file(path_in_repo, cwd, offset=0, limit=MAX_FILE):
         return None
     name = os.path.basename(real)
     if b"\x00" in data[:1024]:
-        return {"kind": "binary", "binary": True, "size": size, "name": name}
+        return {"kind": "binary", "binary": True, "size": size, "name": name,
+                "mode": stat.filemode(st.st_mode)}
     end = start + len(data)
     if end < size:
         nl = data.rfind(b"\n")

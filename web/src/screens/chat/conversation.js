@@ -307,7 +307,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         onOpenChat: onOpenChat ? openLinkedChat : null,
         onOpenTask: openLinkedTask,
     });
-    const repo = useRepo({ cwd: here, name, onFile: () => pickView("feed") });
+    const repo = useRepo({ cwd: here, name, id, onFile: () => pickView("feed") });
     // Without a directory there is nothing to match on, and showing everything
     // would put the documents of other projects into this conversation.
     const mine = useCallback((cards) => (here
@@ -916,7 +916,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         <//>
         `}
 
-        <${RepoView} repo=${repo} onSend=${sendReview} onConversation=${openTalk} feed=${html`
+        <${RepoView} repo=${repo} label=${shownName(live, name)} onSend=${sendReview} onConversation=${openTalk} feed=${html`
         ${move
             ? html`<${MoveScreen} move=${move} />`
             : view === "term"

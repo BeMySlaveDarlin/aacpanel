@@ -197,6 +197,9 @@ const navigation = async () => {
 const filesPreferences = async () => {
     const open = async () => {
         await press("Files");
+        await until(() => document.querySelector(".cdside:not([hidden])"));
+        const pin = document.querySelector(".cdpin");
+        if (pin && pin.getAttribute("aria-pressed") !== "true") pin.click();
         await until(() => document.querySelector(".cdside:not([hidden]) .dkresize"));
         return document.querySelector(".cdsession");
     };

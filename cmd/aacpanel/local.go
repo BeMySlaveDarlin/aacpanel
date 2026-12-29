@@ -92,10 +92,45 @@ func navigation(r *http.Request) bool {
 	return false
 }
 
+func framedLocal(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	path := r.URL.Path
+	if strings.HasPrefix(path, "/api/n/") {
+		rest := strings.TrimPrefix(path, "/api/n/")
+		slash := strings.IndexByte(rest, '/')
+		if slash <= 0 {
+			return false
+		}
+		path = "/api" + rest[slash:]
+	}
+	switch path {
+	case "/api/chat/file/page":
+		return true
+	case "/api/chat/file/download":
+		return r.URL.Query().Get("inline") == "1"
+	}
+	if id, ok := strings.CutPrefix(path, "/api/artifacts/"); ok {
+		id, ok = strings.CutSuffix(id, "/page")
+		return ok && id != "" && !strings.ContainsRune(id, '/')
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/plugins/instances/"); ok {
+		inst, page, found := strings.Cut(rest, "/pages/")
+		return found && inst != "" && page != "" && !strings.ContainsRune(inst, '/') && !strings.ContainsRune(page, '/')
+	}
+	return false
+}
+
 func frameDeny(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		if framedLocal(r) {
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+		} else {
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

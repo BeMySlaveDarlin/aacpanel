@@ -15,12 +15,12 @@ const UNCOMMITTED = "worktree";
 // run of lines from one commit is labelled once, at its top, and runs take
 // turns in tone, so where one commit ends and the next begins reads without a
 // label on every line. A tap on a line opens its commit right under it.
-export function BlameLines({ cwd, first, lines, spans, blame, commits, head, onConversation }) {
+export function BlameLines({ cwd, first, lines, spans, blame, commits, head, headAction, onConversation }) {
     const [picked, setPicked] = useState(null);
     let run = 0;
     return html`
         <div class="cdhunk cdblame">
-            <div class="cdhead"><span class="cdpath">${head}</span></div>
+            <div class="cdhead"><span class="cdpath">${head}</span>${headAction}</div>
             <div class="cdlines">
                 ${lines.map((text, i) => {
                     const sha = blame[i] || "";

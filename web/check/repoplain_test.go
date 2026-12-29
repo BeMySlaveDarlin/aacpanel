@@ -16,6 +16,7 @@ type repoPlainShot struct {
 	NoteBox        bool     `json:"noteBox"`
 	Picked         bool     `json:"picked"`
 	Partial        []string `json:"partial"`
+	NoSearchNote   bool     `json:"noSearchNote"`
 	Rows           []string `json:"rows"`
 	FoundLines     []string `json:"foundLines"`
 	Path           string   `json:"path"`
@@ -55,6 +56,9 @@ func TestRepoPlainDirectoryKeepsItsFilesAndSearch(t *testing.T) {
 			}
 			if len(got.Partial) != 1 || !strings.Contains(got.Partial[0], "stopped") {
 				t.Errorf("the partial search says %v", got.Partial)
+			}
+			if !got.NoSearchNote {
+				t.Error("plain directory did not explain why text search is unavailable")
 			}
 			if len(got.Rows) != 1 || !strings.Contains(got.Rows[0], "plan.md") {
 				t.Errorf("the search found %v", got.Rows)

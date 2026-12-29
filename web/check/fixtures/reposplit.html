@@ -78,6 +78,8 @@ window.done = (async () => {
     const head = await showChanged();
     head.click();
     await until(".cdln");
+    all(".cdmodes .cdcontrol").find((b) => b.textContent.trim() === "Changes").click();
+    await until(".cdsplitpick");
     await quiet();
 
     const unifiedRows = all(".cdln").length;

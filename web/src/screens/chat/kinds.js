@@ -25,6 +25,16 @@ export function isPage(name) {
 
 const SHEET = /\.(csv|tsv)$/i;
 
+// isMarkdown reports whether a file is a Markdown document.
+export function isMarkdown(name) {
+    return MARKDOWN.test(String(name || ""));
+}
+
+// isSheet reports whether a file is a comma- or tab-separated table.
+export function isSheet(name) {
+    return SHEET.test(String(name || ""));
+}
+
 // isExec reports whether the file is a program.
 export function isExec(state) {
     return Boolean(state) && (state.form === "exec" || state.kind === "exec");

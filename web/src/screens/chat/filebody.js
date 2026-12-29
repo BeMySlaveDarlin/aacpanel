@@ -9,7 +9,7 @@ import { bytes } from "../../format.js";
 import { useWide } from "../../ui/wide.js";
 import { SideScroll } from "../../ui/sidescroll.js";
 import { Photo, PhotoView } from "./photo.js";
-import { filePageURL, PAGE_WHOLE, pickView, sheet } from "./kinds.js";
+import { filePageURL, MAX_ROWS, PAGE_WHOLE, pickView, sheet } from "./kinds.js";
 
 // FileBody renders the contents of an open file. open is the address at which
 // the browser shows the file in place: as a document of its own, for the kinds
@@ -107,7 +107,7 @@ function useSource(state, open, media) {
     return state.data ? held : open;
 }
 
-function Picture({ state, name, open: src, gallery }) {
+export function Picture({ state, name, open: src, gallery }) {
     const url = useSource(state, src, state.media || "image/png");
     const [open, setOpen] = useState(false);
     if (gallery) return html`<${PhotoView} url=${url} name=${name} ...${gallery} />`;
@@ -122,7 +122,7 @@ function Picture({ state, name, open: src, gallery }) {
 
 // Player plays a sound or a clip. From the address it asks the panel for the
 // ranges it plays as it plays them, so a film streams rather than loads.
-function Player({ state, open, sound }) {
+export function Player({ state, open, sound }) {
     const url = useSource(state, open, state.media);
     if (!url) return html`<p class="hint">Reading…</p>`;
     return html`
@@ -142,7 +142,7 @@ function Player({ state, open, sound }) {
 // the installed app, since the bytes live in a blob the app alone can see. A
 // navigation of the browser's own to the file's address gives the phone a
 // document it can hand over.
-function Paper({ state, name, open }) {
+export function Paper({ state, name, open }) {
     const wide = useWide();
     if (wide) return html`<${PaperFrame} state=${state} name=${name} open=${open} />`;
     return html`<${PaperOpen} open=${open} />`;
@@ -184,8 +184,11 @@ function RemoteDownload({ name, href }) {
     `;
 }
 
-function Page({ text, name, open }) {
+export function Page({ text, name, open, bare = false }) {
     const [source, setSource] = useState(false);
+    const frame = html`<iframe class="filehtml" sandbox="allow-scripts allow-downloads" allow="clipboard-write" referrerpolicy="no-referrer"
+                               title=${name} src=${filePageURL(open)}></iframe>`;
+    if (bare) return frame;
     return html`
         <div class="filetabs">
             <button type="button" class="chip" aria-pressed=${source ? "false" : "true"}
@@ -195,26 +198,36 @@ function Page({ text, name, open }) {
         </div>
         ${source
             ? html`<pre class="callpre code">${highlight(text, name)}</pre>`
-            : html`<iframe class="filehtml" sandbox="allow-scripts allow-downloads" allow="clipboard-write" referrerpolicy="no-referrer"
-                           title=${name} src=${filePageURL(open)}></iframe>`}
+            : frame}
     `;
 }
 
-function Sheet({ text, name }) {
+export function Sheet({ text, name, numbered = false, totalRows = 0 }) {
     const rows = sheet(text, name);
     if (!rows.length) return html`<p class="hint">the file is empty</p>`;
     const [head, ...body] = rows;
+    const numeric = numbered ? head.map((_, k) => body.length > 0 && body.every((r) => !r[k] || /^-?[\d\s.,%]+$/.test(String(r[k]).trim()))) : [];
+    const clipped = (totalRows > rows.length) || rows.length >= MAX_ROWS;
     return html`
-        <div class="filesheet">
+        <div class=${`filesheet${numbered ? " fv-sheet" : ""}`}>
             <table>
-                <thead><tr>${head.map((cell, n) => html`<th key=${n}>${cell}</th>`)}</tr></thead>
+                <thead><tr>
+                    ${numbered && html`<th class="fv-n"></th>`}
+                    ${head.map((cell, n) => html`<th key=${n} class=${numeric[n] ? "num" : undefined}>${cell}</th>`)}
+                </tr></thead>
                 <tbody>
                     ${body.map((line, n) => html`
-                        <tr key=${n}>${line.map((cell, k) => html`<td key=${k}>${cell}</td>`)}</tr>
+                        <tr key=${n}>
+                            ${numbered && html`<td class="fv-n">${n + 2}</td>`}
+                            ${line.map((cell, k) => html`<td key=${k} class=${numeric[k] ? "num" : undefined}>${cell}</td>`)}
+                        </tr>
                     `)}
                 </tbody>
             </table>
         </div>
+        ${numbered && clipped && html`<p class="fv-cap">${totalRows > rows.length
+            ? `rows 2–${rows.length} of ${totalRows}`
+            : `first ${rows.length} rows`}</p>`}
         <${SideScroll} />
     `;
 }

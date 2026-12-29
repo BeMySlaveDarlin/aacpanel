@@ -287,6 +287,7 @@ func TestAnEmptyListTravelsAsAnEmptyList(t *testing.T) {
 		{"changes with nothing changed", chat.RepoOut{Rev: "abc", Branch: "main"}, []string{`"files":null`}},
 		{"a directory with nothing in it", chat.RepoOut{Path: "pkg"}, []string{`"entries":null`}},
 		{"a repository with no branches", chat.RepoOut{Root: "/srv"}, []string{`"branches":null`, `"worktrees":null`}},
+		{"a content search with no matches", chat.RepoOut{Root: "/srv", Query: "hi"}, []string{`"matches":null`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(c.out)

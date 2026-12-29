@@ -23,7 +23,21 @@ type RepoReq struct {
 	Hash  string `json:"hash,omitempty"`
 	First int    `json:"first,omitempty"`
 	Lines int    `json:"lines,omitempty"`
+	Tail  bool   `json:"tail,omitempty"`
 	Query string `json:"query,omitempty"`
+}
+
+// RepoSearchLine is one matching line returned by content search.
+type RepoSearchLine struct {
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+// RepoSearchFile groups matching lines for one file.
+type RepoSearchFile struct {
+	Path  string           `json:"path"`
+	Lines []RepoSearchLine `json:"lines"`
+	Cut   bool             `json:"cut,omitempty"`
 }
 
 // RepoChange is one file this branch changed.
@@ -91,8 +105,9 @@ type RepoOut struct {
 
 	// The names a search matched. Never omitted when empty: a screen reading
 	// the length of what is missing dies in the middle of drawing.
-	Query string   `json:"query,omitempty"`
-	Paths []string `json:"paths"`
+	Query   string           `json:"query,omitempty"`
+	Paths   []string         `json:"paths"`
+	Matches []RepoSearchFile `json:"matches"`
 
 	Total int  `json:"total,omitempty"`
 	Cut   bool `json:"cut,omitempty"`
@@ -103,13 +118,15 @@ type RepoOut struct {
 	Partial bool `json:"partial,omitempty"`
 
 	// The id of a blob: what a coloured copy of it is cached under.
-	OID    string   `json:"oid,omitempty"`
-	Size   int64    `json:"size,omitempty"`
-	First  int      `json:"first,omitempty"`
-	Lines  []string `json:"lines,omitempty"`
-	More   bool     `json:"more,omitempty"`
-	Binary bool     `json:"binary,omitempty"`
-	TooBig bool     `json:"tooBig,omitempty"`
+	OID      string   `json:"oid,omitempty"`
+	Size     int64    `json:"size,omitempty"`
+	Mode     string   `json:"mode,omitempty"`
+	First    int      `json:"first,omitempty"`
+	Lines    []string `json:"lines,omitempty"`
+	CutLines []int    `json:"cutLines,omitempty"`
+	More     bool     `json:"more,omitempty"`
+	Binary   bool     `json:"binary,omitempty"`
+	TooBig   bool     `json:"tooBig,omitempty"`
 
 	Committed    string `json:"committed,omitempty"`
 	CommittedCut bool   `json:"committedCut,omitempty"`
