@@ -351,6 +351,8 @@ export function useSessionCard({ name, id, live, checklist, open, exec }) {
         if (result && result.ok) {
             const base = heldRef.current ? heldRef.current.items : serverItemsRef.current;
             hold([...base, { text, status: "pending" }], serverSigRef.current);
+            // The new step stands last: a folded tail would hide it.
+            setMoreOpen(true);
             setAddText("");
             setAdding(false);
             return true;
@@ -737,13 +739,17 @@ export function SessionCard({
 
     const items = card.baseItems;
     const p = countOf(items);
-    const behind = p.at > 3 && !card.pastOpen ? p.at : 0;
     const lifted = p.active ? p.at : -1;
-    // Anchor ahead folding past the active step so expanding past steps never collapses upcoming ones.
-    const last = (lifted >= 0 ? lifted + 1 : 0) + 6;
+    // The finished steps at the head of the list fold into one line, whether a
+    // step is at work or not: what is still to do is what the card opens on. A
+    // step skipped on the way ends the fold, so it is never counted as done.
+    const open = items.findIndex((s) => s.status === "pending" || s.status === "active");
+    const front = open < 0 ? items.length : open;
+    const past = front > 3 ? front : 0;
+    const behind = card.pastOpen ? 0 : past;
+    const last = front + (lifted >= 0 ? 7 : 6);
     const ahead = !card.moreOpen && items.length - last > 1 ? last : items.length;
-    const gone = items.slice(0, behind);
-    const dropped = gone.filter((s) => s.status === "dropped").length;
+    const dropped = items.slice(0, past).filter((s) => s.status === "dropped").length;
     const facts = factsOf({ live, archive, snapshot, name, remote });
     const tile = (k, v, more = "", under = "", wide = false, tip = "") => v && html`
         <div class=${`sescard-tile${wide ? " wide" : ""}`} title=${tip || undefined}>
@@ -839,12 +845,12 @@ export function SessionCard({
                 </div>
                 ${p.total > 0 && html`
                     <ol class="sescard-steps">
-                        ${behind > 0 && html`
+                        ${past > 0 && html`
                             <li>
-                                <button class="sescard-past" type="button" aria-expanded="false"
-                                        onClick=${() => card.setPastOpen(true)}>
+                                <button class="sescard-past" type="button" aria-expanded=${card.pastOpen ? "true" : "false"}
+                                        onClick=${() => card.setPastOpen((v) => !v)}>
                                     <span class="sescard-tick ckitem s-done"><span class="ckmark">${Icon.check()}</span></span>
-                                    ${behind - dropped} done${dropped > 0 && ` · ${dropped} dropped`}
+                                    ${past - dropped} done${dropped > 0 && ` · ${dropped} dropped`}
                                     <span class="sescard-chev">${Icon.chevron()}</span>
                                 </button>
                             </li>`}

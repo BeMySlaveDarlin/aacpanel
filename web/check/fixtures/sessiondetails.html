@@ -432,7 +432,26 @@ window.done = (async () => {
     await openCard();
     out.oldHostNoNotice = !cardEl().querySelector(".sescard-why") && !cardEl().querySelector(".sescard-word") && !cardEl().querySelector(".sescard-add");
 
-    // 9. Bare session.
+    // 9. What is finished folds, and what is still to do stays in sight: with no
+    // step at work, and with a step skipped before the one at work.
+    const long = (statuses) => ({ items: statuses.map((status, i) => ({ text: `step ${i + 1}`, status })), at: agoISO(5) });
+    const shown = () => [...cardEl().querySelectorAll(".sescard-steps > li")].map(text);
+    emitWork(long(["done", "done", "done", "dropped", "done", "done", "done", "pending", "pending"]));
+    mount({ name: "stock-sync", id: "s3", live: makeLive({ sessionId: "s3" }), snapshot: makeSnap([makeLive({ sessionId: "s3" })]) });
+    await openCard();
+    await until(() => cardEl().textContent.includes("step 8"));
+    out.idleSteps = shown();
+    cardEl().querySelector(".sescard-past").click();
+    await until(() => shown().length === 10);
+    cardEl().querySelector(".sescard-past").click();
+    await until(() => shown().length === 3);
+    emitWork(long(["done", "done", "done", "done", "pending", "done", "active", "pending"]));
+    mount({ name: "stock-sync", id: "s4", live: makeLive({ sessionId: "s4" }), snapshot: makeSnap([makeLive({ sessionId: "s4" })]) });
+    await openCard();
+    await until(() => cardEl().textContent.includes("step 8"));
+    out.skippedSteps = shown();
+
+    // 10. Bare session.
     emitWork(null);
     currentTask = null;
     const bareLive = makeLive({ session: "bare", sessionId: "b1", role: "", parent: null, branch: "", res: null });

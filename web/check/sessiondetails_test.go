@@ -52,19 +52,21 @@ func TestSessionDetailsBehavior(t *testing.T) {
 				SaveFromList              bool   `json:"saveFromList"`
 				ClashText                 string `json:"clashText"`
 				SaveMine                  actionCall
-				SaveMineUsedNewFrom       bool   `json:"saveMineUsedNewFrom"`
-				ToldText                  string `json:"toldText"`
-				ClosedParent              bool   `json:"closedParent"`
-				NativeNotice              string `json:"nativeNotice"`
-				NativeReadOnly            bool   `json:"nativeReadOnly"`
-				AgyStartedTip             string `json:"agyStartedTip"`
-				RemoteNotice              string `json:"remoteNotice"`
-				RemoteNoTold              bool   `json:"remoteNoTold"`
-				RemoteReadOnly            bool   `json:"remoteReadOnly"`
-				RemoteTaskFetches         int    `json:"remoteTaskFetches"`
-				OldHostNoNotice           bool   `json:"oldHostNoNotice"`
-				BareText                  string `json:"bareText"`
-				BareHasDash               bool   `json:"bareHasDash"`
+				SaveMineUsedNewFrom       bool     `json:"saveMineUsedNewFrom"`
+				ToldText                  string   `json:"toldText"`
+				ClosedParent              bool     `json:"closedParent"`
+				NativeNotice              string   `json:"nativeNotice"`
+				NativeReadOnly            bool     `json:"nativeReadOnly"`
+				AgyStartedTip             string   `json:"agyStartedTip"`
+				RemoteNotice              string   `json:"remoteNotice"`
+				RemoteNoTold              bool     `json:"remoteNoTold"`
+				RemoteReadOnly            bool     `json:"remoteReadOnly"`
+				RemoteTaskFetches         int      `json:"remoteTaskFetches"`
+				OldHostNoNotice           bool     `json:"oldHostNoNotice"`
+				BareText                  string   `json:"bareText"`
+				IdleSteps                 []string `json:"idleSteps"`
+				SkippedSteps              []string `json:"skippedSteps"`
+				BareHasDash               bool     `json:"bareHasDash"`
 			}
 			screen.run(t, "sessiondetails.html", &got)
 
@@ -128,6 +130,12 @@ func TestSessionDetailsBehavior(t *testing.T) {
 			}
 			if !got.OldHostNoNotice {
 				t.Errorf("old host without action should stay read-only with no notice")
+			}
+			if steps := strings.Join(got.IdleSteps, "|"); steps != "6 done · 1 dropped|step 8|step 9" {
+				t.Errorf("with no step at work the card shows %q: the steps still to do are meant to stay in sight", steps)
+			}
+			if steps := strings.Join(got.SkippedSteps, "|"); steps != "4 done|step 5|step 6|step 8" {
+				t.Errorf("with a step skipped before the one at work the card shows %q: a pending step is no done one", steps)
 			}
 			for _, want := range []string{"No role", "Stands on its own", "Nothing named", "No checklist"} {
 				if !strings.Contains(got.BareText, want) {
