@@ -317,7 +317,7 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
         await addShare({ files: [new File(["png1"], "p1.png", { type: "image/png" }), new File(["png2"], "p2.png", { type: "image/png" })] });
         const pending1 = await readShare();
         result.expiredDropped = !pending1.entries.some((e) => e.text === "expired item");
-        result.mergedTwoPictures = pending1.files.length === 2 && pending1.entries.length === 1;
+        result.mergedTwoPictures = await holds(() => pending1.files.length === 2 && pending1.entries.length === 1);
 
         // Seed existing attachment before mounting App.
         const seedBox = document.createElement("div");
@@ -329,17 +329,17 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
         const appRoot = document.getElementById("app");
         render(html`<${ToastHost}><${GateHost}><${MenuHost}><${App} installable=${true} onInstall=${() => {}} /><//><//><//>`, appRoot);
         await quiet();
-        result.bannerOverList = Boolean(shareBar())
+        result.bannerOverList = await holds(() => Boolean(shareBar())
             && shareBar().textContent.includes("link, 2 pictures")
-            && shareBar().textContent.includes("Tap a session");
-        result.sessionsListShown = Boolean(openBtn("live-sess"));
+            && shareBar().textContent.includes("Tap a session"));
+        result.sessionsListShown = await holds(() => Boolean(openBtn("live-sess")));
 
         // 4. Tap live session: appends to draft, preserves keep.txt, adds pictures, no auto-send, banner clears.
         await clickSession("live-sess");
-        result.draftAppended = composerVal().includes("Existing draft") && composerVal().includes("https://example.com/item");
+        result.draftAppended = await holds(() => composerVal().includes("Existing draft") && composerVal().includes("https://example.com/item"));
         result.attachmentsMerged = await holds(() => ["keep.txt", "p1.png", "p2.png"].every((n) => clipNames().includes(n)));
         result.noAutoSend = sentActions.length === 0;
-        result.bannerGoneAfterAccept = !shareBar();
+        result.bannerGoneAfterAccept = await holds(() => !shareBar());
 
         // 5. New share arriving while a conversation is open must NOT dump into that conversation.
         await addShare({ text: "arrive while open" });
@@ -364,11 +364,11 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
         window.dispatchEvent(new Event("focus"));
         await quiet();
         await clickSession("closed-sess");
-        result.closedWaits = Boolean(chatShareBar()) && chatShareBar().textContent.includes("Resume to attach");
+        result.closedWaits = await holds(() => Boolean(chatShareBar()) && chatShareBar().textContent.includes("Resume to attach"));
         includeClosedLive = true;
         window.dispatchEvent(new Event("online"));
         await quiet();
-        result.closedLandedAfterResume = !shareBar() && composerVal().includes("for closed session");
+        result.closedLandedAfterResume = await holds(() => !shareBar() && composerVal().includes("for closed session"));
 
         // A session left without taking the share is no longer the one picked: a conversation a notification opens later does not get it.
         if (!WIDE_MODE) {
@@ -398,7 +398,7 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
         window.dispatchEvent(new Event("focus"));
         await quiet();
         await clickSession("ask-sess");
-        result.askWaits = Boolean(chatShareBar()) && chatShareBar().textContent.includes("Answer to attach");
+        result.askWaits = await holds(() => Boolean(chatShareBar()) && chatShareBar().textContent.includes("Answer to attach"));
         const termBtn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent.trim() === "Terminal");
         if (termBtn) {
             termBtn.click();
@@ -417,7 +417,7 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
         const sendAskBtn = document.querySelector(".actform button.bdecision-send");
         if (sendAskBtn && !sendAskBtn.disabled) sendAskBtn.click();
         await quiet();
-        result.askLandedAfterAnswer = !shareBar() && composerVal().includes("for ask session");
+        result.askLandedAfterAnswer = await holds(() => !shareBar() && composerVal().includes("for ask session"));
         if (!result.askLandedAfterAnswer) {
             result.askDiag = { yes: Boolean(yesInput), send: Boolean(sendAskBtn), sendDis: sendAskBtn ? sendAskBtn.disabled : null, askOpen, bar: chatShareBar()?.textContent || "", comp: composerVal(), acts: sentActions.length, lastAct: sentActions[sentActions.length - 1] || null };
         }
@@ -497,7 +497,7 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
             host.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dropDT }));
             await quiet();
             const over = document.querySelector(".chatdrop.on");
-            result.dragOverlayShown = Boolean(over) && over.textContent.includes("Drop to attach to live-sess");
+            result.dragOverlayShown = await holds(() => Boolean(over) && over.textContent.includes("Drop to attach to live-sess"));
             host.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dropDT }));
             await quiet();
             result.fileOpenDropAttached = await holds(() => fileViewOpen && !document.querySelector(".chatdrop.on") && clipNames().includes("stock_diff.csv"));
@@ -517,7 +517,7 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
             const outTextEv = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: makeDataTransfer({ text: "dropped-on-feed" }) });
             host.dispatchEvent(outTextEv);
             await quiet();
-            result.outsideTextAppended = outTextEv.defaultPrevented && composerVal().includes("dropped-on-feed");
+            result.outsideTextAppended = await holds(() => outTextEv.defaultPrevented && composerVal().includes("dropped-on-feed"));
 
             const missEvent = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: makeDataTransfer({ files: [new File(["x"], "x.txt")] }) });
             window.dispatchEvent(missEvent);
