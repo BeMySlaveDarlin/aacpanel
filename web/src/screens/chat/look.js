@@ -43,6 +43,7 @@ export const LOOK_NAMES = {
     parent: "parent of the session",
     secret: "secret notepad",
     tools: "tools of the session",
+    card: "session details",
     checklist: "checklist",
     request: "request",
 };

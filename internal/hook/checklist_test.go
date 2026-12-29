@@ -708,3 +708,33 @@ func TestChecklistSpan(t *testing.T) {
 		t.Fatalf("an earlier turn hid the pending final report: %q %v %q", message, called, span)
 	}
 }
+
+func TestPersonEditKeepsAtSoStopHookSeesEarlierCalls(t *testing.T) {
+	dir, _, _ := inPlace(t)
+	place := mcp.Place{ConfigDir: "/srv/claude", Dir: dir}
+	b := mcp.Binding{Place: place, Name: "lab", SessionID: "11111111-1111-4111-8111-111111111111", PID: 9}
+	t0 := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := checklist.Keep(checklist.Dir(), b, []checklist.Item{
+		{Text: "work", Status: checklist.Active},
+		{Text: "next", Status: checklist.Pending},
+	}, "", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checklist.Edit(checklist.Dir(), b, checklist.Change{Op: checklist.OpAdd, Text: "person added"}, t0.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	found, written, ok := readPlaced("/srv/claude", dir, "lab")
+	if !ok || found["edited"] == "" || written != float64(t0.Unix()) {
+		t.Fatalf("readPlaced got ok=%v written=%v want=%v list=%+v", ok, written, float64(t0.Unix()), found)
+	}
+	path := filepath.Join(dir, "transcript.jsonl")
+	writeFile(t, path, strings.Join([]string{
+		`{"type":"assistant","uuid":"a1","timestamp":"2026-01-01T12:02:00Z","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"go test"}}]}}`,
+		`{"type":"user","uuid":"u1","timestamp":"2026-01-01T12:02:01Z","message":{"content":[{"type":"tool_result","content":"ok"}]}}`,
+		`{"type":"assistant","uuid":"a2","timestamp":"2026-01-01T12:03:00Z","message":{"content":[{"type":"text","text":"done"}]}}`,
+	}, "\n"))
+	_, span, called := checklistSpan(map[string]any{"transcript_path": path}, written)
+	if !called || !strings.Contains(span, "CALL Bash: go test") {
+		t.Fatalf("stop hook missed tool call before person edit: called=%v span=%q", called, span)
+	}
+}

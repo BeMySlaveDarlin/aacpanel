@@ -2921,7 +2921,7 @@ The list of actions is closed.
 | containers | `container.start`, `container.stop`, `container.restart` |
 | stacks | `stack.up`, `stack.down` |
 | agents of the host | `codex.update`, `claude.update` |
-| sessions | `session.open`, `session.resume`, `session.close`, `session.freeze`, `session.thaw`, `session.restart`, `session.reset`, `session.convert`, `session.move`, `session.kill`, `session.send`, `session.letter`, `session.answer`, `session.dismiss`, `session.stop`, `session.background`, `session.escape`, `session.file`, `session.command`, `session.shell`, `session.set`, `session.mcp`, `session.permit`, `session.switch`, `session.unqueue`, `session.rename`, `session.role`, `session.remote`, `session.parent`, `session.detach`, `session.intent`, `session.pin` |
+| sessions | `session.open`, `session.resume`, `session.close`, `session.freeze`, `session.thaw`, `session.restart`, `session.reset`, `session.convert`, `session.move`, `session.kill`, `session.send`, `session.letter`, `session.answer`, `session.dismiss`, `session.stop`, `session.background`, `session.escape`, `session.file`, `session.command`, `session.shell`, `session.set`, `session.mcp`, `session.permit`, `session.switch`, `session.unqueue`, `session.rename`, `session.role`, `session.checklist`, `session.remote`, `session.parent`, `session.detach`, `session.intent`, `session.pin` |
 | Claude background sessions | `session.bgattach`, `session.bgstop`, `session.bgadopt` |
 | windows | `window.open`, `window.close` |
 | background work | `task.stop`, `task.summary`, `agent.stop`, `observer.stop`, `alarm.cancel` |
@@ -4412,11 +4412,24 @@ notepad from the call, and a call the tool refused gives none. The card of a
 call to the person is drawn from the call alone, since the line is what the
 phone got; the answer only says whether anyone was called.
 
-**The checklist of a session is the model's own, kept by a tool of the
-panel.** The tool is `checklist` on the panel's server, allowed, so an update
-never waits on a person. The model keeps a checklist for work with several steps,
-sends the whole list before starting and as steps change, and reconciles it before
-reporting; a question or a one-step task needs none. The checklist belongs to
+**The checklist of a session is kept by a tool of the panel and edited by the
+person from the session card.** The tool is `checklist` on the panel's server,
+allowed, so an update never waits on a person. The model keeps a checklist for
+work with several steps, sends the whole list before starting and as steps
+change, and reconciles it before reporting; a question or a one-step task needs
+none. The person can also mark steps, add a step, or save a reordered and
+edited list through `session.checklist` (the journal records only the operation,
+status and step count, never step text). A person's edit sets `edited` without
+moving `at`, `pid` or `sessionId`, so the Stop hook keeps the model's work
+window intact; if no checklist exists yet, it creates one with `at` = now and
+`pid` = 0. While `edited` is set, the prompt stamp reminds the main
+conversation on every prompt to read the checklist with the tool, and any model
+write (including an empty list) is refused with the current list as its error
+while clearing `edited`; a read call without `items` also clears `edited` and
+notes the change. A directory-level `flock` serializes both writers (the MCP
+server and the executor) without adding a lock file inside `checklists/`. On
+Gemini, native `update_steps` checklists are marked `native: true` and stay
+read-only in the card. The checklist belongs to
 the session, not to its conversation: the config directory of the account, the
 repository claude runs in — the one the key of a role names — and the name the
 session runs under. A session started again under its name — afresh, or going
@@ -4562,7 +4575,17 @@ throttle files and goes with their sweep. Where the stamp, a part of the kit
 installed on request, is not installed, a role reaches a conversation only at
 its start. The price is that the name is
 the key: a session renamed outside the panel, or opened again under another
-name, starts without its role. A thread of codex has no role.
+name, starts without its role.
+
+**The session card opens from the person icon in the conversation header** (a
+sheet on a phone, a popover anchored under the icon on a desktop) and renders
+the role with inline expand and edit shortcut, parent and opened children with
+navigation, active step and current task from `GET /api/session/task?name=`
+(first `#N` in the active step matching the session's project, else the most
+recent open task touched by the session within 72 hours), the editable checklist
+from the live conversation stream, and compact tiles for state, context, start
+time, next alarm, model, permissions, contour, machine, memory and branch or
+worktree.
 
 **Contour rules inject shared instructions into every session starting in a
 contour.** Rules belong to a contour in PostgreSQL (`contour_rules`), ordered by
@@ -5542,7 +5565,9 @@ terminals omitted (`term = false`) and `session.send` blocked when it carries
 policy. Host-level actions — `term.*`, `tmux.*`, `window.*`, `session.shell`,
 `session.bg*`, `session.freeze`, `session.thaw`, `observer.start`,
 `session.letter`, `project.*`, `account.*`, `secret.*`, `plugin.*`,
-`container.*`, `stack.*`, `host.*`, `act.*`, and program updates — stay closed.
+`session.checklist`, `container.*`, `stack.*`, `host.*`, `act.*`, and program
+updates — stay closed. Likewise `GET /api/session/task` stays denied to peer
+keys and clients do not call it for remote sessions.
 Sleeping sessions wake through ordinary `session.send`.
 
 **Handshake and protocol range.** `GET /peer/v1/hello` returns the panel's

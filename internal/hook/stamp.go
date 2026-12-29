@@ -85,14 +85,14 @@ func stampPrompt(_ string, payload []byte, now time.Time) Reply {
 	lines := stampLines(state, id, limits, g, unsure, now)
 	// The role belongs to the main conversation. A payload naming a subagent
 	// must not mark it as told: that would keep it from the one it is for.
-	role := ""
 	if agent, _ := fields["agent_id"].(string); agent == "" {
-		role = lineRole(dir, id, sessionOf(state, id))
-	}
-	if role != "" {
-		lines = append(lines, role)
-	}
-	if agent, _ := fields["agent_id"].(string); agent == "" {
+		row := sessionOf(state, id)
+		if role := lineRole(dir, id, row); role != "" {
+			lines = append(lines, role)
+		}
+		if note := lineChecklist(row); note != "" {
+			lines = append(lines, note)
+		}
 		lines = append(lines, takeCards(dir, id)...)
 	}
 	sweepStamps(dir, float64(now.Unix()-stampKeep))
@@ -164,6 +164,19 @@ func lineRole(dir, id string, row map[string]any) string {
 		_ = os.Rename(path+".tmp", path)
 	}
 	return "Role:     " + text
+}
+
+// lineChecklist reminds the model on every prompt while a person edit sits
+// unread on the session's checklist. The flag clears when the tool is read or
+// called, so no separate state file is needed.
+func lineChecklist(row map[string]any) string {
+	if row == nil {
+		return ""
+	}
+	if edited, _ := object(row["checklist"])["edited"].(string); edited == "" {
+		return ""
+	}
+	return "Checklist: the person changed it; read it with the checklist tool before going on"
 }
 
 // capOf is the guard of the place the session works in, as the panel's map

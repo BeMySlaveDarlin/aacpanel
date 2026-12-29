@@ -386,9 +386,11 @@ type ObserverEnding struct {
 // Checklist is the list of steps the session keeps of its work through the
 // panel's checklist tool, as it last sent it, with a line about it as a whole.
 type Checklist struct {
-	Items []ChecklistItem `json:"items"`
-	At    string          `json:"at"`
-	Note  string          `json:"note,omitempty"`
+	Items  []ChecklistItem `json:"items"`
+	At     string          `json:"at"`
+	Edited string          `json:"edited,omitempty"`
+	Native bool            `json:"native,omitempty"`
+	Note   string          `json:"note,omitempty"`
 }
 
 // ChecklistItem is one step: pending, active, done or dropped. Since is when a

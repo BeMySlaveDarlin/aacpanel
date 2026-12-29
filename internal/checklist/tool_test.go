@@ -280,3 +280,118 @@ func TestAnEmptyListClearsTheChecklistThroughTheTool(t *testing.T) {
 		t.Errorf("clearing answered %q and left %+v", said, Read(dir, lab, "lab"))
 	}
 }
+
+func TestUnreadPersonEditRefusesWritesAndClearsOnRead(t *testing.T) {
+	dir := t.TempDir()
+	b := named("lab", sid, 42)
+	tool := Tool(dir, func() time.Time { return t0.Add(time.Minute) })
+
+	if _, err := Keep(dir, b, []Item{
+		{Text: "first", Status: Active},
+		{Text: "second", Status: Pending},
+	}, "agent note", t0); err != nil {
+		t.Fatal(err)
+	}
+	editedAt := t0.Add(2 * time.Minute)
+	if _, err := Edit(dir, b, Change{Op: OpAdd, Text: "person step"}, editedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty list write is also refused and clears the unread flag.
+	said, failed := callChecklist(t, tool, fixed(sid, 42), map[string]any{"items": []any{}})
+	if !failed || !strings.Contains(said, "the person changed it") || !strings.Contains(said, "person step") {
+		t.Fatalf("empty write after person edit: failed=%v said=%q", failed, said)
+	}
+	got := Read(dir, lab, "lab")
+	if got == nil || got.Edited != "" || got.At != t0.Format(Stamp) || len(got.Items) != 3 {
+		t.Fatalf("after refusal file holds %+v", got)
+	}
+
+	// Second write is accepted now that edited was cleared.
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{
+		"items": []any{map[string]any{"text": "person step", "status": "done"}},
+	})
+	if failed || said != "The checklist is kept: 1 of 1 steps finished." {
+		t.Fatalf("second write failed=%v said=%q", failed, said)
+	}
+
+	// Read without items also reports and clears Edited.
+	if _, err := Edit(dir, b, Change{Op: OpAdd, Text: "read me"}, editedAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{})
+	if failed || !strings.HasPrefix(said, "The person changed the checklist") || !strings.Contains(said, "read me") {
+		t.Fatalf("read after person edit: failed=%v said=%q", failed, said)
+	}
+	if after := Read(dir, lab, "lab"); after == nil || after.Edited != "" {
+		t.Fatalf("edited flag not cleared on read: %+v", after)
+	}
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{})
+	if failed || strings.HasPrefix(said, "The person changed the checklist") {
+		t.Fatalf("second read still reported change: %q", said)
+	}
+}
+
+func TestClearedChecklistRefusesWriteAndClearsOnRead(t *testing.T) {
+	dir := t.TempDir()
+	b := named("lab", sid, 42)
+	tool := Tool(dir, func() time.Time { return t0.Add(time.Minute) })
+	seed := []Item{{Text: "first", Status: Active}}
+
+	// 1. Clear -> agent write refused and tombstone removed -> retry accepted.
+	if _, err := Keep(dir, b, seed, "note", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Edit(dir, b, Change{Op: OpKeep, From: seed, Items: []Item{}}, t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	said, failed := callChecklist(t, tool, fixed(sid, 42), map[string]any{
+		"items": []any{map[string]any{"text": "first", "status": "active"}},
+	})
+	const wantWrite = "The checklist was not kept: the person cleared it since your last update. Send again only what is still to do."
+	if !failed || said != wantWrite {
+		t.Fatalf("write after clear: failed=%v said=%q", failed, said)
+	}
+	if Read(dir, lab, "lab") != nil {
+		t.Fatalf("tombstone was not removed after write refusal")
+	}
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{
+		"items": []any{map[string]any{"text": "still needed", "status": "pending"}},
+	})
+	if failed || said != "The checklist is kept: 0 of 1 steps finished." {
+		t.Fatalf("retry write failed=%v said=%q", failed, said)
+	}
+
+	// 2. Clear -> agent read without items reports clear and removes tombstone -> next write accepted.
+	if _, err := Edit(dir, b, Change{Op: OpKeep, From: []Item{{Text: "still needed", Status: Pending}}, Items: []Item{}}, t0.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{})
+	const wantRead = "The person cleared the checklist since you last read it."
+	if failed || said != wantRead {
+		t.Fatalf("read after clear: failed=%v said=%q", failed, said)
+	}
+	if Read(dir, lab, "lab") != nil {
+		t.Fatalf("tombstone was not removed after read")
+	}
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{
+		"items": []any{map[string]any{"text": "new", "status": "active"}},
+	})
+	if failed || said != "The checklist is kept: 0 of 1 steps finished." {
+		t.Fatalf("write after read of clear failed=%v said=%q", failed, said)
+	}
+
+	// 3. Clear -> person adds a step -> agent write refused showing the added step.
+	if _, err := Edit(dir, b, Change{Op: OpKeep, From: []Item{{Text: "new", Status: Active}}, Items: []Item{}}, t0.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Edit(dir, b, Change{Op: OpAdd, Text: "added after clear"}, t0.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	said, failed = callChecklist(t, tool, fixed(sid, 42), map[string]any{
+		"items": []any{map[string]any{"text": "old", "status": "active"}},
+	})
+	if !failed || !strings.Contains(said, "the person changed it") || !strings.Contains(said, "added after clear") {
+		t.Fatalf("write after clear+add: failed=%v said=%q", failed, said)
+	}
+}

@@ -245,16 +245,51 @@ func TestEveryChecklistFieldTheCollectorSendsHasAPlace(t *testing.T) {
 	body := src[start:]
 
 	var sent []string
-	for _, re := range []*regexp.Regexp{
-		regexp.MustCompile(`"([a-zA-Z]+)":`),                          // inside a literal
-		regexp.MustCompile(`(?:step|checklist)\["([a-zA-Z]+)"\]\s*=`), // added afterwards
-	} {
+	keyRe := regexp.MustCompile(`"([a-zA-Z]+)":`)
+	assignRe := regexp.MustCompile(`(?:step|checklist)\["([a-zA-Z]+)"\]\s*=`)
+	for _, re := range []*regexp.Regexp{keyRe, assignRe} {
 		for _, m := range re.FindAllStringSubmatch(body, -1) {
 			sent = append(sent, m[1])
 		}
 	}
-	if len(sent) < 5 {
-		t.Fatalf("only %d keys found in of(): the test reads the wrong place", len(sent))
+
+	agyRaw, err := os.ReadFile(filepath.Join("..", "..", "agent", "agy_state.py"))
+	if err != nil {
+		t.Fatalf("agy_state.py is out of reach: %v", err)
+	}
+	agySrc := string(agyRaw)
+	for _, fn := range []string{"def _update_checklist(", "def _copy_raw("} {
+		at := strings.Index(agySrc, fn)
+		if at < 0 {
+			t.Fatalf("agy_state.py has no %s", fn)
+		}
+		sec := agySrc[at:]
+		for _, stop := range []string{"\ndef ", "\nclass "} {
+			if end := strings.Index(sec[1:], stop); end > 0 {
+				sec = sec[:end+1]
+			}
+		}
+		for _, m := range regexp.MustCompile(`checklist\s*=\s*\{([^}]*)\}`).FindAllStringSubmatch(sec, -1) {
+			for _, km := range keyRe.FindAllStringSubmatch(m[1], -1) {
+				sent = append(sent, km[1])
+			}
+		}
+		for _, m := range regexp.MustCompile(`checklist\["([a-zA-Z]+)"\]\s*=`).FindAllStringSubmatch(sec, -1) {
+			sent = append(sent, m[1])
+		}
+	}
+
+	if len(sent) < 7 {
+		t.Fatalf("only %d keys found in checklist sources: the test reads the wrong place", len(sent))
+	}
+	seen := map[string]bool{}
+	for _, k := range sent {
+		seen[k] = true
+	}
+	for _, req := range []string{"edited", "native"} {
+		if !seen[req] {
+			t.Errorf("guard missed %q in extracted checklist fields: %v", req, sent)
+		}
 	}
 
 	known := map[string]bool{}

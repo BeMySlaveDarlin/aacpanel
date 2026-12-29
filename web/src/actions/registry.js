@@ -972,6 +972,11 @@ export const ACTIONS = {
         effect: "The session is told its role with its next prompt; the role stays with its name across a restart and a reopen.",
         done: (target, params) => (params && params.role ? `${target}: the role is kept` : `${target} has no role now`),
     },
+    "session.checklist": {
+        instant: true,
+        effect: "Updates the session checklist; the session sees your changes on its next prompt or checklist call.",
+        done: (target) => `${target}: checklist updated`,
+    },
     "session.set": {
         instant: true,
         effect: "The session takes the new setting with its next request: nothing it has done is undone, and the setting can be picked back the same way.",
@@ -1801,6 +1806,7 @@ const NAMES = {
     "session.mcp": "Change an MCP server",
     "session.rename": "Rename the session",
     "session.role": "Set the role of the session",
+    "session.checklist": "Edit the checklist of the session",
     "session.intent": "Set the messages of the session",
     "session.pin": "Pin or unpin the session group",
     "session.remote": "Remote Control",

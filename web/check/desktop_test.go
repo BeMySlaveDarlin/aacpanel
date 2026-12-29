@@ -261,7 +261,7 @@ func TestDesktopChatHeadIsTheSectionHead(t *testing.T) {
 	}
 
 	css := cssSrc(t)
-	for _, name := range []string{".dkhead", ".dkheadtop", ".dkdot", ".dkheadpath", ".dktabs", ".dktab", ".dkplace", ".dkword", ".dkpct"} {
+	for _, name := range []string{".dkhead", ".dkheadtop", ".sesmark", ".dkheadpath", ".dktabs", ".dktab", ".dkplace", ".dkword", ".dkpct"} {
 		if !strings.Contains(css, name+" {") {
 			t.Errorf("class %s is gone from the styles — the chat header is built out of what "+
 				"does not exist and arrives unstyled", name)

@@ -467,5 +467,20 @@ class ByDirectory(Checkouts):
         self.assertIsNone(checklists.of(CONFIG, self.worktree, "lab-review", sid=BESIDE))
 
 
+class EditedField(unittest.TestCase):
+    def test_shape_carries_edited_and_fresher_counts_it(self):
+        shaped = checklists._shape({
+            "at": "2026-12-29T10:00:00Z",
+            "edited": "2026-12-29T10:05:00Z",
+            "items": [{"text": "step", "status": "active"}],
+        })
+        self.assertEqual(shaped["edited"], "2026-12-29T10:05:00Z")
+        self.assertNotIn("native", shaped)
+        older_native = {"at": "2026-12-29T10:03:00Z", "native": True, "items": [{"text": "native", "status": "active"}]}
+        self.assertIs(checklists.fresher(shaped, older_native), shaped)
+        newer_native = {"at": "2026-12-29T10:06:00Z", "native": True, "items": [{"text": "native", "status": "active"}]}
+        self.assertIs(checklists.fresher(shaped, newer_native), newer_native)
+
+
 if __name__ == "__main__":
     unittest.main()

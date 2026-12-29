@@ -1134,9 +1134,9 @@ export function Layer({ label: name, onClose, children }) {
     `;
 }
 
-// DragRows lays items out in the given order, each with a drag handle.
-export function DragRows({ items, order, onOrder, name, row, onDrop }) {
-    const rows = order.map((id) => items.find((it) => it.id === id)).filter(Boolean);
+// useRowDrag tracks pointer reordering of rows by id and stops pointer
+// propagation on the handle so a sheet holding the list does not drag with it.
+export function useRowDrag({ order, onOrder, onDrop = null }) {
     const refs = useRef(new Map());
     const drag = useRef(null);
     const [dragging, setDragging] = useState(0);
@@ -1144,6 +1144,7 @@ export function DragRows({ items, order, onOrder, name, row, onDrop }) {
     const [dx, setDx] = useState(0);
 
     const down = (event, id) => {
+        event.stopPropagation();
         event.preventDefault();
         try {
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -1158,6 +1159,7 @@ export function DragRows({ items, order, onOrder, name, row, onDrop }) {
     const move = (event) => {
         const d = drag.current;
         if (!d) return;
+        event.stopPropagation();
         let shift = event.clientY - d.y;
         const at = d.list.indexOf(d.id);
         const next = shift > 0 ? d.list[at + 1] : d.list[at - 1];
@@ -1177,11 +1179,13 @@ export function DragRows({ items, order, onOrder, name, row, onDrop }) {
     };
     const up = (event) => {
         const d = drag.current;
+        if (!d) return;
+        event.stopPropagation();
         drag.current = null;
         setDragging(0);
         setDy(0);
         setDx(0);
-        if (!d || !onDrop || !event || typeof document.elementFromPoint !== "function") return;
+        if (!onDrop || !event || typeof document.elementFromPoint !== "function") return;
         const under = document.elementFromPoint(event.clientX, event.clientY);
         const place = under && under.closest("[data-drop]");
         if (!place) return;
@@ -1189,14 +1193,29 @@ export function DragRows({ items, order, onOrder, name, row, onDrop }) {
         onDrop(d.id, place.dataset.drop);
     };
 
+    const bindRow = (id) => (el) => (el ? refs.current.set(id, el) : refs.current.delete(id));
+    const handleProps = (id) => ({
+        onPointerDown: (e) => down(e, id),
+        onPointerMove: move,
+        onPointerUp: up,
+        onPointerCancel: up,
+    });
+    const rowStyle = (id) => (dragging === id ? `transform: translate(${dx}px, ${dy}px)` : "");
+    return { dragging, bindRow, handleProps, rowStyle };
+}
+
+// DragRows lays items out in the given order, each with a drag handle.
+export function DragRows({ items, order, onOrder, name, row, onDrop }) {
+    const rows = order.map((id) => items.find((it) => it.id === id)).filter(Boolean);
+    const { dragging, bindRow, handleProps, rowStyle } = useRowDrag({ order, onOrder, onDrop });
+
     return html`
         <div class="pzgroups">
             ${rows.map((it) => html`
-                <div class="pzgroup" key=${it.id} ref=${(el) => (el ? refs.current.set(it.id, el) : refs.current.delete(it.id))}
+                <div class="pzgroup" key=${it.id} ref=${bindRow(it.id)}
                      data-dragging=${dragging === it.id ? "1" : "0"}
-                     style=${dragging === it.id ? `transform: translate(${dx}px, ${dy}px)` : ""}>
-                    <button class="pzhandle" type="button" aria-label=${`move ${name(it)}`}
-                            onPointerDown=${(e) => down(e, it.id)} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up}>
+                     style=${rowStyle(it.id)}>
+                    <button class="pzhandle" type="button" aria-label=${`move ${name(it)}`} ...${handleProps(it.id)}>
                         <span></span><span></span><span></span>
                     </button>
                     ${row(it)}

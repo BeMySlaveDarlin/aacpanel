@@ -89,7 +89,7 @@ window.done = (async () => {
     const out = {};
     const head = root.querySelector(".chathead");
     out.headExtra = Array.from(head.querySelector("h2").children)
-        .filter((el) => !el.matches(".talkdot, .midname")
+        .filter((el) => !el.matches(".sesmark, .midname")
             && !(el.matches(".headrename") && el.querySelector(".midname") && el.children.length === 1))
         .map((el) => el.className || el.tagName);
     const sub = head.querySelector(".chatsub");

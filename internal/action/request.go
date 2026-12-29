@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"aacpanel/internal/accounttoken"
+	"aacpanel/internal/checklist"
 	personrequest "aacpanel/internal/request"
 	"aacpanel/internal/sessionintent"
 )
@@ -78,6 +79,8 @@ type Request struct {
 	// Human is what the person said in the turn a question is classified for.
 	Human     string          `json:"human,omitempty"`
 	Checklist *ChecklistInput `json:"checklist,omitempty"`
+	// ChecklistEdit carries a person's edit to the session's checklist file.
+	ChecklistEdit *checklist.Change `json:"checklistEdit,omitempty"`
 	// Draft is what AskDraft drafts a card for the person from.
 	Draft *personrequest.DraftInput `json:"draft,omitempty"`
 

@@ -1,14 +1,14 @@
-// Package checklist keeps the checklist a session makes of its work: the list
-// of steps the model sends through the panel's checklist tool, one file a
-// session. A session is told as its role is: by the account it runs in, by
-// the repository it works in and by its name, so the sessions of one
-// repository keep checklists of their own, and a session started again under
-// its name — afresh or going on with its conversation, in the main checkout
-// or in a worktree of it — finds its checklist where it was left. A session
-// without a name is told by its account and its repository alone: nothing
-// else tells it from another session there. A thread of codex is told by its
-// thread. The collector reads the file into the row of the session and into
-// the state of its conversation; nothing else writes it.
+// Package checklist keeps the checklist of a session's work: the list of
+// steps the model sends through the panel's checklist tool and the person edits
+// from the panel, one file a session. A session is told as its role is: by the
+// account it runs in, by the repository it works in and by its name, so the
+// sessions of one repository keep checklists of their own, and a session
+// started again under its name — afresh or going on with its conversation, in
+// the main checkout or in a worktree of it — finds its checklist where it was
+// left. A session without a name is told by its account and its repository
+// alone: nothing else tells it from another session there. A thread of codex
+// is told by its thread. The collector reads the file into the row of the
+// session and into the state of its conversation.
 package checklist
 
 import (
@@ -20,6 +20,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -167,8 +168,130 @@ type Checklist struct {
 	SessionID string `json:"sessionId,omitempty"`
 	PID       int    `json:"pid"`
 	At        string `json:"at"`
-	Note      string `json:"note,omitempty"`
-	Items     []Item `json:"items"`
+	// Edited is when the person last changed the checklist, cleared once the
+	// model reads the change through the checklist tool.
+	Edited string `json:"edited,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Items  []Item `json:"items"`
+}
+
+// The operations a person performs on a checklist from the panel.
+const (
+	OpMark = "mark"
+	OpAdd  = "add"
+	OpKeep = "keep"
+)
+
+// Change is one edit sent by the person from the panel.
+// Was holds a step status for OpMark; From holds the steps OpKeep started from.
+type Change struct {
+	Op     string `json:"op"`
+	Text   string `json:"text,omitempty"`
+	Was    string `json:"was,omitempty"`
+	Status string `json:"status,omitempty"`
+	From   []Item `json:"from"`
+	Items  []Item `json:"items"`
+}
+
+// Validate checks a person's checklist edit for both action validation and Edit.
+func (c Change) Validate() error {
+	switch c.Op {
+	case OpMark:
+		if c.From != nil || c.Items != nil {
+			return Refusal{"marking a checklist step carries only text, was and status"}
+		}
+		if err := checkStepText(c.Text); err != nil {
+			return err
+		}
+		if !slices.Contains(Statuses, c.Was) || !slices.Contains(Statuses, c.Status) {
+			return Refusal{"the step status is invalid"}
+		}
+	case OpAdd:
+		if c.Was != "" || c.From != nil || c.Status != "" || c.Items != nil {
+			return Refusal{"adding a checklist step carries only text"}
+		}
+		if err := checkStepText(c.Text); err != nil {
+			return err
+		}
+	case OpKeep:
+		if c.Text != "" || c.Was != "" || c.Status != "" {
+			return Refusal{"keeping a checklist carries only from and items"}
+		}
+		if c.From == nil || c.Items == nil {
+			return Refusal{"keeping a checklist needs from and items lists"}
+		}
+		for _, list := range [][]Item{c.From, c.Items} {
+			for _, it := range list {
+				if strings.IndexByte(it.Text, 0) >= 0 {
+					return Refusal{"a checklist step contains forbidden characters"}
+				}
+			}
+			if _, _, err := Clean(list, ""); err != nil {
+				return err
+			}
+		}
+	default:
+		return Refusal{fmt.Sprintf("unknown checklist edit operation %q", c.Op)}
+	}
+	return nil
+}
+
+func checkStepText(text string) error {
+	if strings.IndexByte(text, 0) >= 0 {
+		return Refusal{"a checklist step contains forbidden characters"}
+	}
+	if _, _, err := Clean([]Item{{Text: text, Status: Pending}}, ""); err != nil {
+		return err
+	}
+	return nil
+}
+
+func sameSteps(a, b []Item) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Text != b[i].Text || a[i].Status != b[i].Status {
+			return false
+		}
+	}
+	return true
+}
+
+// ErrChanged reports that the checklist changed before the person's edit landed.
+var ErrChanged = errors.New("the session changed the checklist meanwhile")
+
+// EditedError refuses a model write while a person's edit has not been read yet.
+type EditedError struct {
+	Current *Checklist
+}
+
+func (e EditedError) Error() string { return "the person changed the checklist" }
+
+// withLock holds an exclusive flock on the checklist directory itself so two
+// writer processes (the MCP server and the executor) never drop each other's
+// changes, without leaving an extra lock file inside the directory.
+func withLock(dir string, fn func() error) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("the checklists directory: %w", err)
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("the checklists directory: %w", err)
+	}
+	defer f.Close()
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("the checklists lock: %w", err)
+		}
+		break
+	}
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return fn()
 }
 
 // Dir is where the checklists lie: the owner's state, beside the rest of what
@@ -225,7 +348,9 @@ func oneLine(s string) string {
 // empty list removes the checklist and returns nil. The file is replaced
 // whole by a rename, so the collector reads the old checklist or the new one,
 // never half of each. A step that keeps its text and its status keeps the
-// time it took it, across a restart of the session as well.
+// time it took it, across a restart of the session as well. While an unread
+// person edit sits on the checklist, Keep refuses the write (clearing the edit
+// flag) and returns EditedError with the checklist as it stands.
 func Keep(dir string, b mcp.Binding, items []Item, note string, now time.Time) (*Checklist, error) {
 	where, ok := b.Place.Clean()
 	if !ok {
@@ -244,22 +369,232 @@ func Keep(dir string, b mcp.Binding, items []Item, note string, now time.Time) (
 	}
 	path := filepath.Join(dir, file)
 	byDir := byDirOf(dir, where, b)
-	if len(items) == 0 {
-		for _, gone := range []string{path, byDir} {
-			if gone == "" {
-				continue
+	var kept *Checklist
+	err = withLock(dir, func() error {
+		current := adoptUnlocked(dir, b)
+		if current != nil && current.Edited != "" {
+			if len(current.Items) == 0 {
+				if err := removeFiles(path, byDir); err != nil {
+					return err
+				}
+				return EditedError{Current: current}
 			}
-			if err := os.Remove(gone); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("the checklist was not cleared: %w", err)
+			current.Edited = ""
+			if err := write(dir, path, current); err != nil {
+				return err
+			}
+			if byDir != "" {
+				os.Remove(byDir)
+			}
+			return EditedError{Current: current}
+		}
+		if len(items) == 0 {
+			for _, gone := range []string{path, byDir} {
+				if gone == "" {
+					continue
+				}
+				if err := os.Remove(gone); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("the checklist was not cleared: %w", err)
+				}
+			}
+			return nil
+		}
+		stamp := now.UTC().Format(Stamp)
+		applySince(items, current, stamp)
+		p := &Checklist{ConfigDir: where.ConfigDir, Dir: where.Dir, Name: b.Name, SessionID: b.SessionID, PID: b.PID,
+			At: stamp, Note: note, Items: items}
+		if !b.Codex {
+			p.Repo = role.Repo(where.Dir)
+		}
+		if err := write(dir, path, p); err != nil {
+			return err
+		}
+		if byDir != "" {
+			os.Remove(byDir)
+		}
+		kept = p
+		return nil
+	})
+	return kept, err
+}
+
+// Edit applies a change made by the person from the panel without moving At,
+// PID or SessionID (so the Stop hook keeps the agent's work window intact) and
+// marks Edited so the model sees and keeps the change on its next tool call.
+// If no checklist exists yet, Edit creates one with At = now and PID = 0.
+func Edit(dir string, b mcp.Binding, c Change, now time.Time) (*Checklist, error) {
+	where, ok := b.Place.Clean()
+	if !ok {
+		return nil, fmt.Errorf("the place of the session is not known: %q under the account %q", b.Place.Dir, b.Place.ConfigDir)
+	}
+	if b.SessionID != "" && !conversationID.MatchString(b.SessionID) {
+		return nil, fmt.Errorf("%q does not look like a conversation id", b.SessionID)
+	}
+	file, err := fileOf(where, b)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.Validate(); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, file)
+	byDir := byDirOf(dir, where, b)
+	var written *Checklist
+	err = withLock(dir, func() error {
+		current := adoptUnlocked(dir, b)
+		stamp := now.UTC().Format(Stamp)
+		at, sid, pid, note := stamp, b.SessionID, 0, ""
+		if current != nil {
+			at, sid, pid, note = current.At, current.SessionID, current.PID, current.Note
+		}
+		var finalItems []Item
+		switch c.Op {
+		case OpMark:
+			if current == nil {
+				return ErrChanged
+			}
+			text := oneLine(c.Text)
+			idx := -1
+			for i, it := range current.Items {
+				if it.Text == text && it.Status == c.Was {
+					idx = i
+					break
+				}
+			}
+			if idx < 0 {
+				return ErrChanged
+			}
+			finalItems = make([]Item, len(current.Items))
+			copy(finalItems, current.Items)
+			if c.Status == Active {
+				for j := range finalItems {
+					if j != idx && finalItems[j].Status == Active {
+						finalItems[j].Status = Pending
+						finalItems[j].Since = ""
+					}
+				}
+			}
+			finalItems[idx].Status = c.Status
+			applySince(finalItems, current, stamp)
+		case OpAdd:
+			base := make([]Item, 0, len(itemsOf(current))+1)
+			base = append(base, itemsOf(current)...)
+			base = append(base, Item{Text: c.Text, Status: Pending})
+			cleaned, _, err := Clean(base, note)
+			if err != nil {
+				return err
+			}
+			applySince(cleaned, current, stamp)
+			finalItems = cleaned
+		case OpKeep:
+			if !sameSteps(c.From, itemsOf(current)) {
+				return ErrChanged
+			}
+			cleaned, _, err := Clean(c.Items, note)
+			if err != nil {
+				return err
+			}
+			if len(cleaned) == 0 {
+				if current == nil || len(current.Items) == 0 {
+					return removeFiles(path, byDir)
+				}
+				// Keep an empty tombstone with Edited set until the model observes the clear.
+				note = ""
+				finalItems = []Item{}
+			} else {
+				applySince(cleaned, current, stamp)
+				finalItems = cleaned
 			}
 		}
-		return nil, nil
-	}
+		p := &Checklist{
+			ConfigDir: where.ConfigDir,
+			Dir:       where.Dir,
+			Name:      b.Name,
+			SessionID: sid,
+			PID:       pid,
+			At:        at,
+			Edited:    stamp,
+			Note:      note,
+			Items:     finalItems,
+		}
+		if !b.Codex {
+			p.Repo = role.Repo(where.Dir)
+		}
+		if err := write(dir, path, p); err != nil {
+			return err
+		}
+		if byDir != "" {
+			os.Remove(byDir)
+		}
+		written = p
+		return nil
+	})
+	return written, err
+}
 
-	stamp := now.UTC().Format(Stamp)
-	was := sinceOf(readBound(dir, where, b))
+func itemsOf(p *Checklist) []Item {
+	if p == nil {
+		return nil
+	}
+	return p.Items
+}
+
+// ReadAndClearEdited reads the session's checklist under the directory lock
+// and clears Edited when present, returning whether a person edit was pending.
+func ReadAndClearEdited(dir string, b mcp.Binding) (*Checklist, bool, error) {
+	where, ok := b.Place.Clean()
+	if !ok {
+		return nil, false, fmt.Errorf("the place of the session is not known: %q under the account %q", b.Place.Dir, b.Place.ConfigDir)
+	}
+	if b.SessionID != "" && !conversationID.MatchString(b.SessionID) {
+		return nil, false, fmt.Errorf("%q does not look like a conversation id", b.SessionID)
+	}
+	file, err := fileOf(where, b)
+	if err != nil {
+		return nil, false, err
+	}
+	path := filepath.Join(dir, file)
+	byDir := byDirOf(dir, where, b)
+	var current *Checklist
+	var edited bool
+	err = withLock(dir, func() error {
+		current = adoptUnlocked(dir, b)
+		if current == nil || current.Edited == "" {
+			return nil
+		}
+		edited = true
+		if len(current.Items) == 0 {
+			return removeFiles(path, byDir)
+		}
+		current.Edited = ""
+		if err := write(dir, path, current); err != nil {
+			return err
+		}
+		if byDir != "" {
+			os.Remove(byDir)
+		}
+		return nil
+	})
+	return current, edited, err
+}
+
+func removeFiles(paths ...string) error {
+	for _, gone := range paths {
+		if gone == "" {
+			continue
+		}
+		if err := os.Remove(gone); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the checklist was not cleared: %w", err)
+		}
+	}
+	return nil
+}
+
+func applySince(items []Item, prev *Checklist, stamp string) {
+	was := sinceOf(prev)
 	for i := range items {
 		if items[i].Status != Active && items[i].Status != Done {
+			items[i].Since = ""
 			continue
 		}
 		items[i].Since = stamp
@@ -267,18 +602,6 @@ func Keep(dir string, b mcp.Binding, items []Item, note string, now time.Time) (
 			items[i].Since = at
 		}
 	}
-	p := &Checklist{ConfigDir: where.ConfigDir, Dir: where.Dir, Name: b.Name, SessionID: b.SessionID, PID: b.PID,
-		At: stamp, Note: note, Items: items}
-	if !b.Codex {
-		p.Repo = role.Repo(where.Dir)
-	}
-	if err := write(dir, path, p); err != nil {
-		return nil, err
-	}
-	if byDir != "" {
-		os.Remove(byDir)
-	}
-	return p, nil
 }
 
 // byDirOf is the file a server keying checklists by the directory keeps the
@@ -352,19 +675,21 @@ func Move(dir string, place mcp.Place, from, to string) error {
 	if from == to {
 		return nil
 	}
-	p, _, path := find(dir, place, from)
-	if p == nil {
+	return withLock(dir, func() error {
+		p, _, path := find(dir, place, from)
+		if p == nil {
+			return nil
+		}
+		where, _ := place.Clean()
+		p.Name, p.Repo = to, role.Repo(where.Dir)
+		if err := write(dir, filepath.Join(dir, File(where, to)), p); err != nil {
+			return err
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the checklist under the old name was not removed: %w", err)
+		}
 		return nil
-	}
-	where, _ := place.Clean()
-	p.Name, p.Repo = to, role.Repo(where.Dir)
-	if err := write(dir, filepath.Join(dir, File(where, to)), p); err != nil {
-		return err
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("the checklist under the old name was not removed: %w", err)
-	}
-	return nil
+	})
 }
 
 // Copy writes an existing checklist under another session binding — across
@@ -385,28 +710,34 @@ func Copy(dir string, src *Checklist, dst mcp.Binding) (*Checklist, error) {
 	if err != nil {
 		return nil, err
 	}
-	items := make([]Item, len(src.Items))
-	copy(items, src.Items)
-	copied := &Checklist{
-		ConfigDir: where.ConfigDir,
-		Dir:       where.Dir,
-		Name:      dst.Name,
-		SessionID: dst.SessionID,
-		PID:       dst.PID,
-		At:        src.At,
-		Note:      src.Note,
-		Items:     items,
-	}
-	if !dst.Codex {
-		copied.Repo = role.Repo(where.Dir)
-	}
-	if err := write(dir, filepath.Join(dir, file), copied); err != nil {
-		return nil, err
-	}
-	if byDir := byDirOf(dir, where, dst); byDir != "" {
-		os.Remove(byDir)
-	}
-	return copied, nil
+	var copied *Checklist
+	err = withLock(dir, func() error {
+		items := make([]Item, len(src.Items))
+		copy(items, src.Items)
+		p := &Checklist{
+			ConfigDir: where.ConfigDir,
+			Dir:       where.Dir,
+			Name:      dst.Name,
+			SessionID: dst.SessionID,
+			PID:       dst.PID,
+			At:        src.At,
+			Edited:    src.Edited,
+			Note:      src.Note,
+			Items:     items,
+		}
+		if !dst.Codex {
+			p.Repo = role.Repo(where.Dir)
+		}
+		if err := write(dir, filepath.Join(dir, file), p); err != nil {
+			return err
+		}
+		if byDir := byDirOf(dir, where, dst); byDir != "" {
+			os.Remove(byDir)
+		}
+		copied = p
+		return nil
+	})
+	return copied, err
 }
 
 // FileFor returns the filename a binding stores its checklist under, or empty
@@ -434,26 +765,30 @@ func Remove(dir string, b mcp.Binding) error {
 		if file == "" {
 			return nil
 		}
-		if err := os.Remove(filepath.Join(dir, file)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("the checklist was not removed: %w", err)
+		return withLock(dir, func() error {
+			if err := os.Remove(filepath.Join(dir, file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("the checklist was not removed: %w", err)
+			}
+			return nil
+		})
+	}
+	return withLock(dir, func() error {
+		for _, k := range Keys(where, b.Name) {
+			path := filepath.Join(dir, k.File)
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			var p Checklist
+			if json.Unmarshal(raw, &p) != nil || p.ConfigDir != where.ConfigDir || p.Name != b.Name || !k.holds(&p) {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("the checklist was not removed: %w", err)
+			}
 		}
 		return nil
-	}
-	for _, k := range Keys(where, b.Name) {
-		path := filepath.Join(dir, k.File)
-		raw, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var p Checklist
-		if json.Unmarshal(raw, &p) != nil || p.ConfigDir != where.ConfigDir || p.Name != b.Name || !k.holds(&p) {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("the checklist was not removed: %w", err)
-		}
-	}
-	return nil
+	})
 }
 
 // find returns the checklist of a session, the key it was found under and its
@@ -503,27 +838,20 @@ func MoveThread(dir, from, to string) error {
 	if fromFile == "" || toFile == "" {
 		return nil
 	}
-	p := ReadThread(dir, from)
-	if p == nil {
+	return withLock(dir, func() error {
+		p := ReadThread(dir, from)
+		if p == nil {
+			return nil
+		}
+		p.SessionID = to
+		if err := write(dir, filepath.Join(dir, toFile), p); err != nil {
+			return err
+		}
+		if err := os.Remove(filepath.Join(dir, fromFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("the checklist under the old thread was not removed: %w", err)
+		}
 		return nil
-	}
-	p.SessionID = to
-	if err := write(dir, filepath.Join(dir, toFile), p); err != nil {
-		return err
-	}
-	if err := os.Remove(filepath.Join(dir, fromFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("the checklist under the old thread was not removed: %w", err)
-	}
-	return nil
-}
-
-// readBound returns the checklist of the session bound as it lies, taking
-// over nothing.
-func readBound(dir string, where mcp.Place, b mcp.Binding) *Checklist {
-	if b.Codex {
-		return ReadThread(dir, b.SessionID)
-	}
-	return Read(dir, where, b.Name)
+	})
 }
 
 // Adopt returns the checklist of the session bound, taking over first what a
@@ -552,6 +880,21 @@ func readBound(dir string, where mcp.Place, b mcp.Binding) *Checklist {
 // checklist under another key. What is taken over is written as the session's
 // and the files it came from go; a file nobody took over goes with the sweep.
 func Adopt(dir string, b mcp.Binding) *Checklist {
+	if _, ok := b.Place.Clean(); !ok {
+		return nil
+	}
+	if b.Codex {
+		return ReadThread(dir, b.SessionID)
+	}
+	var out *Checklist
+	_ = withLock(dir, func() error {
+		out = adoptUnlocked(dir, b)
+		return nil
+	})
+	return out
+}
+
+func adoptUnlocked(dir string, b mcp.Binding) *Checklist {
 	where, ok := b.Place.Clean()
 	if !ok {
 		return nil

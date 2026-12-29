@@ -234,9 +234,10 @@ func TestSessionActionsDeclareWhatToWaitFor(t *testing.T) {
 		"session.unqueue": "",
 		// A command runs beside the conversation: the session stays where it
 		// stood, and the card of the command follows it in the feed.
-		"session.shell":   "",
-		"session.file":    "",
-		"session.command": "",
+		"session.shell":     "",
+		"session.file":      "",
+		"session.command":   "",
+		"session.checklist": "",
 		// A setting changes the session in place: nothing leaves the list or joins it.
 		"session.set": "",
 		// An MCP server changes inside the session: the list of sessions stays.

@@ -641,6 +641,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
         snap = self.cache.of(path)
         ck = snap["checklist"]
         self.assertEqual(ck["at"], "2026-12-08T10:00:05Z")
+        self.assertTrue(ck.get("native"))
         self.assertEqual(ck["items"], [
             {"text": "Read code", "status": "done", "since": "2026-12-08T10:00:05Z"},
             {"text": "Skip legacy", "status": "dropped"},
@@ -731,6 +732,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
             closed = server.answer({"session": PARENT_ID, "state": True})
             self.assertTrue(closed["ok"], closed)
             self.assertEqual(closed["state"]["checklist"]["items"][0]["text"], "Native step")
+            self.assertTrue(closed["state"]["checklist"].get("native"))
 
             data = {
                 "sessionId": PARENT_ID, "name": "gem-dev", "agent": "agy",
@@ -752,6 +754,7 @@ class AgyNativeSubagentsTest(unittest.TestCase):
                 got = server.answer({"session": PARENT_ID, "state": True})
                 self.assertEqual(got["state"]["checklist"]["items"][0]["text"], "Newer panel step")
             self.assertEqual(ctx.agy_row(data)["checklist"]["items"][0]["text"], "Newer panel step")
+            self.assertNotIn("native", ctx.agy_row(data)["checklist"])
 
 
 class OpenedChildrenTest(unittest.TestCase):

@@ -1,0 +1,447 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0} .shell{height:100%;--nav-clear:0px;--body-gap:.6rem} .body{position:relative;height:100%;display:flex;flex-direction:column;padding:0 .7rem;box-sizing:border-box}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="shell"><div class="body" id="root"></div></div>
+<script type="module">
+import { h, render } from "preact";
+import { html } from "/src/html.js";
+import { Chat } from "/src/screens/chat.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { setNodes, setNodeStates } from "/src/nodes.js";
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const until = async (ok, ms = 5000, tag = "") => {
+    const end = performance.now() + ms;
+    while (!ok() && performance.now() < end) await sleep(10);
+    if (!ok()) throw new Error(`timed out${tag ? ` [${tag}]` : ""}: ${ok}`);
+};
+const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+const wide = window.innerWidth >= 1100;
+const now = Date.now();
+const agoISO = (min) => new Date(now - min * 60000).toISOString();
+const fullExec = { available: true, kinds: ["session.send", "session.role", "session.checklist", "session.rename"] };
+const noChecklistExec = { available: true, kinds: ["session.send", "session.role"] };
+
+const roleLong = "Leads the incremental stock sync migration across regions. Coordinates schema changes, verifies reconciliation diffs under 0.5%, writes rollout plans, and keeps sibling services updated by panel letters before touching production tables or scheduled jobs.";
+const baseItems = [
+    { text: "Baseline metrics", status: "done", since: agoISO(120) },
+    { text: "Old idea", status: "dropped" },
+    { text: "Write loader", status: "done", since: agoISO(90) },
+    { text: "Backfill trials", status: "done", since: agoISO(60) },
+    { text: "Verify #2481 diffs", status: "active", since: agoISO(30) },
+    { text: "Review plan", status: "pending" },
+    { text: "Roll out", status: "pending" },
+    { text: "Drop old job", status: "pending" },
+];
+const baseChecklist = { items: baseItems, at: agoISO(30), note: "Siberia diff is 1.2%." };
+
+let currentChecklist = baseChecklist;
+let currentTask = { projectId: 21, number: 2481, title: "Incremental stock sync", status: "open", via: "step", at: agoISO(30) };
+let actionReply = () => json({ ok: true });
+const sentActions = [];
+const taskFetches = [];
+let streamHandler = null;
+
+window.fetch = async (input, init) => {
+    const u = new URL(String(input), location.href);
+    const p = u.pathname;
+    if (p === "/api/chat") {
+        return json({ items: [{ role: "ai", text: "Working on #2481.", pos: 1, at: agoISO(5) }], first: 1, last: 1, total: 1, moreBefore: false, state: { tasks: [], agents: [], workflows: [], checklist: currentChecklist } });
+    }
+    if (p === "/api/session/task") {
+        taskFetches.push(u.searchParams.get("name") || "");
+        return json({ task: currentTask });
+    }
+    if (p === "/api/projects/21/tasks/2481") {
+        return json({
+            task: { projectId: 21, project: "stock", number: 2481, title: "Incremental stock sync", status: "open", priority: "HIGH", markdown: "Details", people: [], externalRefs: [], lastEventAt: agoISO(10), lastActorName: "lead" },
+            events: [], handoffs: [],
+        });
+    }
+    if (p === "/api/actions") {
+        const body = JSON.parse(init.body);
+        sentActions.push(body);
+        return actionReply(body);
+    }
+    if (p === "/api/requests") return json({ requests: [] });
+    if (p === "/api/briefs") return json({ briefs: [] });
+    if (p === "/api/secrets") return json({ secrets: [] });
+    if (p === "/api/profiles") return json({ profiles: [] });
+    if (p === "/api/probes") return json({ probes: [] });
+    if (p.startsWith("/api/history")) return json({ rows: [] });
+    if (p.startsWith("/api/term")) return json({ available: false });
+    if (p.startsWith("/api/session/window")) return json({ state: "none", reason: "" });
+    if (p.startsWith("/api/session/switch")) return json({ to: "" });
+    return json({});
+};
+
+window.EventSource = class {
+    constructor() { this.readyState = 1; this.handlers = {}; streamHandler = this; }
+    addEventListener(type, fn) { this.handlers[type] = fn; }
+    emit(type, data) { if (this.handlers[type]) this.handlers[type]({ data: JSON.stringify(data) }); }
+    close() { this.readyState = 2; }
+};
+
+const emitWork = (checklist) => {
+    currentChecklist = checklist;
+    if (streamHandler) {
+        streamHandler.emit("state", { tasks: [], agents: [], workflows: [], checklist });
+    }
+};
+
+const root = document.getElementById("root");
+const openedChats = [];
+const mount = ({ name = "stock-sync", id = "s1", live, archive = null, exec = fullExec, snapshot }) => {
+    render(h(ToastHost, null, h(GateHost, null, html`
+        <${Chat} name=${name} id=${id} live=${live} archive=${archive} exec=${exec} snapshot=${snapshot}
+                 onBack=${() => {}} onUsage=${() => {}} onOpenChat=${(t) => openedChats.push(t)} />
+    `)), root);
+};
+
+const cardEl = () => (wide ? document.querySelector(".dkpop.sespop .sescard") : document.querySelector(".sheet.on .sescard"));
+const closeCard = async () => {
+    if (wide) document.querySelector(".sesmark").click();
+    else document.querySelector('.sheet.on .sheetclose')?.click();
+    await until(() => !cardEl());
+};
+const openCard = async () => {
+    await sleep(40);
+    document.querySelector(".sesmark").click();
+    await until(() => Boolean(cardEl()));
+};
+const tickOf = (needle) => [...cardEl().querySelectorAll("button.sescard-tick")].find((b) => (b.getAttribute("aria-label") || "").includes(needle));
+
+const makeLive = (over = {}) => ({
+    session: "stock-sync", sessionId: "s1", agent: "claude", transport: "stream",
+    model: "claude-opus-5-5", effort: "high", mode: "auto", status: "busy",
+    pct: 44.5, tokens: 445000, limit: 1000000, cap: 80, autoRestart: true,
+    cwd: "/srv/stock", branch: "feature/2481", profile: "Acme", contour: 4,
+    startedAt: agoISO(180), statusUpdatedAt: agoISO(6), role: roleLong,
+    parent: { session: "release-lead" }, res: { mem: 612 * 1024 * 1024 },
+    ...over,
+});
+const makeSnap = (sessions) => ({
+    at: Math.floor(now / 1000),
+    profileMap: [{ id: 4, profile: "Acme", name: "Acme", groups: [] }],
+    sessions,
+});
+
+window.done = (async () => {
+    const out = { wide };
+
+    // 1. Open card, role clamp/toggle, parent/kids nav, TaskSheet, RoleSheet, Started tooltip, no dashes.
+    const parentRow = makeLive({ session: "release-lead", sessionId: "p1", parent: null, role: "" });
+    const kidRow = makeLive({ session: "stock-worker", sessionId: "k1", parent: { session: "stock-sync" }, role: "" });
+    const self = makeLive();
+    mount({ live: self, snapshot: makeSnap([parentRow, self, kidRow]) });
+    await until(() => document.querySelector(".sesmark") && document.querySelector(".phead .pmore, .dkplace"));
+    await sleep(50);
+    await openCard();
+    await until(() => Boolean(cardEl().querySelector(".sescard-task")));
+
+    out.openedDialog = wide ? Boolean(document.querySelector(".dkpop.sespop")) : Boolean(document.querySelector(".sheet.on"));
+    const roleBtn = cardEl().querySelector(".sescard-role");
+    out.roleCollapsed = roleBtn.getAttribute("aria-expanded") === "false";
+    roleBtn.click();
+    await until(() => cardEl().querySelector(".sescard-role.open"));
+    out.roleExpanded = true;
+    out.hasTask = Boolean(cardEl().querySelector(".sescard-task"));
+    out.taskText = text(cardEl().querySelector(".sescard-task"));
+    const tiles = [...cardEl().querySelectorAll(".sescard-tile")];
+    out.tileHasDash = tiles.some((el) => /(^|\s)—(\s|$)/.test(text(el)));
+    out.claudeStartedTip = (tiles.find((el) => text(el).startsWith("Started"))?.getAttribute("title")) || "";
+
+    const fold = cardEl().querySelector(".sescard-fold");
+    out.kidsLabel = text(fold);
+    fold.click();
+    await until(() => cardEl().querySelector(".sescard-kids .sescard-link"));
+    cardEl().querySelector(".sescard-kids .sescard-link").click();
+    await until(() => !cardEl());
+    out.kidNavigated = openedChats.length === 1 && openedChats[0].name === "stock-worker";
+
+    await openCard();
+    cardEl().querySelector(".sescard-under .sescard-link").click();
+    await until(() => !cardEl());
+    out.parentNavigated = openedChats.length === 2 && openedChats[1].name === "release-lead";
+
+    await openCard();
+    await until(() => Boolean(cardEl().querySelector(".sescard-task")));
+    cardEl().querySelector(".sescard-task").click();
+    await until(() => Boolean(document.querySelector(".tqtask")));
+    out.taskSheetOpened = !cardEl() && Boolean(document.querySelector(".tqtask"));
+    document.querySelector('.sheet.on .sheetclose').click();
+    await until(() => !document.querySelector(".tqtask"));
+
+    await openCard();
+    cardEl().querySelector('.sescard-act[aria-label="edit the role"]').click();
+    await until(() => Boolean(document.querySelector(".rolefield")));
+    out.roleSheetOpened = !cardEl() && Boolean(document.querySelector(".rolefield"));
+    document.querySelector('.sheet.on .sheetclose').click();
+    await until(() => !document.querySelector(".rolefield"));
+
+    // 2. Tick batching, cancel-on-3-clicks, flush on close, revert on failure.
+    await openCard();
+    sentActions.length = 0;
+    tickOf("Review plan").click();
+    await sleep(40);
+    tickOf("Review plan").click();
+    await sleep(120);
+    out.beforeDebounce = sentActions.length;
+    await until(() => sentActions.length === 1, 2000);
+    out.batchedTwo = sentActions[0];
+    // Stream catches up to done for Review plan.
+    const afterTwo = baseItems.map((it) => (it.text === "Review plan" ? { ...it, status: "done" } : it));
+    emitWork({ ...baseChecklist, items: afterTwo, at: agoISO(20) });
+    await sleep(40);
+
+    sentActions.length = 0;
+    tickOf("Roll out").click();
+    await sleep(30);
+    tickOf("Roll out").click();
+    await sleep(30);
+    tickOf("Roll out").click();
+    await sleep(1200);
+    out.threeCycleBackToOriginal = sentActions.length;
+
+    cardEl().querySelector(".sescard-past").click();
+    await until(() => Boolean(tickOf("Old idea")));
+    sentActions.length = 0;
+    tickOf("Old idea").click();
+    await sleep(20);
+    tickOf("Old idea").click();
+    await sleep(20);
+    tickOf("Old idea").click();
+    await sleep(20);
+    await closeCard();
+    await until(() => sentActions.length === 1, 1000);
+    out.flushOnClose = sentActions[0];
+
+    // Two marks on different steps in a row before stream catches up: both stay visible.
+    const afterOld = afterTwo.map((it) => (it.text === "Old idea" ? { ...it, status: "done" } : it));
+    emitWork({ ...baseChecklist, items: afterOld, at: agoISO(19) });
+    await openCard();
+    await sleep(30);
+    let releaseSecond;
+    const secondWait = new Promise((res) => { releaseSecond = res; });
+    actionReply = async (body) => {
+        if (body.params.text === "Drop old job") await secondWait;
+        return json({ ok: true });
+    };
+    sentActions.length = 0;
+    tickOf("Roll out").click();
+    await sleep(20);
+    tickOf("Roll out").click();
+    await sleep(20);
+    tickOf("Drop old job").click();
+    await sleep(20);
+    // Stream brings only the first mark while the second POST is still in flight.
+    // Note: marking "Drop old job" active demotes "Roll out" (since only one step can be active),
+    // so test two non-competing statuses: Roll out -> active->done (2 clicks), Drop old job -> active (1 click).
+    const afterRoll = afterOld.map((it) => (it.text === "Roll out" ? { ...it, status: "done" } : it));
+    emitWork({ ...baseChecklist, items: afterRoll, at: agoISO(18) });
+    await sleep(40);
+    out.bothMarksVisibleMidStream = tickOf("Roll out").getAttribute("aria-label").startsWith("done:")
+        && tickOf("Drop old job").getAttribute("aria-label").startsWith("active:");
+    releaseSecond();
+    await until(() => sentActions.length === 1, 1000, "second-mark");
+    await sleep(60);
+    // Also verify second mark is flushed on close before returning.
+    await closeCard();
+    await sleep(40);
+    actionReply = () => json({ ok: true });
+    // Refused mark reverts previous view.
+    await openCard();
+    emitWork({ ...baseChecklist, items: afterOld, at: agoISO(17) });
+    await sleep(30);
+    actionReply = () => json({ error: "the session changed the checklist meanwhile" }, 500);
+    sentActions.length = 0;
+    tickOf("Roll out").click();
+    await sleep(20);
+    await closeCard();
+    await until(() => sentActions.length === 1, 1000, "refused-mark");
+    await sleep(50);
+    await openCard();
+    out.revertedStatus = tickOf("Roll out").getAttribute("aria-label");
+    actionReply = () => json({ ok: true });
+
+    // Edit immediately after mark (before 1s debounce & before stream):
+    // mark flushes immediately, Cancel keeps marked status visible.
+    sentActions.length = 0;
+    tickOf("Roll out").click();
+    await sleep(20);
+    cardEl().querySelector(".sescard-word").click();
+    await until(() => Boolean(cardEl().classList.contains("editing")));
+    await until(() => sentActions.length === 1 && sentActions[0].params.op === "mark", 1000);
+    out.editAfterMarkFlushed = true;
+    cardEl().querySelector(".sescard-listhead .btn:not(.primary)").click();
+    await until(() => !cardEl().classList.contains("editing"));
+    out.cancelAfterMarkKeptStatus = tickOf("Roll out").getAttribute("aria-label").startsWith("active:");
+    const syncedAfterRoll = afterOld.map((it) => (it.text === "Roll out" ? { ...it, status: "active" } : it.text === "Verify #2481 diffs" ? { ...it, status: "pending" } : it));
+    emitWork({ ...baseChecklist, items: syncedAfterRoll, at: agoISO(16) });
+    await sleep(30);
+
+    // 3. Inline Add a step (IME, Esc, stream resilience, Enter) and immediate Edit after Add.
+    sentActions.length = 0;
+    cardEl().querySelector(".sescard-add").click();
+    await until(() => Boolean(cardEl().querySelector(".sescard-addbox textarea")));
+    const addTA = () => cardEl().querySelector(".sescard-addbox textarea");
+    addTA().value = "IME draft";
+    addTA().dispatchEvent(new Event("input", { bubbles: true }));
+    addTA().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+    await sleep(50);
+    out.imeIgnored = sentActions.length === 0;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => !cardEl().querySelector(".sescard-addbox"));
+    out.escClosedOnlyAdd = Boolean(cardEl()) && !cardEl().querySelector(".sescard-addbox");
+
+    cardEl().querySelector(".sescard-add").click();
+    await until(() => Boolean(addTA()));
+    addTA().value = "New live step";
+    addTA().dispatchEvent(new Event("input", { bubbles: true }));
+    emitWork({ ...currentChecklist, at: agoISO(15) });
+    await sleep(40);
+    out.addSurvivedStream = Boolean(addTA()) && addTA().value === "New live step";
+    addTA().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => sentActions.length === 1, 1000);
+    out.addedAction = sentActions[0];
+    // New step visible immediately before stream arrives; Edit opens with it and has NO clash.
+    await sleep(30);
+    out.addedVisibleImmediately = cardEl().textContent.includes("New live step");
+    cardEl().querySelector(".sescard-word").click();
+    await until(() => Boolean(cardEl().classList.contains("editing")));
+    out.editAfterAddHasStep = cardEl().textContent.includes("New live step");
+    out.editAfterAddNoClash = !cardEl().querySelector(".sescard-clash");
+    // Agent reads list (clears edited with identical items) -> still NO clash, Save succeeds!
+    emitWork({ ...currentChecklist, items: [...syncedAfterRoll, { text: "New live step", status: "pending" }], edited: "", at: agoISO(14) });
+    await sleep(40);
+    out.readWhileEditNoClash = !cardEl().querySelector(".sescard-clash");
+    // Inline Esc inside Edit's AddField closes only the field.
+    cardEl().querySelector(".sescard-add").click();
+    await until(() => Boolean(cardEl().querySelector(".sescard-addbox textarea")));
+    await sleep(30);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until(() => !cardEl().querySelector(".sescard-addbox"));
+    out.escClosedEditAddOnly = Boolean(cardEl().classList.contains("editing"));
+
+    // 4. Edit mode: drag stopPropagation, inline counter, draft tick no POST, cross/trash, draft persists, Save does NOT flash old list, clash Save mine.
+    let parentSawPointerDown = false;
+    const hostEl = cardEl().closest(".sheet, .dkpop");
+    const watchPD = () => { parentSawPointerDown = true; };
+    hostEl.addEventListener("pointerdown", watchPD);
+    cardEl().querySelector(".pzhandle").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, clientY: 100, pointerId: 1 }));
+    hostEl.removeEventListener("pointerdown", watchPD);
+    out.dragStoppedPropagation = !parentSawPointerDown;
+
+    cardEl().querySelector(".sescard-step button.cktext").click();
+    await until(() => Boolean(cardEl().querySelector(".sescard-step textarea")));
+    out.editCounter = text(cardEl().querySelector(".sescard-fieldfoot span"));
+    const ta = cardEl().querySelector(".sescard-step textarea");
+    ta.value = "Edited baseline";
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(20);
+    ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => !cardEl().querySelector(".sescard-step textarea"));
+
+    sentActions.length = 0;
+    cardEl().querySelector(".sescard-step .sescard-tick").click();
+    const countBefore = cardEl().querySelectorAll(".sescard-step").length;
+    cardEl().querySelector('.sescard-step .sescard-act[aria-label="drop the step"]').click();
+    await sleep(30);
+    cardEl().querySelector('.sescard-step .sescard-act[aria-label="remove from the list"]').click();
+    await sleep(30);
+    out.draftNoAction = sentActions.length === 0;
+    out.removedDropped = cardEl().querySelectorAll(".sescard-step").length === countBefore - 1;
+
+    const firstBtn = cardEl().querySelector(".sescard-step button.cktext");
+    firstBtn.click();
+    await until(() => Boolean(cardEl().querySelector(".sescard-step textarea")));
+    const ta2 = cardEl().querySelector(".sescard-step textarea");
+    ta2.value = "Edited survivor";
+    ta2.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(20);
+    ta2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await until(() => !cardEl().querySelector(".sescard-step textarea"));
+
+    await closeCard();
+    await openCard();
+    out.draftSurvivedClose = cardEl().classList.contains("editing") && cardEl().textContent.includes("Edited survivor");
+
+    // Save from clean base does NOT flash old list before stream arrives.
+    sentActions.length = 0;
+    cardEl().querySelector(".sescard-listhead .btn.primary").click();
+    await until(() => !cardEl().classList.contains("editing"));
+    out.saveNoFlash = cardEl().textContent.includes("Edited survivor") && !cardEl().textContent.includes("Old idea");
+    out.saveFromList = sentActions.length > 0 && Array.isArray(sentActions[0].params.from);
+
+    // Clash test: open Edit, stream sends a different list, Save mine uses new server list as from.
+    emitWork({ items: [{ text: "Alpha", status: "active" }], at: agoISO(10) });
+    await sleep(40);
+    cardEl().querySelector(".sescard-word").click();
+    await until(() => Boolean(cardEl().classList.contains("editing")));
+    const agentList = [{ text: "Agent replaced", status: "active" }];
+    emitWork({ items: agentList, at: agoISO(9) });
+    await until(() => Boolean(cardEl().querySelector(".sescard-clash")));
+    out.clashText = text(cardEl().querySelector(".sescard-clash span"));
+    sentActions.length = 0;
+    cardEl().querySelector(".sescard-clash .btn.primary").click();
+    await until(() => sentActions.length === 1, 1000);
+    out.saveMine = sentActions[0];
+    out.saveMineUsedNewFrom = JSON.stringify(sentActions[0].params.from) === JSON.stringify(agentList);
+
+    // 5. edited notice & closed parent.
+    emitWork({ ...baseChecklist, edited: new Date(now + 90000).toISOString() });
+    await until(() => Boolean(cardEl()?.querySelector(".sescard-told")));
+    out.toldText = text(cardEl().querySelector(".sescard-told"));
+    mount({ live: self, snapshot: makeSnap([self]) });
+    await until(() => Boolean(cardEl()?.querySelector(".sescard-closed")));
+    out.closedParent = !cardEl().querySelector(".sescard-under .sescard-link") && text(cardEl().querySelector(".sescard-closed")) === "closed";
+
+    // 6. Native Gemini list: read-only notice, no Edit/ticks/Add.
+    emitWork({ ...baseChecklist, native: true });
+    mount({ name: "gem-sync", id: "g1", live: makeLive({ session: "gem-sync", sessionId: "g1", agent: "agy" }), snapshot: makeSnap([makeLive({ session: "gem-sync", sessionId: "g1", agent: "agy" })]) });
+    await until(() => Boolean(document.querySelector(".sesmark")));
+    await openCard();
+    await until(() => text(cardEl()?.querySelector(".sescard-why")).includes("Gemini"));
+    out.nativeNotice = text(cardEl().querySelector(".sescard-why"));
+    out.nativeReadOnly = !cardEl().querySelector(".sescard-word") && !cardEl().querySelector(".sescard-add") && !cardEl().querySelector("button.sescard-tick");
+    out.agyStartedTip = ([...cardEl().querySelectorAll(".sescard-tile")].find((el) => text(el).startsWith("Started"))?.getAttribute("title")) || "";
+
+    // 7. Remote session: read-only notice, NO "You changed it…" even with edited, zero /api/session/task fetches.
+    emitWork({ ...baseChecklist, edited: new Date(now + 90000).toISOString() });
+    setNodes([{ id: 2, name: "Selene", capabilities: { actions: ["session.send"], routes: ["GET /peer/v1/chat"] } }]);
+    setNodeStates(new Map([[2, { online: true }]]));
+    taskFetches.length = 0;
+    const remoteLive = makeLive({ session: "2~stock-sync", sessionId: "r1" });
+    mount({ name: "2~stock-sync", id: "r1", live: remoteLive, snapshot: makeSnap([remoteLive]) });
+    await until(() => Boolean(document.querySelector(".sesmark")));
+    await openCard();
+    await sleep(60);
+    out.remoteNotice = text(cardEl().querySelector(".sescard-why"));
+    out.remoteNoTold = !cardEl().querySelector(".sescard-told");
+    out.remoteReadOnly = !cardEl().querySelector(".sescard-word") && !cardEl().querySelector(".sescard-add") && !cardEl().querySelector("button.sescard-tick");
+    out.remoteTaskFetches = taskFetches.length;
+
+    // 8. Host without session.checklist: read-only, NO footer line.
+    emitWork(baseChecklist);
+    mount({ name: "stock-sync", id: "s2", live: makeLive({ sessionId: "s2" }), exec: noChecklistExec, snapshot: makeSnap([makeLive({ sessionId: "s2" })]) });
+    await openCard();
+    out.oldHostNoNotice = !cardEl().querySelector(".sescard-why") && !cardEl().querySelector(".sescard-word") && !cardEl().querySelector(".sescard-add");
+
+    // 9. Bare session.
+    emitWork(null);
+    currentTask = null;
+    const bareLive = makeLive({ session: "bare", sessionId: "b1", role: "", parent: null, branch: "", res: null });
+    mount({ name: "bare", id: "b1", live: bareLive, snapshot: makeSnap([bareLive]) });
+    await openCard();
+    await sleep(40);
+    out.bareText = text(cardEl());
+    out.bareHasDash = [...cardEl().querySelectorAll(".sescard-tile")].some((el) => /(^|\s)—(\s|$)/.test(text(el)));
+
+    return out;
+})();
+</script>

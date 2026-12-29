@@ -206,6 +206,8 @@ const (
 	PluginAction Kind = "plugin.action"
 	// SessionPin keeps or clears the place of a session group in its contour.
 	SessionPin Kind = "session.pin"
+	// SessionChecklist lets the person mark, add or replace steps of a session checklist.
+	SessionChecklist Kind = "session.checklist"
 )
 
 // Agent updates have fixed programs and sources: the request carries neither.
@@ -227,7 +229,7 @@ var Kinds = []Kind{
 	ContainerStart, ContainerStop, ContainerRestart, StackUp, StackDown, CodexUpdate, ClaudeUpdate,
 	SessionOpen, SessionResume, SessionBGAttach, SessionBGStop, SessionBGAdopt, SessionClose, SessionFreeze, SessionThaw, SessionRestart, SessionReset, SessionConvert, SessionMove, SessionKill, SessionSend, SessionLetter,
 	SessionAnswer, SessionDismiss, SessionStop, SessionBackground, SessionEscape, SessionFile, SessionCommand, SessionShell,
-	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
+	SessionPermit, SessionSwitch, SessionUnqueue, SessionSet, SessionMcp, SessionRename, SessionRemote, SessionRole, SessionChecklist, SessionParent, SessionDetach, TaskStop, AgentStop, ObserverStop, AlarmCancel, WindowOpen,
 	WindowClose, ProjectCreate, ProjectMove, AccountMake, AccountDrop, AccountGuard, AccountLogin, AccountToken, AccountUntoken, TermStart, TermPeek, TermClose, TermRename, TermConsole, TmuxClose, SecretPut, SecretDrop, PluginAction, SessionIntent, SessionPin, TaskSummary,
 }
 

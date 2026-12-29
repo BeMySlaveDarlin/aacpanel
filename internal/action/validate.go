@@ -530,6 +530,16 @@ func (r Request) Validate() error {
 	} else if r.Role != nil {
 		return badRequest("action %s sets no role", r.Kind)
 	}
+	if r.Kind == SessionChecklist {
+		if r.ChecklistEdit == nil {
+			return badRequest("action %s without the checklist change", r.Kind)
+		}
+		if err := r.ChecklistEdit.Validate(); err != nil {
+			return badRequest("%s", err)
+		}
+	} else if r.ChecklistEdit != nil {
+		return badRequest("action %s changes no checklist", r.Kind)
+	}
 	if r.Kind == SessionParent || (r.Kind == SessionResume && (r.Agent == ResumeCodex || r.Agent == ResumeAgy) && r.Parent != "") {
 		if r.Parent == "" {
 			return badRequest("action %s without the session to stand %s under", r.Kind, r.Target)

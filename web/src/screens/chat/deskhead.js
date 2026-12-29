@@ -8,10 +8,12 @@
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
 import { ContextBar } from "../../ui/bar.js";
+import { Popover } from "../../ui/popover.js";
 import { fill, share } from "../../format.js";
 import { useAsOf } from "../../ui/asof.js";
 import { modelTitle, shortPath, stateOf, whereOf } from "./head.js";
 import { HeadName } from "./headname.js";
+import { SessionMark } from "./sessiondetails.js";
 import { AGY_NOTE, CODEX_NOTE, agentKey, agentName, isAgy, isCodex } from "../../agent.js";
 import { isRemote, nodeOf } from "../../nodes.js";
 import { outsideNote } from "../sessions/kin.js";
@@ -19,16 +21,26 @@ import { outsideNote } from "../sessions/kin.js";
 // DeskHead renders the conversation header on the wide screen; the tools come
 // ready from the conversation. A thread of codex in the archive says what it
 // spent (spent) where a conversation says how full its context grew (pct).
-export function DeskHead({ name, live, archive, pct, spent, move, tools, exec, taken, limits, yours = false }) {
+export function DeskHead({
+    name, live, archive, pct, spent, move, tools, exec, taken, limits, yours = false,
+    cardOpen = false, onCard = null, onCardClose = null, cardBody = null, cardButtonRef = null,
+}) {
     const state = stateOf(live, useAsOf(), move, limits);
     const cwd = ((live || archive || {}).cwd) || "";
     const where = whereOf(live, cwd);
     return html`
         <div class="dkhead">
             <div class="dkheadtop">
+                <span class="sesmark-anchor">
+                    <${SessionMark} tone=${state.tone} word=${state.word} say=${state.say}
+                                    open=${cardOpen} onOpen=${onCard} buttonRef=${cardButtonRef} />
+                    ${cardBody && html`
+                        <${Popover} open=${cardOpen} onClose=${onCardClose} label="session details" className="dkpop sespop">
+                            ${cardBody}
+                        <//>`}
+                </span>
                 <div class="dkwho">
                     <div class="dkwhoname">
-                        <span class=${`dkdot ${state.tone ? `dk${state.tone}` : ""}`.trim()} title=${state.say}></span>
                         <span class="dkheadname dkchatname"><${HeadName} key=${name} name=${name} live=${live} exec=${exec} taken=${taken} /></span>
                     </div>
                     <div class="dkwhosub">

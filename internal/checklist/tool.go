@@ -27,7 +27,9 @@ const Description = "Keeps this session's work visible in the panel on the perso
 	"each. Every step has text and status: pending, active (one at a time), done, or dropped (kept for the record). " +
 	"An empty items list clears it. note is optional, at most 300 characters, for what the work waits on. " +
 	"Read an existing checklist before replacing it; send one before work with several steps, update it as " +
-	"steps start, finish or change, and reconcile it before reporting. Continue work after the call; it asks " +
+	"steps start, finish or change, and reconcile it before reporting. The person can also edit the checklist " +
+	"from the panel: if a call returns that they changed it, keep their changes, apply yours and send the list " +
+	"again. Continue work after the call; it asks " +
 	"nothing of the person. A question or a one-step task needs none. A checklist records work, not a request " +
 	"for an answer: use the client's question tool for that. It outlives this session's restart; other sessions " +
 	"keep their own. Only the main conversation calls it, never its subagents."
@@ -160,12 +162,28 @@ func call(dir string, now func() time.Time, bind mcp.Bind, raw json.RawMessage) 
 	}
 	// A checklist left for the session in a file keyed otherwise is taken over
 	// before anything else: a step sent again keeps the time it had there.
-	current := Adopt(dir, b)
 	if args.Items == nil {
+		current, edited, err := ReadAndClearEdited(dir, b)
+		if err != nil {
+			return "The checklist was not read: " + err.Error(), true
+		}
+		if edited {
+			if current == nil || len(current.Items) == 0 {
+				return "The person cleared the checklist since you last read it.", false
+			}
+			return "The person changed the checklist since you last read it.\n" + listing(current), false
+		}
 		return listing(current), false
 	}
 	kept, err := Keep(dir, b, args.Items, args.Note, now())
 	if err != nil {
+		var editedErr EditedError
+		if errors.As(err, &editedErr) {
+			if editedErr.Current == nil || len(editedErr.Current.Items) == 0 {
+				return "The checklist was not kept: the person cleared it since your last update. Send again only what is still to do.", true
+			}
+			return "The checklist was not kept: the person changed it since your last update. Keep their changes, apply yours and send the list again.\n" + listing(editedErr.Current), true
+		}
 		var refused Refusal
 		if errors.As(err, &refused) {
 			return "The checklist was not kept: " + refused.Why + ".", true

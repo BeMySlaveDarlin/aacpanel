@@ -47,8 +47,8 @@ func TestThePhoneHeaderKeepsTheToolsBehindOneButton(t *testing.T) {
 	if !got.More || !got.Close || got.Back {
 		t.Fatalf("the header has no close button, still shows a back chevron, or misses the tools button: %+v", got)
 	}
-	if got.OldTools != 0 || got.Buttons != 3 {
-		t.Errorf("the header carries %d old tools among %d buttons — expected Files, More and Close",
+	if got.OldTools != 0 || got.Buttons != 4 {
+		t.Errorf("the header carries %d old tools among %d buttons — expected SessionMark, Files, More and Close",
 			got.OldTools, got.Buttons)
 	}
 	if got.Running != 0 {
@@ -65,7 +65,7 @@ func TestThePhoneHeaderKeepsTheToolsBehindOneButton(t *testing.T) {
 		t.Errorf("a session seen without a link reads %q with its dot %q and context %q — meant 12.4%% · as of 22:41, hollow",
 			off.Word, off.Dot, off.Pct)
 	}
-	if off := got.Offline; off.Desk != "as of 22:41" || !strings.Contains(off.DeskDot, "dkoff") {
+	if off := got.Offline; off.Desk != "as of 22:41" || off.DeskDot != "off" {
 		t.Errorf("the wide header without a link reads %q with its dot %q", off.Desk, off.DeskDot)
 	}
 	// The dialog keeps its waiting tone while the head names the person's move.

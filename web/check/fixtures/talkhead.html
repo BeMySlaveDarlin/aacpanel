@@ -64,14 +64,14 @@ window.done = (async () => {
     await until(() => /as of/.test((document.querySelector(".talkword") || {}).textContent || ""));
     const offline = {
         word: (document.querySelector(".talkword") || {}).textContent || "",
-        dot: (document.querySelector(".talkdot") || { dataset: {} }).dataset.tone || "",
+        dot: (document.querySelector(".sesmark") || { dataset: {} }).dataset.tone || "",
         pct: (document.querySelector(".chatpct") || {}).textContent || "",
     };
     // The wide screen's header dates it the same way.
     render(h(AsOf.Provider, { value: "22:41" }, html`<${DeskHead} name=${name} live=${{ ...live, status: "busy", ask: null }} pct=${12.4} tools=${null} />`),
         document.getElementById("desk"));
     offline.desk = (document.querySelector("#desk .dkword") || {}).textContent || "";
-    offline.deskDot = (document.querySelector("#desk .dkdot") || { className: "" }).className;
+    offline.deskDot = (document.querySelector("#desk .sesmark") || { dataset: {} }).dataset.tone || "";
     render(null, document.getElementById("desk"));
     show(live);
     await quiet();
@@ -84,7 +84,7 @@ window.done = (async () => {
         files: Boolean(head.querySelector(".cdfilesbutton")),
         oldTools: head.querySelectorAll(".viewsw, .viewbtn, .winbtn, .rcbtn").length,
         running: head.querySelectorAll(".marq").length,
-        dot: (head.querySelector(".talkdot") || { dataset: {} }).dataset.tone || "",
+        dot: (head.querySelector(".sesmark") || { dataset: {} }).dataset.tone || "",
         busyWord: busy.word,
         offline,
         word: (head.querySelector(".talkword") || {}).textContent || "",

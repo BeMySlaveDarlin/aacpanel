@@ -544,3 +544,37 @@ func TestCodexRoleStampFindsTheThreadAndKeepsItsToldMark(t *testing.T) {
 		}
 	}
 }
+
+func TestChecklistEditedStampLine(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("AACP_STATE_DIR", state)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Unix(1700000000, 0)
+	const want = "Checklist: the person changed it; read it with the checklist tool before going on"
+
+	for _, tc := range []struct {
+		name   string
+		row    map[string]any
+		agent  string
+		want   bool
+		envKey string
+	}{
+		{"claude edited", map[string]any{"sessionId": "c1", "checklist": map[string]any{"at": "2026-12-29T10:00:00Z", "edited": "2026-12-29T10:01:00Z"}}, "", true, ""},
+		{"claude cleared", map[string]any{"sessionId": "c1", "checklist": map[string]any{"at": "2026-12-29T10:00:00Z"}}, "", false, ""},
+		{"claude subagent", map[string]any{"sessionId": "c1", "checklist": map[string]any{"at": "2026-12-29T10:00:00Z", "edited": "2026-12-29T10:01:00Z"}}, "sub1", false, ""},
+		{"codex edited", map[string]any{"agent": "codex", "sessionId": "c1", "codexHome": "/srv/codex", "checklist": map[string]any{"edited": "2026-12-29T10:01:00Z"}}, "", true, ""},
+		{"agy edited", map[string]any{"agent": "agy", "sessionId": "c1", "checklist": map[string]any{"edited": "2026-12-29T10:01:00Z"}}, "", true, AgyEnv},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.envKey != "" {
+				t.Setenv(tc.envKey, "1")
+			}
+			writeJSON(t, filepath.Join(state, "state.json"), map[string]any{"at": now.Unix(), "sessions": []any{tc.row}})
+			payload, _ := json.Marshal(map[string]any{"session_id": "c1", "agent_id": tc.agent})
+			got := strings.Contains(stampPrompt("UserPromptSubmit", payload, now).Context, want)
+			if got != tc.want {
+				t.Fatalf("checklist line present=%v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -316,6 +316,8 @@ func (e *Executor) Execute(ctx context.Context, req action.Request) (string, err
 		return e.sessionPin(req.Target, *req.Pin)
 	case action.SessionRole:
 		return e.sessionRole(req.Target, *req.Role)
+	case action.SessionChecklist:
+		return e.sessionChecklist(req.Target, req.ChecklistEdit)
 	case action.SessionRemote:
 		return e.sessionRemote(ctx, req.Target, *req.Remote)
 	case action.SessionParent:

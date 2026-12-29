@@ -180,6 +180,8 @@ func (e *Executor) agyAction(ctx context.Context, sum agy.Summary, req action.Re
 		return e.agyRename(ctx, sum, req.Rename)
 	case action.SessionRole:
 		return keepRole(agyPlace(sum), sum.Name, *req.Role)
+	case action.SessionChecklist:
+		return editChecklist(mcp.Binding{Place: agyPlace(sum), Name: sum.Name, SessionID: sum.SessionID}, sum.Name, req.ChecklistEdit)
 	case action.SessionIntent:
 		return keepIntent(agyPlace(sum), sum.Name, req.Intents)
 	case action.SessionPin:

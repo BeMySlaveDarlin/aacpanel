@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"aacpanel/internal/action"
+	"aacpanel/internal/checklist"
 )
 
 const (
@@ -261,4 +263,28 @@ func workFromParams(params map[string]any) (*action.Work, error) {
 	}
 	line, _ := params["line"].(string)
 	return &action.Work{ID: id, Line: line}, nil
+}
+
+func checklistEditFromParams(params map[string]any) (*checklist.Change, map[string]any, error) {
+	if params == nil {
+		return nil, nil, fmt.Errorf("the checklist change did not arrive")
+	}
+	raw, err := json.Marshal(params)
+	if err != nil {
+		return nil, nil, fmt.Errorf("the checklist change could not be read")
+	}
+	var edit checklist.Change
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&edit); err != nil {
+		return nil, nil, fmt.Errorf("the checklist change is invalid: %w", err)
+	}
+	logged := map[string]any{"op": edit.Op}
+	switch edit.Op {
+	case checklist.OpMark:
+		logged["was"], logged["status"] = edit.Was, edit.Status
+	case checklist.OpKeep:
+		logged["count"] = len(edit.Items)
+	}
+	return &edit, logged, nil
 }

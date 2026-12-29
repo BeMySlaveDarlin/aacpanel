@@ -16,6 +16,8 @@ import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { Sheet } from "../../ui/sheet.js";
 import { ParentSheet } from "./parent.js";
+import { TaskSheet } from "../tasks/detail.js";
+import { SessionCard, SessionMark, useSessionCard } from "./sessiondetails.js";
 import { useToast } from "../../ui/toasts.js";
 import * as codecopy from "./copy.js";
 import { ContextBar } from "../../ui/bar.js";
@@ -239,6 +241,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // The session panel of the wide screen: a view that is reached only by a
     // move opens it on the move.
     const [panel, setPanel] = useState(false);
+    const [cardOpen, setCardOpen] = useState(false);
+    const [taskSheet, setTaskSheet] = useState(null);
+    const cardBtn = useRef(null);
 
     // Everything a conversation made is filtered by the directory it worked in.
     // A session that has ended leaves its pages and its briefs to the next one
@@ -345,6 +350,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         setCalls(null);
         setLook(null);
         setPanel(false);
+        setCardOpen(false);
+        setTaskSheet(null);
         setInsert(null);
         setSelected("");
     }, [name, id]);
@@ -496,6 +503,33 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     // The checklist of the work: on a phone a line over the composer, at a
     // desk a block at the top of the timeline column, where the room is.
     const checklist = (state.work && state.work.checklist) || null;
+    const isCardOpen = wide ? cardOpen : Boolean(look && look.kind === "card");
+    const card = useSessionCard({ name, id, live, checklist, open: isCardOpen, exec });
+    const closeCard = useCallback((reason) => {
+        if (wide) {
+            setCardOpen(false);
+            if (reason === "escape") cardBtn.current?.focus({ preventScroll: true });
+        } else {
+            setLook((was) => (was && was.kind === "card" ? null : was));
+        }
+    }, [wide]);
+    const openCardRole = useCallback(() => {
+        closeCard();
+        setLook({ kind: "role" });
+    }, [closeCard]);
+    const openCardSession = useCallback((target) => {
+        closeCard();
+        if (onOpenChat && target && target.session) {
+            onOpenChat({ name: target.session, id: target.sessionId || null, live: true });
+        }
+    }, [closeCard, onOpenChat]);
+    const openCardTask = useCallback((task) => {
+        closeCard();
+        setTaskSheet(task);
+    }, [closeCard]);
+    const cardBody = html`<${SessionCard} name=${name} live=${live} archive=${archive} snapshot=${snapshot} exec=${exec}
+        checklist=${checklist} card=${card} phone=${!wide}
+        onEditRole=${openCardRole} onOpenSession=${openCardSession} onOpenTask=${openCardTask} />`;
 
     const own = look ? parts.look(look, ctx) : null;
     // A message written while the session is busy would wait in its queue, and
@@ -785,7 +819,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         <${PlaceContext.Provider} value=${placeActions}>
         ${wide
             ? html`<${DeskHead} limits=${snapshot && snapshot.limits} name=${shownName(live, name)} live=${standing} archive=${archive} pct=${pct} spent=${spent}
-                                move=${move} yours=${yourMoves} tools=${deskTools} exec=${exec} taken=${takenNames(snapshot, name)} />`
+                                move=${move} yours=${yourMoves} tools=${deskTools} exec=${exec} taken=${takenNames(snapshot, name)}
+                                cardOpen=${cardOpen} onCard=${() => setCardOpen((v) => !v)} onCardClose=${closeCard}
+                                cardBody=${cardBody} cardButtonRef=${cardBtn} />`
             : html`
         <${BackHead} kind="talk" onBack=${onBack} label="to sessions"
                      foot=${html`
@@ -795,7 +831,9 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                      tools=${html`<${FilesButton} repo=${repo} /><${MoreButton} onOpen=${() => setLook({ kind: "tools" })} />`}>
             <div class="chathead">
                 <h2>
-                    <span class="talkdot" data-tone=${stand.tone} title=${stand.say}></span>
+                    <${SessionMark} tone=${stand.tone} word=${stand.word} say=${stand.say}
+                                    open=${Boolean(look && look.kind === "card")}
+                                    onOpen=${() => setLook({ kind: "card" })} />
                     <${HeadName} key=${name} name=${shownName(live, name)} live=${live} exec=${exec} taken=${takenNames(snapshot, name)} />
                 </h2>
                 <div class="chatsub">
@@ -996,9 +1034,11 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         <${Sheet} open=${Boolean(look) && look.kind !== "file"} onClose=${() => setLook(null)}
                   label=${look ? (own ? own.label : LOOK_NAMES[look.kind]) : ""} inner
                   doc=${Boolean(look) && (look.kind === "brief" || pageLook(look))}
-                  tall=${Boolean(look) && look.kind === "request"}>
+                  tall=${Boolean(look) && (look.kind === "request" || look.kind === "card")}>
             ${look && look.kind !== "file" && (own
                 ? own.node
+                : look.kind === "card"
+                ? cardBody
                 : look.kind === "request"
                 ? html`<${RequestSheet} id=${look.id} initial=${acts[look.id] || null} refresh=${actRefresh}
                     chain=${sheetChainHands} onAnswer=${onRequestAnswer} onRun=${lent.onRun}
@@ -1041,6 +1081,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
 
         ${look && look.kind === "file" && html`<${Look} session=${name} id=${id} look=${look}
             onClose=${() => setLook(null)} onFile=${onFile} />`}
+
+        ${taskSheet && html`<${TaskSheet} task=${taskSheet} onClose=${() => setTaskSheet(null)} />`}
 
         ${parts.aside(ctx)}
 

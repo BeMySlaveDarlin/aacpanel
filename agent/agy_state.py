@@ -159,6 +159,8 @@ class AgyState:
                 "items": [dict(item) for item in self.checklist["items"]],
                 "at": self.checklist["at"],
             }
+            if self.checklist.get("native"):
+                checklist["native"] = True
         return (
             [dict(raw) for raw in self.tasks.values()],
             [(sub_id, dict(raw), dict(self.sub_meta.get(sub_id) or {}))
@@ -362,7 +364,7 @@ def _update_checklist(state, args, at):
             if since:
                 item["since"] = since
         items.append(item)
-    state.checklist = {"items": items, "at": at} if items else None
+    state.checklist = {"items": items, "at": at, "native": True} if items else None
 
 
 def _handle_generic(state, record, at):

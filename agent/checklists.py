@@ -160,13 +160,18 @@ def _epoch(stamp):
         return None
 
 
+def _stamp(checklist):
+    stamps = [t for t in (_epoch(checklist.get("at")), _epoch(checklist.get("edited"))) if t is not None]
+    return max(stamps) if stamps else None
+
+
 def fresher(first, second):
     """Returns whichever of two checklists was updated last, preferring first on a tie."""
     if not first:
         return second
     if not second:
         return first
-    t1, t2 = _epoch(first.get("at")), _epoch(second.get("at"))
+    t1, t2 = _stamp(first), _stamp(second)
     if t1 is None and t2 is None:
         return first
     if t1 is None:
@@ -195,6 +200,9 @@ def _shape(data):
     if not items:
         return None
     checklist = {"items": items, "at": _text(data.get("at"))}
+    edited = _text(data.get("edited"))
+    if edited:
+        checklist["edited"] = edited
     note = _text(data.get("note"))
     if note:
         checklist["note"] = note

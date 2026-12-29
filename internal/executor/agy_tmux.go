@@ -933,6 +933,8 @@ func (e *Executor) agyTmuxAction(ctx context.Context, ts agyTmux, req action.Req
 		return "", fmt.Errorf("session %s runs in tmux: rename it on ACP or open it under the desired name", ts.Name)
 	case action.SessionRole:
 		return keepRole(ts.place(), ts.Name, *req.Role)
+	case action.SessionChecklist:
+		return editChecklist(mcp.Binding{Place: ts.place(), Name: ts.Name, SessionID: ts.SessionID}, ts.Name, req.ChecklistEdit)
 	case action.SessionIntent:
 		return keepIntent(ts.place(), ts.Name, req.Intents)
 	case action.SessionPin:

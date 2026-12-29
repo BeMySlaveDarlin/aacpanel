@@ -171,10 +171,28 @@ type LiveSession struct {
 	Model string `json:"model,omitempty"`
 	// Role is the session's assigned role in its repository.
 	Role string `json:"role,omitempty"`
+	// Checklist is the session's checklist from the snapshot.
+	Checklist *LiveChecklist `json:"checklist,omitempty"`
 	// Parent is the session that started this one: the session a run of
 	// claude runs inside the work of, for a session Outside, or the session
 	// that had the panel open this one.
 	Parent *SessionRef `json:"parent"`
+}
+
+// LiveChecklist is the checklist attached to a live session snapshot row.
+type LiveChecklist struct {
+	Items  []LiveStep `json:"items"`
+	At     string     `json:"at,omitempty"`
+	Edited string     `json:"edited,omitempty"`
+	Note   string     `json:"note,omitempty"`
+	Native bool       `json:"native,omitempty"`
+}
+
+// LiveStep is one step in LiveChecklist.
+type LiveStep struct {
+	Text   string `json:"text"`
+	Status string `json:"status"`
+	Since  string `json:"since,omitempty"`
 }
 
 // SessionAccount is the account owner on a live session snapshot row: either a

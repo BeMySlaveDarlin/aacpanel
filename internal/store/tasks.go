@@ -191,6 +191,76 @@ func (s *Store) taskEvents(ctx context.Context, project int, number int64, from,
 	})
 }
 
+// SessionTask is the brief task reference returned for a session card.
+type SessionTask struct {
+	ProjectID int    `json:"projectId"`
+	Number    int64  `json:"number"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	Via       string `json:"via"`
+	At        string `json:"at,omitempty"`
+}
+
+// TaskBrief returns the title and status of one non-deleted task in projectID,
+// or nil when no such task exists.
+func (s *Store) TaskBrief(ctx context.Context, projectID int, number int64) (out *SessionTask, err error) {
+	defer func() { err = Unavailable(err) }()
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	var t SessionTask
+	err = pool.QueryRow(ctx, `SELECT project_id, number, title, status
+		FROM project_tasks
+		WHERE project_id=$1 AND number=$2 AND deleted_at IS NULL`, projectID, number).Scan(
+		&t.ProjectID, &t.Number, &t.Title, &t.Status,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// LastTouchedOpenTask returns the latest open task in projectID that has an
+// event by sessionID or sessionName since the given cutoff, using the
+// task_events_period index.
+func (s *Store) LastTouchedOpenTask(ctx context.Context, projectID int, sessionID, sessionName string, since time.Time) (out *SessionTask, err error) {
+	defer func() { err = Unavailable(err) }()
+	if sessionID == "" && sessionName == "" {
+		return nil, nil
+	}
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	var t SessionTask
+	var at time.Time
+	err = pool.QueryRow(ctx, `SELECT t.project_id, t.number, t.title, t.status, e.at
+		FROM task_events e
+		JOIN project_tasks t ON t.project_id = e.project_id AND t.number = e.task_number
+		WHERE e.at >= $1
+			AND e.project_id = $2
+			AND t.status = 'open'
+			AND t.deleted_at IS NULL
+			AND (($3 <> '' AND e.actor = $3) OR ($4 <> '' AND e.actor_name = $4))
+		ORDER BY e.at DESC, e.id DESC
+		LIMIT 1`, since, projectID, sessionID, sessionName).Scan(
+		&t.ProjectID, &t.Number, &t.Title, &t.Status, &at,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.Via = "touched"
+	t.At = at.UTC().Format(time.RFC3339)
+	return &t, nil
+}
+
 type TaskActivity struct {
 	Task   taskreg.Task    `json:"task"`
 	Events []taskreg.Event `json:"events"`

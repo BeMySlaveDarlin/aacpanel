@@ -1,0 +1,254 @@
+/* Session card opened from the conversation header person mark.
+   Colours, sizes and radii come from tokens.css; panel primitives (.ck*, .btn,
+   .ctxbar, .pzhandle, .sheet, .dkpop) are reused as-is. */
+
+.sesmark {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-card);
+    background: none;
+    color: var(--ink-faint);
+    cursor: pointer;
+}
+.sesmark svg { width: var(--i-lg); height: var(--i-lg); }
+.sesmark[data-tone="busy"], .sesmark[data-tone="bg"] { color: var(--accent); }
+.sesmark[data-tone="waiting"] { color: var(--wait); }
+.sesmark[data-tone="held"] { color: color-mix(in srgb, var(--wait) 60%, var(--ink-faint)); }
+.sesmark[data-tone="limit"] { color: var(--warn); }
+.sesmark[data-tone="paused"] { color: var(--ink-dim); }
+.sesmark[data-tone="idle"] { color: var(--ok); }
+/* Filled means a live foreground state; hollow means background work or offline. */
+.sesmark[data-tone]:not([data-tone="bg"], [data-tone="off"], [data-tone=""]) svg { fill: currentColor; stroke-linecap: butt; }
+.sesmark[data-tone="off"] svg { stroke-width: 1.2; }
+.sesmark:active, .sesmark[aria-expanded="true"] { background: var(--glass-2); }
+
+/* Phone header: visually sits where the dot stood without increasing header
+   height; ::before provides a 42x42 touch target without blocking rename clicks
+   outside that corner. */
+.chathead h2 > .sesmark { position: relative; z-index: 1; width: 1.35rem; height: 1.15em; margin: -3px -.05rem 0 -.1rem; }
+.chathead h2 > .sesmark::before { content: ""; position: absolute; top: -8px; left: -4px; width: 42px; height: 42px; border-radius: var(--r-card); }
+.chathead h2 > .sesmark svg { width: var(--i-lg); height: var(--i-lg); }
+.chathead h2 > .sesmark:active, .chathead h2 > .sesmark[aria-expanded="true"] { background: none; }
+.chathead h2 > .sesmark:active::before { background: var(--glass-2); }
+
+@media (min-width: 1100px) {
+    .sesmark-anchor { position: relative; flex: none; margin: 0 -.25rem 0 -.4rem; }
+    .sesmark { width: 2rem; height: 2.2rem; border-radius: var(--r-small); }
+    .sesmark svg { width: var(--i-lg); height: var(--i-lg); }
+    .sesmark:hover { background: var(--glass); }
+    .sesmark[aria-expanded="true"]:hover { background: var(--glass-2); }
+    .dkheadtop:has(.sesmark-anchor) .dkwhosub { padding-left: 0; }
+    .dkpop.sespop { left: 0; right: auto; width: 28rem; max-height: 80vh; padding: .7rem .9rem .8rem; }
+}
+
+.sescard { display: flex; flex-direction: column; gap: .7rem; color: var(--ink); font-size: var(--t-sm); }
+.sescard button { font: inherit; }
+.sescard-title { margin: 0; padding-right: 2.4rem; font-size: var(--t-lg); font-weight: 800; letter-spacing: -.01em; line-height: 1.2; overflow-wrap: anywhere; }
+.sescard-who { display: flex; flex-direction: column; gap: .15rem; }
+.sescard-rolerow { display: flex; align-items: flex-start; gap: .3rem; }
+.sescard-rolerow > .sescard-act { margin: -.35rem -.4rem 0 0; }
+.sescard-act {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-small);
+    background: none;
+    color: var(--ink-faint);
+    cursor: pointer;
+}
+.sescard-act svg { width: var(--i-sm); height: var(--i-sm); }
+.sescard-word { flex: none; padding: .3rem .1rem; border: 0; background: none; color: var(--accent); font-weight: 600; cursor: pointer; }
+
+.sescard-role {
+    display: block;
+    width: 100%;
+    max-height: calc(2 * 1.45em);
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    line-height: 1.45;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.sescard-role::before { content: ""; float: right; height: 1.45em; }
+.sescard-role > .sescard-more { float: right; clear: both; padding-left: .5rem; color: var(--accent); font-weight: 600; }
+.sescard-role.open { max-height: none; }
+.sescard-role.open::before { content: none; }
+.sescard-role.open > .sescard-more { float: none; }
+.sescard-none { color: var(--ink-faint); }
+.sescard-flex { flex: 1; }
+
+.sescard-under { display: flex; align-items: center; gap: .35rem; min-width: 0; color: var(--ink-dim); }
+.sescard-under > .sescard-fold { margin-left: auto; }
+.sescard-link {
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: .1rem;
+    padding: .3rem 0;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+.sescard-link > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sescard-chev { flex: none; display: flex; width: .85rem; height: .85rem; color: var(--ink-faint); }
+.sescard-chev svg { width: 100%; height: 100%; }
+.sescard-fold { display: inline-flex; align-items: center; gap: .15rem; padding: .3rem 0; border: 0; background: none; color: var(--ink-dim); white-space: nowrap; cursor: pointer; }
+.sescard-fold .sescard-chev { transform: rotate(90deg); }
+.sescard-fold[aria-expanded="true"] .sescard-chev { transform: rotate(-90deg); }
+.sescard-closed { flex: none; padding: 0 .3rem; border: var(--hair) solid var(--line); border-radius: var(--r-small); font-size: var(--t-xs); line-height: 1.4; color: var(--ink-faint); }
+.sescard-gone { color: var(--ink-dim); padding: .3rem 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sescard-kids { display: flex; flex-direction: column; align-items: flex-start; padding-left: .7rem; border-left: var(--hair) solid var(--line); }
+.sescard-kids .sescard-link { font-weight: 400; max-width: 100%; }
+
+.sescard-now {
+    padding: .6rem .7rem;
+    border-radius: var(--r-card);
+    background: var(--glass);
+    box-shadow: var(--hairline), inset 0 0 0 var(--hair) var(--edge);
+}
+.sescard-nowstep { margin: 0; font-size: var(--t-md); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.sescard-nowrow.ckitem { align-items: flex-start; gap: 0; padding: 0; border: 0; }
+.sescard-nowrow .sescard-tick { width: 1.75rem; min-height: 2rem; margin: -.3rem 0 -.45rem; place-items: center start; }
+.sescard-nowstep.sescard-none { font-size: var(--t-sm); font-weight: 400; }
+.sescard-run { display: flex; align-items: center; gap: .6rem; margin-top: .5rem; font-size: var(--t-xs); color: var(--ink-faint); white-space: nowrap; }
+.sescard-run .ckticks { flex: 1 1 auto; width: auto; margin: 0; }
+.sescard-task { display: flex; align-items: baseline; gap: .45rem; width: 100%; border: 0; border-top: var(--hair) solid var(--line); margin-top: .6rem; padding: .5rem 0 0; background: none; color: var(--ink); line-height: 1.4; text-align: left; cursor: pointer; }
+.sescard-task > b { flex: none; font-family: var(--mono); font-weight: 400; color: var(--accent); }
+.sescard-task > span:nth-of-type(1) { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.sescard-task > .sescard-chev { align-self: center; }
+.sescard-touched { display: block; font-size: var(--t-xs); color: var(--ink-faint); }
+
+.sescard-listhead { display: flex; align-items: center; gap: .5rem; min-height: 2rem; }
+.sescard-listhead > b { flex: 1; font-weight: 600; color: var(--ink-dim); }
+.sescard-listhead > b.sescard-none { font-weight: 400; color: var(--ink-faint); }
+.sescard-listhead .btn { padding: .35rem .8rem; }
+
+.sescard-tick { flex: none; display: grid; place-items: center; width: 2.2rem; min-height: 2.7rem; padding: 0; border: 0; background: none; cursor: pointer; }
+.sescard-tick .ckmark { margin: 0; width: 1.15rem; height: 1.15rem; }
+.sescard-steps { list-style: none; margin: 0 0 0 -.45rem; padding: 0; width: calc(100% + .45rem); }
+.sescard-step { display: flex; align-items: center; border-top: var(--hair) solid var(--line); line-height: 1.4; }
+.sescard-step:first-child { border-top: 0; }
+.sescard-step[data-dragging="1"] {
+    position: relative;
+    z-index: 2;
+    border-radius: var(--r-card);
+    background: var(--surface);
+    box-shadow: var(--drop);
+}
+.sescard-step.ckitem { gap: 0; padding: 0; }
+.sescard-step.ckitem .cktext { padding: .45rem 0; border: 0; background: none; text-align: left; line-height: 1.4; }
+.sescard-step button.cktext { cursor: text; }
+.sescard-step .ckat { align-self: flex-start; padding: .45rem 0 0 .5rem; line-height: 1.7; }
+.sescard-step .pzhandle { width: 2rem; min-height: 2.7rem; }
+.sescard-step .sescard-act { width: 2.1rem; height: 2.7rem; }
+
+.sescard-past { display: flex; align-items: center; width: 100%; min-height: 2.4rem; padding: 0; border: 0; background: none; color: var(--ink-faint); text-align: left; cursor: pointer; }
+.sescard-past > .sescard-tick { min-height: 0; }
+.sescard-past .sescard-chev { margin-left: .3rem; transform: rotate(90deg); }
+.sescard-past[aria-expanded="true"] .sescard-chev { transform: rotate(-90deg); }
+
+.sescard-add { display: flex; align-items: center; width: calc(100% + .45rem); margin: 0 0 0 -.45rem; padding: 0; border: 0; border-top: var(--hair) solid var(--line); background: none; color: var(--ink-dim); min-height: 2.7rem; text-align: left; cursor: pointer; }
+.sescard-add > i { flex: none; display: grid; place-items: center; width: 2.2rem; color: var(--accent); font-style: normal; }
+.sescard-add svg { width: var(--i-sm); height: var(--i-sm); }
+
+.sescard-field { flex: 1 1 auto; min-width: 0; margin: .3rem 0; }
+.sescard-field textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: .35rem .45rem;
+    border: var(--hair) solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: var(--r-small);
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+    line-height: 1.4;
+    resize: none;
+    field-sizing: content;
+    outline: none;
+}
+.sescard-fieldfoot { display: flex; align-items: center; gap: .4rem; margin-top: .3rem; }
+.sescard-fieldfoot > span { flex: 1; font-size: var(--t-xs); color: var(--ink-faint); }
+.sescard-fieldfoot .btn { padding: .35rem .7rem; }
+.sescard-addbox { border-top: var(--hair) solid var(--line); padding: .35rem 0 .2rem; }
+
+.sescard-note { margin: .1rem 0 0; font-size: var(--t-xs); line-height: 1.45; color: var(--ink-dim); overflow-wrap: anywhere; }
+.sescard-told { display: flex; align-items: center; gap: .35rem; margin: .1rem 0 .35rem; font-size: var(--t-xs); color: var(--ink-dim); }
+.sescard-told-ico { flex: none; display: flex; width: .85rem; height: .85rem; color: var(--ink-faint); }
+.sescard-told-ico svg { width: 100%; height: 100%; }
+.sescard-why { margin: .35rem 0 0; font-size: var(--t-xs); color: var(--ink-faint); }
+
+.sescard-clash {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    margin: .2rem 0 .35rem;
+    padding: .5rem .6rem;
+    border: var(--hair) solid color-mix(in srgb, var(--wait) 50%, var(--line));
+    border-radius: var(--r-card);
+    background: color-mix(in srgb, var(--wait) 12%, transparent);
+    font-size: var(--t-xs);
+    color: var(--ink);
+}
+.sescard-clash > span { flex: 1 1 12rem; }
+.sescard-clash .btn { padding: .3rem .65rem; }
+
+.sescard-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.sescard-tile { min-width: 0; display: flex; flex-direction: column; gap: .05rem; padding: .45rem .6rem .5rem; border-radius: var(--r-card); background: var(--plate-bg); }
+.sescard-tile.wide { grid-column: 1 / -1; }
+.sescard-tile > i { font-style: normal; font-size: var(--t-xs); color: var(--ink-faint); }
+.sescard-tile > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sescard-tile small { font-size: var(--t-xs); color: var(--ink-dim); }
+.sescard-tile > span small { margin-left: .3rem; }
+.sescard-tile > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Keep the context bar inside its tile rather than glued to the desktop head. */
+.sescard-tile .ctxbar.head { position: relative; inset: auto; height: 3px; margin-top: .4rem; border-radius: 2px; }
+
+.sescard.editing { gap: .3rem; }
+.sescard.editing .sescard-listhead > b { font-size: var(--t-lg); font-weight: 800; letter-spacing: -.01em; color: var(--ink); }
+.sescard.editing .sescard-steps {
+    max-height: calc(88dvh - 9.5rem);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(var(--tint), .2) transparent;
+    padding-bottom: 1.2rem;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 1.6rem), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 1.6rem), transparent);
+}
+.sescard.editing .pzhandle { width: 1.9rem; }
+.sescard.editing .sescard-field textarea { margin: .1rem 0; }
+
+@media (min-width: 1100px) {
+    .sescard { gap: .55rem; }
+    .sescard-tick { width: 1.8rem; min-height: 1.9rem; }
+    .sescard-tick .ckmark { width: 1rem; height: 1rem; }
+    .sescard-step.ckitem .cktext { padding: .32rem 0; }
+    .sescard-step .ckat { padding-top: .32rem; }
+    .sescard-step .pzhandle, .sescard-step .sescard-act { min-height: 1.9rem; height: auto; width: 1.7rem; }
+    .sescard-add { min-height: 2rem; }
+    .sescard-add > i { width: 1.8rem; }
+    .sescard-act:hover, .sescard-word:hover, .sescard-add:hover { color: var(--ink); }
+    .sescard-link:hover > span:first-child, .sescard-task:hover > span:first-of-type { text-decoration: underline; text-underline-offset: .2em; }
+    .sescard-run .ckticks i.t-done { background: color-mix(in srgb, var(--accent-2) 45%, transparent); }
+    .sescard-past { min-height: 1.9rem; }
+    .sescard.editing .sescard-steps { max-height: calc(80vh - 7.5rem); }
+    .sescard-steps, .sescard-add { margin-left: -.4rem; width: calc(100% + .4rem); }
+    .sescard-nowrow .sescard-tick { width: 1.5rem; min-height: 1.6rem; margin: -.15rem 0; }
+}

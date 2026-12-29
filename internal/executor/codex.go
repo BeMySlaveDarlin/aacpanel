@@ -229,6 +229,8 @@ func (e *Executor) codexAction(ctx context.Context, th codex.Thread, req action.
 		return keepPin(codexPlace(th), th.Name, *req.Pin)
 	case action.SessionRole:
 		return keepRole(codexPlace(th), th.Name, *req.Role)
+	case action.SessionChecklist:
+		return editChecklist(mcp.Binding{Place: codexPlace(th), Name: th.Name, SessionID: th.ID, Codex: true}, th.Name, req.ChecklistEdit)
 	case action.SessionIntent:
 		return keepIntent(codexPlace(th), th.Name, req.Intents)
 	case action.SessionDetach:

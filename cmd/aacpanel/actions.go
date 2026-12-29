@@ -735,6 +735,14 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		}
 		req.Role, params = &text, map[string]any{"role": text}
 	}
+	if req.Kind == action.SessionChecklist {
+		edit, logged, err := checklistEditFromParams(body.Params)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		req.ChecklistEdit, params = edit, logged
+	}
 	if req.Kind == action.SessionRemote {
 		if on, ok := body.Params["on"].(bool); ok {
 			req.Remote = &on
