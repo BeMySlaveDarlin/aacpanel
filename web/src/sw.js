@@ -1,6 +1,7 @@
 import { within } from "./deadline.js";
 import { quiet, quietOf } from "./quiet.js";
 import { renew } from "./renewal.js";
+import { addShare, parseShareFormData } from "./share/store.js";
 
 const VERSION = __VERSION__;
 const ASSETS = __ASSETS__;
@@ -241,6 +242,10 @@ async function show(client, url) {
 }
 
 self.addEventListener("fetch", (event) => {
+    if (isSharePost(event.request)) {
+        event.respondWith(receiveShare(event.request));
+        return;
+    }
     if (Date.now() < releasedUntil) return;
     const request = event.request;
     if (request.method !== "GET") return;
@@ -508,4 +513,24 @@ function offlinePage() {
         status: 503,
         headers: { "Content-Type": "text/html; charset=utf-8", "X-From-Cache": "1" },
     });
+}
+
+// Share target: runs before releasedUntil so a share arriving during a worker
+// handover is still saved instead of hitting the server fallback.
+const SHARE_URL = "/share";
+
+function isSharePost(request) {
+    if (request.method !== "POST") return false;
+    const url = new URL(request.url);
+    return url.origin === self.location.origin && url.pathname === SHARE_URL;
+}
+
+async function receiveShare(request) {
+    try {
+        const item = parseShareFormData(await request.formData());
+        if (item) await addShare(item);
+    } catch (err) {
+        return new Response(null, { status: 303, headers: { Location: `${SHELL_URL}?share=failed` } });
+    }
+    return new Response(null, { status: 303, headers: { Location: SHELL_URL } });
 }

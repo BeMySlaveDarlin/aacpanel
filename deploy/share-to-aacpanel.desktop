@@ -1,0 +1,12 @@
+# Optional KDE Dolphin service menu: install with mode 0755 into
+# ~/.local/share/kio/servicemenus/ and set AACPANEL_URL or edit the default URL.
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+Actions=ShareToAacpanel;
+X-KDE-Priority=TopLevel
+
+[Desktop Action ShareToAacpanel]
+Name=Share to aacpanel
+Icon=document-send
+Exec=python3 -c "import os,sys,urllib.parse;u=os.environ.get('AACPANEL_URL','http://127.0.0.1:8777').rstrip('/');q=urllib.parse.urlencode([('path',a)for a in sys.argv[1:]]);os.execvp('xdg-open',['xdg-open',u+'/share#'+q])" %U

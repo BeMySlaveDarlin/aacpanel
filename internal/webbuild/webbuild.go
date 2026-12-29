@@ -31,6 +31,8 @@ const (
 	termEntry     = "term.js"
 	termBundle    = "term"
 	diagramBundle = "mermaid"
+	shareEntry    = "sharepage.js"
+	shareBundle   = "share"
 	swEntry       = "sw.js"
 	swBundle      = "sw"
 
@@ -39,7 +41,7 @@ const (
 	VersionFile = "version"
 )
 
-var shellFiles = []string{"web/app.html", "web/manifest.webmanifest"}
+var shellFiles = []string{"web/app.html", "web/share.html", "web/manifest.webmanifest"}
 
 var vendorAlias = map[string]string{
 	"preact":       "preact.mjs",
@@ -118,6 +120,16 @@ func Build(o Options) ([]string, error) {
 		return nil, err
 	}
 	written = append(written, term...)
+
+	share, err := run(o, root, alias, api.BuildOptions{
+		EntryPoints: []string{filepath.Join(root, SrcDir, shareEntry)},
+		Outfile:     filepath.Join(dist, shareBundle+".js"),
+		Format:      api.FormatESModule,
+	})
+	if err != nil {
+		return nil, err
+	}
+	written = append(written, share...)
 
 	// The diagram engine is fetched on demand, but changing it still changes
 	// the release so the worker cannot keep an older engine with a newer shell.
@@ -343,7 +355,7 @@ func clean(dist string) error {
 		if e.IsDir() {
 			continue
 		}
-		if !strings.HasPrefix(e.Name(), appBundle+".") && !strings.HasPrefix(e.Name(), swBundle+".") && !strings.HasPrefix(e.Name(), diagramBundle+".") {
+		if !strings.HasPrefix(e.Name(), appBundle+".") && !strings.HasPrefix(e.Name(), shareBundle+".") && !strings.HasPrefix(e.Name(), swBundle+".") && !strings.HasPrefix(e.Name(), diagramBundle+".") {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dist, e.Name())); err != nil {

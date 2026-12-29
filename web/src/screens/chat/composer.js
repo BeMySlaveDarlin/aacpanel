@@ -70,8 +70,12 @@ function writeDraftFiles(k, value, currentKey) {
     }
 }
 
+export function readDraftFiles(key) {
+    return key && DRAFT_FILES.has(key) ? DRAFT_FILES.get(key) : [];
+}
+
 export function useDraftFiles(key) {
-    const read = (k) => (k && DRAFT_FILES.has(k) ? DRAFT_FILES.get(k) : []);
+    const read = readDraftFiles;
     const [files, setState] = useState(() => read(key));
     const keyRef = useRef(key);
     keyRef.current = key;
@@ -95,13 +99,25 @@ export function useDraftFiles(key) {
 
 function useDraft(id) {
     const [text, setText] = useState(() => saved(id));
-    useEffect(() => { setText(saved(id)); }, [id]);
+    const idRef = useRef(id);
+    const textRef = useRef(text);
+    if (idRef.current !== id) {
+        idRef.current = id;
+        textRef.current = saved(id);
+    }
+    useEffect(() => {
+        const fresh = saved(id);
+        textRef.current = fresh;
+        setText(fresh);
+    }, [id]);
 
     const write = (value) => {
-        setText(value);
+        const next = typeof value === "function" ? value(textRef.current) : value;
+        textRef.current = next;
+        setText(next);
         if (!id) return;
         const all = keep(drafts());
-        if (value.trim()) all[id] = { text: value, at: Date.now() };
+        if (next.trim()) all[id] = { text: next, at: Date.now() };
         else delete all[id];
         try {
             localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
@@ -309,13 +325,42 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
         caret.current = null;
     }, [text]);
     const [place, setPlace] = useState(null);
+    const placeRef = useRef(place);
+    const placeKey = `${name}|${id || ""}`;
+    const placeKeyRef = useRef(placeKey);
+    if (placeKeyRef.current !== placeKey) {
+        placeKeyRef.current = placeKey;
+        placeRef.current = null;
+    } else {
+        placeRef.current = place;
+    }
     useEffect(() => { setPlace(null); }, [name, id]);
     const [sending, setSending] = useState(false);
     useEffect(() => {
         if (!insert || (!insert.text && !insert.place)) return;
         // A message taken back comes as it was written, ahead of whatever the
         // composer already holds; a command goes in front of it, so what is
-        // typed becomes what the command is about; a quote comes as a quote.
+        // typed becomes what the command is about; a quote comes as a quote;
+        // a shared payload appends without overwriting an existing draft or place.
+        if (insert.append) {
+            let appended = insert.text || "";
+            if (insert.place) {
+                if (!placeRef.current) setPlace(insert.place);
+                else appended = appended ? `${insert.place.path}\n\n${appended}` : insert.place.path;
+            }
+            if (appended) {
+                setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${appended}` : appended));
+            }
+            if (mayFocus()) {
+                requestAnimationFrame(() => {
+                    const el = area.current;
+                    if (!el) return;
+                    el.focus();
+                    el.setSelectionRange(el.value.length, el.value.length);
+                });
+            }
+            return;
+        }
         if (insert.place) setPlace(insert.place);
         else if (insert.message) {
             const quoted = readPlace(insert.text);

@@ -20,6 +20,8 @@ import { tellEndpoints, watchOpen } from "./pwa.js";
 import { tellViewing, viewing } from "./viewing.js";
 import { mergeSnapshots, parseKey, useNodes } from "./nodes.js";
 import { useWindowTimer, windowMoments } from "./commandwindow.js";
+import { useToast } from "./ui/toasts.js";
+import { ShareContext, useShareInbox, watchShareError } from "./share/ui.js";
 
 
 const REFRESH_MS = 15000;
@@ -325,11 +327,46 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
         if (location.search) history.replaceState(history.state, "", location.pathname);
     }, []);
 
+    const toast = useToast();
+    const share = useShareInbox();
+    useEffect(() => watchShareError((reason) => {
+        toast("Could not open shared file", reason, true);
+    }), [toast]);
+    useEffect(() => {
+        const params = new URLSearchParams(location.search);
+        const flag = params.get("share");
+        if (flag !== "retry" && flag !== "failed") return;
+        params.delete("share");
+        const query = params.toString();
+        history.replaceState(history.state, "", location.pathname + (query ? `?${query}` : ""));
+        if (flag === "failed") {
+            toast("Share failed", "The shared item could not be saved — try sharing it again.", true);
+        } else {
+            toast("Share again", "The panel was not ready yet — share it one more time.", true);
+        }
+    }, [toast]);
+    useEffect(() => {
+        const hasFiles = (event) => {
+            const types = event.dataTransfer && event.dataTransfer.types;
+            return Boolean(types && Array.from(types).includes("Files"));
+        };
+        const stopFileNav = (event) => {
+            if (hasFiles(event)) event.preventDefault();
+        };
+        window.addEventListener("dragover", stopFileNav);
+        window.addEventListener("drop", stopFileNav);
+        return () => {
+            window.removeEventListener("dragover", stopFileNav);
+            window.removeEventListener("drop", stopFileNav);
+        };
+    }, []);
+
     const shared = {
         snapshot, sessionsSnapshot, nodesLoading: cluster.loading,
         tree, treeError, hostError, ageSec, history: hostHistory, faults,
         alerts, openAlerts, exec, onRefresh: refresh, wait, theme, onTheme,
         updateReady, updating, onApplyUpdate, jump, onJumped,
+        installable, onInstall,
         route: { here, via, why: routeWhy, onRecheck, onOpen: openRoute },
     };
 
@@ -348,22 +385,24 @@ export function App({ updateReady, updating, onApplyUpdate, installable, onInsta
     `;
     if (wide) {
         return html`
-            <${AsOf.Provider} value=${still}>
-                <${DesktopShell} ...${shared} />
+            <${ShareContext.Provider} value=${share}>
+                <${AsOf.Provider} value=${still}>
+                    <${DesktopShell} ...${shared} />
+                <//>
+                ${sheet}
             <//>
-            ${sheet}
         `;
     }
 
     return html`
-        <${AsOf.Provider} value=${still}>
-            <${MobileShell}
-                ...${shared}
-                conn=${conn}
-                installable=${installable}
-                onInstall=${onInstall}
-            />
+        <${ShareContext.Provider} value=${share}>
+            <${AsOf.Provider} value=${still}>
+                <${MobileShell}
+                    ...${shared}
+                    conn=${conn}
+                />
+            <//>
+            ${sheet}
         <//>
-        ${sheet}
     `;
 }

@@ -368,7 +368,7 @@ function contourOfTalk(talk, { all, pageOf, map, limits }) {
     return entry ? entry.profile : contourName(row.profile);
 }
 
-export function SessionColumn({ snapshot, limits, current, currentId, onPick, onTerm, onSettings, onTasks, onPlugins, onOpenPlugin, activePlugin = null, onNames, onShown, onOrder, onArchive, reveal, onRevealed, exec, wait }) {
+export function SessionColumn({ snapshot, limits, current, currentId, onPick, onTerm, onSettings, onTasks, onPlugins, onOpenPlugin, activePlugin = null, onNames, onShown, onOrder, onArchive, reveal, onRevealed, exec, wait, shareBanner = null }) {
     const all = (snapshot && snapshot.sessions) || [];
     // A row stops waiting with the head of its conversation, not at the next
     // snapshot.
@@ -475,6 +475,7 @@ export function SessionColumn({ snapshot, limits, current, currentId, onPick, on
     const labelOf = (n) => contourLabel(n, map);
     return html`
         <aside class="dkleft">
+            ${shareBanner}
             <${ContourTabs} names=${names} current=${shown} onPick=${show} live=${live} waits=${waits} label=${labelOf} offline=${offline} />
             <div class="dkscroll" ref=${keep} role=${shown ? "tabpanel" : undefined} aria-label=${shown ? labelOf(shown) : undefined}>
                 ${shown && html`

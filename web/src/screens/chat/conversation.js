@@ -50,7 +50,7 @@ import { CommandsChip, CommandsSheet } from "./commands.js";
 import { QuickCommands } from "./quick.js";
 import { moveKey, movesOf, MovePill, withActReplies } from "./actform.js";
 import { BackgroundActions } from "./claudebg.js";
-import { Composer, deliver, messageID, outcome, useDraftFiles } from "./composer.js";
+import { Composer, deliver, messageID, outcome, readDraftFiles, useDraftFiles } from "./composer.js";
 import { knows, whyNot } from "../../exec.js";
 import { ANSWER_LAG_MS, answered, hidesAsk, lagging, permitUseOf, recall, remember, settle } from "./answered.js";
 import { useAction } from "../../actions/gate.js";
@@ -60,7 +60,7 @@ import { HeadName } from "./headname.js";
 import { takenNames } from "./rename.js";
 import { SessionButton } from "./sessionbutton.js";
 import { MoreButton, SessionTools, ViewTabs } from "./sessiontools.js";
-import { AttachSheet } from "./tools.js";
+import { AttachSheet, intake } from "./tools.js";
 import { DeskHead } from "./deskhead.js";
 import { MoveScreen } from "./switch.js";
 import { outsideNote } from "../sessions/kin.js";
@@ -78,6 +78,8 @@ import { PathRoot } from "../../md.js";
 import { LinkContext, useSessionLinks } from "../../links.js";
 import { PlaceContext } from "./place.js";
 import { useHeld } from "./hold.js";
+import { formatShareForComposer } from "../../share/store.js";
+import { ShareBanner, useShare } from "../../share/ui.js";
 
 // The states of a message of the person on its way to the session, before
 // the session reads it.
@@ -108,8 +110,9 @@ const ON_THE_WAY = new Set(["waiting", "held", "sending", "queued"]);
 //
 // toAct is the act a tap on a push asked to be shown, as { id }: a new object
 // at every tap, so the same act asked for twice is shown twice.
-export function Conversation({ name, id, live, archive, exec, snapshot, wait = null, onBack, onUsage, onOpenChat, onTerm, toAct, parts }) {
+export function Conversation({ name, id, live, archive, exec, snapshot, wait = null, onBack, onUsage, onOpenChat, onTerm, toAct, shareAccept = false, parts }) {
     const toast = useToast();
+    const share = useShare();
     const remote = isRemote(name);
     const remoteNodeId = nodeIdOf(name);
     useViewing(live ? name : "");
@@ -260,7 +263,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         return () => { alive = false; };
     }, [hasSnapshot, live, inSnapshot, archive, id, remoteNodeId]);
     const effectiveArchive = archive || (loadedArchive && loadedArchive.sessionId === id ? loadedArchive : null);
-    const [files, setFiles] = useDraftFiles(id || name);
+    const draftKey = id || name;
+    const draftKeyRef = useRef(draftKey);
+    draftKeyRef.current = draftKey;
+    const [files, setFiles] = useDraftFiles(draftKey);
     const [asking, setAsking] = useState(false);
 
     const wide = useWide();
@@ -787,6 +793,191 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         settleWaiting(live, "secret", item.id || item.name);
         loadSecrets();
     };
+
+    const sharePending = shareAccept && share && share.pending ? share.pending : null;
+    const shareAttemptKey = sharePending ? `${draftKey}\0${sharePending.ids.join(",")}` : "";
+    const shareRefusal = sharePending && share.refusal && share.refusal.key === shareAttemptKey ? share.refusal : null;
+    const hasComposer = Boolean(live && !live.outside && live.transport !== "bg" && knows(exec, "session.send"));
+    const waitingAnswer = Boolean(asksTurn || permits);
+    const feedReady = state.kind !== "loading";
+    const canAcceptShare = Boolean(sharePending && hasComposer && feedShown && feedReady && !waitingAnswer && !sub && !shareRefusal);
+    const shareWaitHint = !sharePending || canAcceptShare ? ""
+        : shareRefusal ? `${shareRefusal.reason} · Pick another session`
+        : !live ? "Resume to attach"
+        : waitingAnswer ? "Answer to attach"
+        : live.outside || live.transport === "bg" || !knows(exec, "session.send") ? "Pick another session"
+        : "Waiting for the session";
+
+    const switchedSharePick = useRef(0);
+    useEffect(() => {
+        if (!sharePending || !live || !share || !share.pickSeq) return;
+        if (switchedSharePick.current === share.pickSeq) return;
+        switchedSharePick.current = share.pickSeq;
+        if (view === "term") pickView("feed");
+    }, [Boolean(sharePending), Boolean(live), share ? share.pickSeq : 0]);
+
+    const shareBusy = useRef("");
+    useEffect(() => {
+        if (!canAcceptShare || !sharePending || !share) return;
+        const attemptKey = shareAttemptKey;
+        // One try for each press: a session pressed again after it refused refuses again, in sight.
+        const press = `${share.pickSeq}\0${attemptKey}`;
+        if (shareBusy.current === press) return;
+        shareBusy.current = press;
+        const targetKey = draftKey;
+        const ids = [...sharePending.ids];
+        const payload = formatShareForComposer(sharePending, { allowPaths: !remote });
+
+        (async () => {
+            if (payload.rejectedPaths.length > 0) {
+                const onlyPaths = !payload.text && payload.files.length === 0;
+                const reason = "Host paths stay on this machine";
+                toast(
+                    onlyPaths ? reason : "Host paths were skipped",
+                    "Sessions on another machine cannot open local paths.",
+                    true,
+                );
+                if (onlyPaths) {
+                    if (draftKeyRef.current === targetKey) share.refuse(attemptKey, reason);
+                    return;
+                }
+            }
+            if (payload.files.length > 0) {
+                if (!knows(exec, "session.file")) {
+                    const reason = whyNot(exec, "session.file") || "This session cannot attach files";
+                    toast("The file cannot be attached", reason, true);
+                    if (!payload.text && !payload.place) {
+                        if (draftKeyRef.current === targetKey) share.refuse(attemptKey, reason);
+                        return;
+                    }
+                } else {
+                    const accepted = await intake(payload.files, readDraftFiles(targetKey), toast, undefined, { partial: true });
+                    if (draftKeyRef.current !== targetKey) return;
+                    if (accepted === null) {
+                        if (!payload.text && !payload.place) {
+                            share.refuse(attemptKey, "The file could not be read");
+                            return;
+                        }
+                    } else if (accepted.length > 0) {
+                        setFiles((was) => [...was, ...accepted]);
+                    }
+                }
+            }
+            if (draftKeyRef.current !== targetKey) return;
+            if (payload.text || payload.place) {
+                setInsert({ key: Date.now(), text: payload.text, place: payload.place, append: true });
+            }
+            await share.consume(ids);
+        })();
+    }, [canAcceptShare, sharePending, shareAttemptKey, draftKey, remote, exec, share, toast, setFiles]);
+
+    const [dragOver, setDragOver] = useState(false);
+    const dragDepth = useRef(0);
+    const internalDrag = useRef(false);
+    const dropRef = useRef(null);
+    useEffect(() => {
+        setDragOver(false);
+        dragDepth.current = 0;
+    }, [name, id]);
+    useEffect(() => {
+        if (!wide || !writable || !feedShown || sub) {
+            setDragOver(false);
+            dragDepth.current = 0;
+            return undefined;
+        }
+        const host = dropRef.current && dropRef.current.closest(".dkchat");
+        if (!host) return undefined;
+        const hasFiles = (event) => {
+            const types = event.dataTransfer && event.dataTransfer.types;
+            return Boolean(types && Array.from(types).includes("Files"));
+        };
+        const inTextField = (target) => Boolean(target && target.closest && target.closest("textarea, input, [contenteditable]"));
+        const canDrop = (event) => {
+            if (internalDrag.current) return false;
+            const types = event.dataTransfer && event.dataTransfer.types;
+            if (!types) return false;
+            const list = Array.from(types);
+            return list.includes("Files") || list.includes("text/plain") || list.includes("text/uri-list");
+        };
+        const onStart = () => { internalDrag.current = true; };
+        const onEnd = () => {
+            internalDrag.current = false;
+            dragDepth.current = 0;
+            setDragOver(false);
+        };
+        const onEnter = (event) => {
+            if (!canDrop(event)) return;
+            if (!hasFiles(event) && inTextField(event.target)) {
+                dragDepth.current = 0;
+                setDragOver(false);
+                return;
+            }
+            event.preventDefault();
+            dragDepth.current += 1;
+            setDragOver(true);
+        };
+        const onOver = (event) => {
+            if (!canDrop(event)) return;
+            // Let text dropped inside the composer land natively at the caret.
+            if (!hasFiles(event) && inTextField(event.target)) {
+                dragDepth.current = 0;
+                setDragOver(false);
+                return;
+            }
+            event.preventDefault();
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+            setDragOver(true);
+        };
+        const onLeave = (event) => {
+            if (!canDrop(event)) return;
+            dragDepth.current = Math.max(0, dragDepth.current - 1);
+            if (dragDepth.current === 0) setDragOver(false);
+        };
+        const onDrop = (event) => {
+            if (!canDrop(event)) return;
+            if (!hasFiles(event) && inTextField(event.target)) {
+                dragDepth.current = 0;
+                setDragOver(false);
+                return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            dragDepth.current = 0;
+            setDragOver(false);
+            const dt = event.dataTransfer;
+            const picked = dt && dt.files ? Array.from(dt.files) : [];
+            if (picked.length > 0) {
+                if (!knows(exec, "session.file")) {
+                    toast("The file cannot be attached", whyNot(exec, "session.file"), true);
+                    return;
+                }
+                const targetKey = draftKey;
+                intake(picked, readDraftFiles(targetKey), toast, undefined, { partial: true }).then((got) => {
+                    if (draftKeyRef.current !== targetKey || !got || got.length === 0) return;
+                    setFiles((was) => [...was, ...got]);
+                });
+                return;
+            }
+            const plain = dt ? dt.getData("text/plain") : "";
+            const uriList = dt ? dt.getData("text/uri-list") : "";
+            const text = (plain || uriList.split(/\r?\n/).filter((line) => line.trim() && !line.startsWith("#")).join("\n")).trim();
+            if (text) setInsert({ key: Date.now(), text, append: true });
+        };
+        document.addEventListener("dragstart", onStart);
+        document.addEventListener("dragend", onEnd);
+        host.addEventListener("dragenter", onEnter);
+        host.addEventListener("dragover", onOver);
+        host.addEventListener("dragleave", onLeave);
+        host.addEventListener("drop", onDrop);
+        return () => {
+            document.removeEventListener("dragstart", onStart);
+            document.removeEventListener("dragend", onEnd);
+            host.removeEventListener("dragenter", onEnter);
+            host.removeEventListener("dragover", onOver);
+            host.removeEventListener("dragleave", onLeave);
+            host.removeEventListener("drop", onDrop);
+        };
+    }, [wide, writable, feedShown, Boolean(sub), name, id, draftKey, exec, toast, setFiles]);
     const form = !current ? null : current.kind === "asked"
         ? html`<${Ask} key=${currentKey} ask=${ask} name=${name} exec=${exec} stream=${parts.askStream} codex=${isCodex(live)}
             agy=${isAgy(live)} onAnswered=${nativeAnswered} />`
@@ -914,6 +1105,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 </div>
             </div>
         <//>
+        `}
+
+        ${sharePending && !canAcceptShare && html`
+            <${ShareBanner} bundle=${sharePending} hint=${shareWaitHint} onDismiss=${share.dismiss} />
         `}
 
         <${RepoView} repo=${repo} label=${shownName(live, name)} onSend=${sendReview} onConversation=${openTalk} feed=${html`
@@ -1145,6 +1340,12 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         ${taskSheet && html`<${TaskSheet} task=${taskSheet} onClose=${() => setTaskSheet(null)} />`}
 
         ${parts.aside(ctx)}
+
+        ${wide && html`
+            <div class=${`chatdrop${dragOver ? " on" : ""}`} ref=${dropRef} aria-hidden=${dragOver ? "false" : "true"}>
+                <div class="chatdrop-pill">${Icon.clip()}<span>Drop to attach to ${shownName(live, name)}</span></div>
+            </div>
+        `}
 
         <${QuoteTip} quote=${quote} onQuote=${takeQuote} />
         <//>

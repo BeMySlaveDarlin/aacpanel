@@ -123,28 +123,55 @@ export function AttachSheet({ open, onClose, exec, files, onFiles }) {
 }
 
 // intake returns the picked files ready for the protocol, or null if they cannot be taken.
-export async function intake(picked, have, toast, rename) {
-    if (have.length + picked.length > FILES_MAX) {
-        toast("Too many files",
-            `${have.length + picked.length} against a ceiling of ${FILES_MAX} at a time`, true);
-        return null;
-    }
-    const big = picked.find((f) => f.size > FILE_MAX);
-    if (big) {
-        toast("The file is too large", `${big.name} — ${mb(big.size)} against a ceiling of ${mb(FILE_MAX)}`, true);
-        return null;
-    }
-    const total = have.reduce((sum, f) => sum + f.size, 0) + picked.reduce((sum, f) => sum + f.size, 0);
-    if (total > PACK_MAX) {
-        toast("They will not fit together", `${mb(total)} against a ceiling of ${mb(PACK_MAX)} per message`, true);
-        return null;
+// With partial: true, files that exceed a limit are named and skipped while the rest are read.
+export async function intake(picked, have, toast, rename, { partial = false } = {}) {
+    let accepted = picked;
+    if (partial) {
+        const kept = [];
+        const skipped = [];
+        let usedCount = have.length;
+        let usedBytes = have.reduce((sum, f) => sum + f.size, 0);
+        for (const f of picked) {
+            if (f.size > FILE_MAX) {
+                skipped.push(`${f.name} (${mb(f.size)} > ${mb(FILE_MAX)})`);
+            } else if (usedCount + 1 > FILES_MAX) {
+                skipped.push(`${f.name} (${mb(f.size)}, max ${FILES_MAX} files)`);
+            } else if (usedBytes + f.size > PACK_MAX) {
+                skipped.push(`${f.name} (${mb(f.size)}, pack ceiling ${mb(PACK_MAX)})`);
+            } else {
+                kept.push(f);
+                usedCount += 1;
+                usedBytes += f.size;
+            }
+        }
+        if (skipped.length > 0) {
+            toast(skipped.length === 1 ? "File was skipped" : "Some files were skipped", skipped.join(", "), true);
+        }
+        accepted = kept;
+        if (accepted.length === 0) return [];
+    } else {
+        if (have.length + picked.length > FILES_MAX) {
+            toast("Too many files",
+                `${have.length + picked.length} against a ceiling of ${FILES_MAX} at a time`, true);
+            return null;
+        }
+        const big = picked.find((f) => f.size > FILE_MAX);
+        if (big) {
+            toast("The file is too large", `${big.name} — ${mb(big.size)} against a ceiling of ${mb(FILE_MAX)}`, true);
+            return null;
+        }
+        const total = have.reduce((sum, f) => sum + f.size, 0) + picked.reduce((sum, f) => sum + f.size, 0);
+        if (total > PACK_MAX) {
+            toast("They will not fit together", `${mb(total)} against a ceiling of ${mb(PACK_MAX)} per message`, true);
+            return null;
+        }
     }
 
     // One at a time: a copy is drawn from the decoded picture, and a dozen
     // photos decoded at once is more memory than a phone gives a tab.
     try {
         const out = [];
-        for (const [i, f] of picked.entries()) out.push(await read(f, rename && rename(f, i)));
+        for (const [i, f] of accepted.entries()) out.push(await read(f, rename && rename(f, i)));
         return out;
     } catch (err) {
         toast("The file was not read", `${err.message}: the browser did not give up the contents`, true);

@@ -1,0 +1,564 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs","uplot":"/vendor/uplot.mjs","xterm":"/vendor/xterm.mjs","xterm-fit":"/vendor/xterm-fit.mjs"}}</script>
+<div id="app"></div>
+<div id="nofile-root"></div>
+<div id="failed-root"></div>
+<div id="settings-root"></div>
+<div id="share-status-wrap" hidden><p id="share-status"></p></div>
+<script type="module">
+import { render } from "preact";
+import { useEffect } from "preact/hooks";
+import { html } from "/src/html.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { WIDE } from "/src/ui/wide.js";
+import { App } from "/src/app.js";
+import { Settings } from "/src/screens/settings.js";
+import { useDraftFiles } from "/src/screens/chat/composer.js";
+import { intake } from "/src/screens/chat/tools.js";
+import { runSharePage } from "/src/sharepage.js";
+import { watchLaunchQueue } from "/src/share/ui.js";
+import { addShare, readShare, removeShare, SHARE_TEXT_MAX, SHARE_TTL_MS } from "/src/share/store.js";
+import { setNodes } from "/src/nodes.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+// quiet() knows what the fake host was asked, not the browser's own storage,
+// and what is shared is read from there: on a loaded machine it answers after
+// the screen has settled. Every opening and transaction counts as asked.
+const stored = counted((done) => done);
+const over = (target, ...events) => stored(new Promise((resolve) => {
+    for (const name of events) target.addEventListener(name, resolve);
+}));
+for (const [proto, call, events] of [
+    [IDBFactory.prototype, "open", ["success", "error"]],
+    [IDBDatabase.prototype, "transaction", ["complete", "abort"]],
+]) {
+    const plain = proto[call];
+    proto[call] = function (...args) {
+        const asked = plain.apply(this, args);
+        over(asked, ...events);
+        return asked;
+    };
+}
+// holds waits for what the browser does in its own time: a file read, a word
+// between windows.
+const holds = async (ok) => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 10));
+    return Boolean(ok());
+};
+const WIDE_MODE = window.matchMedia(WIDE).matches;
+const json = (body, status = 200) => new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", "X-Aacpanel": "test" },
+});
+const nowISO = () => new Date().toISOString();
+
+class FakeEventSource {
+    constructor() { this.readyState = 1; }
+    addEventListener() {}
+    close() {}
+}
+window.EventSource = FakeEventSource;
+
+let launchConsumer = null;
+Object.defineProperty(window, "launchQueue", {
+    configurable: true,
+    value: { setConsumer: (fn) => { launchConsumer = fn; } },
+});
+watchLaunchQueue();
+
+const remoteNode = {
+    id: 3,
+    name: "Selene",
+    address: "http://selene.local",
+    status: "online",
+    capabilities: { actions: ["session.send", "session.file"], routes: ["GET /peer/v1/chat", "GET /peer/v1/sessions/archive", "GET /peer/v1/sessions/names"] },
+};
+setNodes([remoteNode]);
+
+const profileMap = [{
+    id: 1,
+    profile: "personal",
+    label: "Personal",
+    groups: [{ id: 10, name: "Core", projects: [{ id: 11, name: "Panel", session: "live-sess", path: "/srv/panel" }] }],
+}];
+
+const liveSess = {
+    session: "live-sess",
+    sessionId: "id-live",
+    profile: "personal",
+    cwd: "/srv/panel",
+    project: { id: 11, name: "Panel", session: "live-sess", path: "/srv/panel" },
+    agent: "claude",
+    transport: "stream",
+    status: "idle",
+    pct: 22,
+    startedAt: "2026-12-29T09:00:00Z",
+    lastRequestAt: nowISO(),
+};
+const askSess = {
+    ...liveSess,
+    session: "ask-sess",
+    sessionId: "id-ask",
+    transport: "tmux",
+    status: "waiting",
+    waitingFor: "question",
+};
+const closedRow = {
+    sessionId: "id-closed",
+    name: "closed-sess",
+    cwd: "/srv/panel",
+    profile: "personal",
+    project: { id: 11, name: "Panel", session: "live-sess", path: "/srv/panel" },
+    model: "claude-opus-5",
+    pctMax: 30,
+    messages: 3,
+    lastAt: nowISO(),
+};
+const closedLiveSess = {
+    ...liveSess,
+    session: "closed-sess",
+    sessionId: "id-closed",
+    status: "idle",
+};
+const remoteSess = {
+    session: "3~node-worker",
+    sessionId: "id-remote",
+    profile: "3~personal",
+    cwd: "/srv/node",
+    agent: "claude",
+    transport: "stream",
+    status: "idle",
+    pct: 12,
+    startedAt: "2026-12-29T09:00:00Z",
+};
+
+let includeClosedLive = false;
+let askOpen = true;
+let execKinds = ["session.send", "session.file", "session.answer", "session.resume", "session.open", "session.stop", "session.dismiss"];
+const sentActions = [];
+
+window.fetch = counted(async (input, init = {}) => {
+    const u = new URL(String(input), location.href);
+    const p = u.pathname;
+    const method = (init.method || "GET").toUpperCase();
+
+    if (p === "/api/actions" && method === "POST") {
+        const body = init.body ? JSON.parse(String(init.body)) : {};
+        sentActions.push(body);
+        if (body.target === "ask-sess") askOpen = false;
+        return json({ ok: true, id: sentActions.length });
+    }
+    if (p === "/api/tree") return json({ stacks: [] });
+    if (p === "/api/host") {
+        const sessions = [liveSess, askSess, ...(includeClosedLive ? [closedLiveSess] : [])];
+        return json({
+            hostName: "test-host",
+            at: Math.floor(Date.now() / 1000),
+            host: { cpuPct: 5, cpus: 4, load: [0.1, 0.2, 0.3], mem: { pct: 20, used: 2e9, total: 1e10 }, disks: [], diskTemps: [], temps: [], net: [{ name: "eth0", rxRate: 0, txRate: 0 }], agents: ["claude"] },
+            profileMap,
+            sessions,
+            limits: { contours: [] },
+        });
+    }
+    if (p === "/api/n/3/host") {
+        return json({
+            hostName: "Selene",
+            at: Math.floor(Date.now() / 1000),
+            host: { cpuPct: 3, cpus: 4, load: [0.1, 0.1, 0.1], mem: { pct: 15, used: 1e9, total: 8e9 }, disks: [], diskTemps: [], temps: [], net: [{ name: "eth0", rxRate: 0, txRate: 0 }], agents: ["claude"] },
+            profileMap: [{ id: 1, profile: "personal", label: "Personal", groups: [] }],
+            sessions: [{ ...remoteSess, session: "node-worker", profile: "personal" }],
+            limits: { contours: [] },
+        });
+    }
+    if (p === "/api/nodes") return json({ nodes: [remoteNode] });
+    if (p === "/api/exec") return json({ available: true, kinds: execKinds });
+    if (p === "/api/endpoints") return json({ panel: "p", here: "public", endpoints: [] });
+    if (p === "/api/alerts") return json({ alerts: [], serviceAlerts: [] });
+    if (p === "/api/settings/sessions") return json({ showClosed: true, listCards: 30 });
+    if (p === "/api/settings") return json({ settings: [] });
+    if (p === "/api/history" || p === "/api/history/top") return json({ points: [], items: [] });
+    if (p === "/api/probes") return json({ probes: [] });
+    if (p === "/api/degradations") return json({ degradations: [] });
+    if (p === "/api/faults") return json({ blocks: [] });
+    if (p === "/api/profiles") return json({ profiles: profileMap });
+    if (p === "/api/usage/summary") return json({ summary: { agents: 0, tokensIn: 0, tokensOut: 0 }, subShareIn: 0, subShareOut: 0 });
+    if (p === "/api/usage/models") return json({ models: [] });
+    if (p === "/api/usage/series") return json({ buckets: [] });
+    if (p === "/api/usage/breakdown") return json({ rows: [] });
+    if (p === "/api/usage/tools") return json({ tools: [] });
+    if (p === "/api/usage/contours") return json({ contours: [] });
+    if (p === "/api/usage/scan") return json({ state: "idle", collected: false });
+    if (p === "/api/sessions/archive" || p === "/api/n/3/sessions/archive") {
+        return json({ rows: [closedRow], total: 1, limit: 20, offset: 0 });
+    }
+    if (p === "/api/sessions/names" || p === "/api/n/3/sessions/names") return json({ names: [] });
+    if (p === "/api/chat" || p === "/api/n/3/chat") {
+        const session = u.searchParams.get("session") || "";
+        if (session === "ask-sess" && askOpen) {
+            return json({
+                items: [{ role: "ai", pos: 1, at: nowISO(), text: "Need input." }],
+                first: 1,
+                last: 1,
+                total: 1,
+                moreBefore: false,
+                state: { ask: { toolUseId: "ask-1", at: nowISO(), questions: [{ text: "Proceed?", options: [{ label: "Yes" }, { label: "No" }] }] } },
+            });
+        }
+        return json({
+            items: [{ role: "ai", pos: 1, at: nowISO(), text: `Hello from ${session}` }],
+            first: 1,
+            last: 1,
+            total: 1,
+            moreBefore: false,
+            state: null,
+        });
+    }
+    if (p === "/api/acts") return json({ acts: [] });
+    if (p === "/api/briefs") return json({ briefs: [] });
+    if (p === "/api/artifacts") return json({ artifacts: [] });
+    if (p === "/api/secrets") return json({ secrets: [] });
+    if (p === "/api/session/commands") return json({ state: "ok", transport: "stream", list: [] });
+    if (p === "/api/session/switch") return json({ to: "" });
+    if (p === "/api/session/window") return json({ open: false });
+    if (p === "/api/term") return json({ available: true, route: true });
+    if (p === "/api/repo/changes") return json({ branch: "main", total: 1, files: [{ path: "README.md", status: "M" }], root: "/srv/panel" });
+    if (p === "/api/repo/tree") return json({ entries: [{ name: "README.md", path: "README.md", kind: "file", size: 42 }], total: 1, cut: false });
+    if (p === "/api/repo/file") return json({ path: "README.md", name: "README.md", kind: "text", lines: ["# Panel", "Line two"], total: 2, offset: 1, size: 42 });
+    if (p === "/api/version" || p === "/version") return json({ version: "test" });
+    return json({});
+});
+
+function SeedDraftFile({ targetKey, file }) {
+    const [, setFiles] = useDraftFiles(targetKey);
+    useEffect(() => { setFiles([file]); }, [targetKey]);
+    return null;
+}
+
+const openBtn = (name) => document.querySelector(`button.scopen[aria-label="open conversation ${name}"]`);
+const clickSession = async (name, step = "") => {
+    const btn = openBtn(name);
+    if (!btn) throw new Error(`session button not found: ${name} (step: ${step}, tabs: ${Array.from(document.querySelectorAll('[role="tab"], .pftab')).map((b) => b.textContent.trim()).join("|")}, btns: ${Array.from(document.querySelectorAll("button.scopen")).map((b) => b.getAttribute("aria-label")).join("|")})`);
+    btn.click();
+    await quiet();
+};
+// A toast stays three seconds, less than a screen may take to settle: it is waited for, not read after quiet().
+const sawToast = async (part) => {
+    const end = performance.now() + 5000;
+    while (performance.now() < end) {
+        if (toastText().toLowerCase().includes(part)) return true;
+        await new Promise((r) => setTimeout(r, 10));
+    }
+    return false;
+};
+const toastText = () => (document.querySelector(".toast")?.textContent || "").trim();
+const composerVal = () => document.querySelector(".composer textarea")?.value || "";
+const clipNames = () => Array.from(document.querySelectorAll(".clipped .clipname")).map((el) => el.textContent.trim());
+const shareBar = () => document.querySelector(".sharebar");
+const chatShareBar = () => {
+    const left = document.querySelector(".dkleft");
+    return Array.from(document.querySelectorAll(".sharebar")).find((el) => !left || !left.contains(el)) || null;
+};
+const listShareBar = () => document.querySelector(".dkleft .sharebar") || (!WIDE_MODE ? shareBar() : null);
+
+function makeDataTransfer({ files = [], text = "" } = {}) {
+    const dt = new DataTransfer();
+    for (const f of files) dt.items.add(f);
+    if (text) dt.setData("text/plain", text);
+    return dt;
+}
+
+(async () => {
+    const result = { wide: WIDE_MODE };
+    try {
+        await removeShare(null);
+        localStorage.clear();
+        localStorage.setItem("aacpanel.drafts", JSON.stringify({ "id-live": { text: "Existing draft", at: Date.now() } }));
+        localStorage.setItem("aacpanel.tab", "host");
+        localStorage.setItem("aacpanel.desktop.place", JSON.stringify({ section: "home", from: "", chat: { name: "live-sess", id: "id-live" } }));
+
+        // 1. /share page logic: XSS stays plain text, 70 KB text clipped, file:// decoded.
+        window.__xss = 0;
+        const xssText = '<img src=x onerror="window.__xss=1">';
+        const huge = "a".repeat(SHARE_TEXT_MAX + 6000);
+        const statusEl = document.getElementById("share-status");
+        await runSharePage({
+            hash: "#" + new URLSearchParams({ text: xssText }).toString(),
+            save: async () => { throw new Error(xssText); },
+            go: () => {},
+            statusEl,
+        });
+        const hugeParsed = await runSharePage({
+            hash: "#" + new URLSearchParams({ text: huge }).toString(),
+            save: async () => {},
+            go: () => {},
+            statusEl: null,
+        });
+        await removeShare(null);
+        const pathCheck = await runSharePage({
+            hash: "#" + new URLSearchParams([["path", "file:///tmp/demo%20file.txt"]]).toString(),
+            save: async () => {},
+            go: () => {},
+            statusEl: null,
+        });
+        result.xssExecuted = window.__xss !== 0 || !statusEl.textContent.includes(xssText);
+        result.hugeClipped = new TextEncoder().encode(hugeParsed.item.text).byteLength === SHARE_TEXT_MAX;
+        result.pathDecoded = pathCheck.item.paths[0] === "/tmp/demo file.txt";
+
+        // 2. Storage persistence, appending and TTL expiry.
+        const t0 = Date.now() - SHARE_TTL_MS - 5000;
+        await addShare({ text: "expired item" }, { now: t0 });
+        await addShare({ url: "https://example.com/item", title: "Example" });
+        await addShare({ files: [new File(["png1"], "p1.png", { type: "image/png" }), new File(["png2"], "p2.png", { type: "image/png" })] });
+        const pending1 = await readShare();
+        result.expiredDropped = !pending1.entries.some((e) => e.text === "expired item");
+        result.mergedTwoPictures = pending1.files.length === 2 && pending1.entries.length === 1;
+
+        // Seed existing attachment before mounting App.
+        const seedBox = document.createElement("div");
+        render(html`<${SeedDraftFile} targetKey="id-live" file=${{ name: "keep.txt", size: 4, data: btoa("keep") }} />`, seedBox);
+        await quiet();
+        render(null, seedBox);
+
+        // 3. Mount App: banner shows above ordinary sessions list.
+        const appRoot = document.getElementById("app");
+        render(html`<${ToastHost}><${GateHost}><${MenuHost}><${App} installable=${true} onInstall=${() => {}} /><//><//><//>`, appRoot);
+        await quiet();
+        result.bannerOverList = Boolean(shareBar())
+            && shareBar().textContent.includes("link, 2 pictures")
+            && shareBar().textContent.includes("Tap a session");
+        result.sessionsListShown = Boolean(openBtn("live-sess"));
+
+        // 4. Tap live session: appends to draft, preserves keep.txt, adds pictures, no auto-send, banner clears.
+        await clickSession("live-sess");
+        result.draftAppended = composerVal().includes("Existing draft") && composerVal().includes("https://example.com/item");
+        result.attachmentsMerged = await holds(() => ["keep.txt", "p1.png", "p2.png"].every((n) => clipNames().includes(n)));
+        result.noAutoSend = sentActions.length === 0;
+        result.bannerGoneAfterAccept = !shareBar();
+
+        // 5. New share arriving while a conversation is open must NOT dump into that conversation.
+        await addShare({ text: "arrive while open" });
+        window.dispatchEvent(new Event("focus"));
+        await quiet();
+        const stillInInbox = await readShare();
+        result.openChatProtected = Boolean(stillInInbox)
+            && Boolean(listShareBar())
+            && listShareBar().textContent.includes("Tap a session")
+            && Boolean(openBtn("live-sess"))
+            && !composerVal().includes("arrive while open");
+
+        // 6. Dismiss with X clears IDB and hides banner.
+        const closeBtn = document.querySelector(".sharebar-close");
+        const hadBeforeDismiss = Boolean(closeBtn);
+        if (closeBtn) closeBtn.click();
+        await quiet();
+        result.dismissCleared = hadBeforeDismiss && !shareBar() && (await readShare()) === null;
+
+        // 7. Closed session waits with banner, then lands automatically after Resume snapshot.
+        await addShare({ text: "for closed session" });
+        window.dispatchEvent(new Event("focus"));
+        await quiet();
+        await clickSession("closed-sess");
+        result.closedWaits = Boolean(chatShareBar()) && chatShareBar().textContent.includes("Resume to attach");
+        includeClosedLive = true;
+        window.dispatchEvent(new Event("online"));
+        await quiet();
+        result.closedLandedAfterResume = !shareBar() && composerVal().includes("for closed session");
+
+        // A session left without taking the share is no longer the one picked: a conversation a notification opens later does not get it.
+        if (!WIDE_MODE) {
+            includeClosedLive = false;
+            window.dispatchEvent(new Event("online"));
+            await quiet();
+            await addShare({ text: "not for a notification" });
+            window.dispatchEvent(new Event("focus"));
+            await quiet();
+            await clickSession("closed-sess", "7-left");
+            document.querySelector(".phead.talk .pclose").click();
+            await quiet();
+            navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "OPEN", url: "/app?session=live-sess" } }));
+            await quiet();
+            result.leftIsNotPicked = Boolean(document.querySelector(".composer textarea")) && !composerVal().includes("not for a notification") && Boolean(await readShare());
+            await removeShare(null);
+            window.dispatchEvent(new Event("focus"));
+            await quiet();
+            document.querySelector(".phead.talk .pclose")?.click();
+            await quiet();
+        } else {
+            result.leftIsNotPicked = true;
+        }
+
+        // 8. Session waiting on Ask holds banner, Terminal tab stays unlocked, then lands after answering.
+        await addShare({ text: "for ask session" });
+        window.dispatchEvent(new Event("focus"));
+        await quiet();
+        await clickSession("ask-sess");
+        result.askWaits = Boolean(chatShareBar()) && chatShareBar().textContent.includes("Answer to attach");
+        const termBtn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent.trim() === "Terminal");
+        if (termBtn) {
+            termBtn.click();
+            await quiet();
+            const stillTerm = termBtn.getAttribute("aria-pressed") === "true" || termBtn.classList.contains("on") || Boolean(document.querySelector(".termwrap, .termbox, .xterm"));
+            result.terminalUnlocked = stillTerm && Boolean(chatShareBar());
+            const feedBtn = Array.from(document.querySelectorAll("button")).find((b) => b.textContent.trim() === "Feed");
+            if (feedBtn) { feedBtn.click(); await quiet(); }
+        } else {
+            result.terminalUnlocked = !WIDE_MODE;
+        }
+        const yesBtn = Array.from(document.querySelectorAll(".actform label.bchoice-pick")).find((el) => el.textContent.includes("Yes"));
+        const yesInput = yesBtn ? yesBtn.querySelector("input") : null;
+        if (yesInput) yesInput.click();
+        await quiet();
+        const sendAskBtn = document.querySelector(".actform button.bdecision-send");
+        if (sendAskBtn && !sendAskBtn.disabled) sendAskBtn.click();
+        await quiet();
+        result.askLandedAfterAnswer = !shareBar() && composerVal().includes("for ask session");
+        if (!result.askLandedAfterAnswer) {
+            result.askDiag = { yes: Boolean(yesInput), send: Boolean(sendAskBtn), sendDis: sendAskBtn ? sendAskBtn.disabled : null, askOpen, bar: chatShareBar()?.textContent || "", comp: composerVal(), acts: sentActions.length, lastAct: sentActions[sentActions.length - 1] || null };
+        }
+
+        // 9. Remote session refuses host path and keeps banner visible over conversation AND desktop list, then recovers on local session.
+        await removeShare(null);
+        await addShare({ paths: ["/tmp/local-only.txt"] });
+        window.dispatchEvent(new Event("focus"));
+        await quiet();
+        const remoteTab = Array.from(document.querySelectorAll('[role="tab"], .pftab')).find((b) => b.textContent.includes("Selene"));
+        if (remoteTab) { remoteTab.click(); await quiet(); }
+        if (openBtn("node-worker")) {
+            await clickSession("node-worker");
+            const cBar = chatShareBar();
+            result.remoteRefusedPath = Boolean(cBar)
+                && cBar.textContent.includes("Pick another session")
+                && cBar.textContent.toLowerCase().includes("host path");
+            result.remoteDeskListBanner = !WIDE_MODE || Boolean(listShareBar());
+            // The same session pressed again refuses again, in sight.
+            if (WIDE_MODE) await clickSession("node-worker", "9-again");
+            result.refusedAgain = Boolean(chatShareBar()) && chatShareBar().textContent.includes("Pick another session");
+        } else {
+            result.remoteRefusedPath = false;
+            result.remoteDeskListBanner = false;
+        }
+        if (!WIDE_MODE) {
+            const backBtn = document.querySelector(".phead.talk .pclose, .phead.talk .pback");
+            if (backBtn) { backBtn.click(); await quiet(); }
+        }
+        const localTab = Array.from(document.querySelectorAll('[role="tab"], .pftab')).find((b) => b.textContent.toLowerCase().includes("personal"));
+        if (localTab) { localTab.click(); await quiet(); }
+        await clickSession("live-sess", "9-recover");
+        result.remoteRecoveryAttached = await holds(() => !shareBar() && (document.querySelector(".placedraft .placecard")?.textContent || "").includes("local-only.txt"));
+
+        // 10. launchQueue consumer stores opened files and reports getFile failures.
+        if (launchConsumer) {
+            await launchConsumer({ files: [{ getFile: async () => new File(["hello"], "opened.txt", { type: "text/plain" }) }] });
+            await quiet();
+        }
+        result.launchQueueShown = await holds(() => Boolean(listShareBar()) && listShareBar().textContent.includes("file"));
+        await removeShare(null);
+        window.dispatchEvent(new Event("focus"));
+        await quiet();
+        if (launchConsumer) {
+            await launchConsumer({ files: [{ getFile: async () => { throw new Error("disk unreadable"); } }] });
+        }
+        result.launchErrorToast = await sawToast("disk unreadable");
+        await quiet();
+
+        // 11. Partial intake keeps small files and names the oversized one; default intake rejects all.
+        const toasts = [];
+        const big = new File([new Uint8Array(1)], "huge.bin");
+        Object.defineProperty(big, "size", { value: 33 * 1024 * 1024 });
+        const small = new File(["ok"], "ok.txt", { type: "text/plain" });
+        const partialGot = await intake([big, small], [], (t, s) => toasts.push(`${t}: ${s}`), undefined, { partial: true });
+        const defaultGot = await intake([big, small], [], () => {});
+        result.partialIntakeOK = partialGot.length === 1 && partialGot[0].name === "ok.txt"
+            && defaultGot === null && toasts.some((m) => m.includes("huge.bin") && m.includes("32.0 MB"));
+
+        // 12. Desktop file open in viewer + drag-and-drop rules (textarea text native, textarea file captured, outside text appended).
+        if (WIDE_MODE) {
+            await clickSession("live-sess");
+            const filesBtn = document.querySelector(".cdfilesbutton");
+            if (filesBtn) { filesBtn.click(); await quiet(); }
+            const readmeBtn = Array.from(document.querySelectorAll(".cdside button")).find((b) => b.textContent.includes("README.md"));
+            if (readmeBtn) { readmeBtn.click(); await quiet(); }
+            const fileViewOpen = Boolean(document.querySelector(".cdfileview"));
+
+            await addShare({ text: "while file open" });
+            window.dispatchEvent(new Event("focus"));
+            await quiet();
+            await clickSession("live-sess");
+            result.fileOpenAccepts = await holds(() => fileViewOpen && !shareBar() && composerVal().includes("while file open"));
+
+            const host = document.querySelector(".dkchat");
+            const dropDT = makeDataTransfer({ files: [new File(["csv"], "stock_diff.csv", { type: "text/csv" })] });
+            host.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dropDT }));
+            await quiet();
+            const over = document.querySelector(".chatdrop.on");
+            result.dragOverlayShown = Boolean(over) && over.textContent.includes("Drop to attach to live-sess");
+            host.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dropDT }));
+            await quiet();
+            result.fileOpenDropAttached = await holds(() => fileViewOpen && !document.querySelector(".chatdrop.on") && clipNames().includes("stock_diff.csv"));
+            result.dropAttached = await holds(() => result.fileOpenDropAttached);
+
+            const ta = document.querySelector(".composer textarea");
+            const taTextEv = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: makeDataTransfer({ text: "drop-into-caret" }) });
+            ta.dispatchEvent(taTextEv);
+            await quiet();
+            result.textareaTextNative = !taTextEv.defaultPrevented && !composerVal().includes("drop-into-caret");
+
+            const taFileEv = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: makeDataTransfer({ files: [new File(["ta"], "ta.txt", { type: "text/plain" })] }) });
+            ta.dispatchEvent(taFileEv);
+            await quiet();
+            result.textareaFileAttached = await holds(() => taFileEv.defaultPrevented && clipNames().includes("ta.txt"));
+
+            const outTextEv = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: makeDataTransfer({ text: "dropped-on-feed" }) });
+            host.dispatchEvent(outTextEv);
+            await quiet();
+            result.outsideTextAppended = outTextEv.defaultPrevented && composerVal().includes("dropped-on-feed");
+
+            const missEvent = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: makeDataTransfer({ files: [new File(["x"], "x.txt")] }) });
+            window.dispatchEvent(missEvent);
+            result.missDropPrevented = missEvent.defaultPrevented;
+        }
+
+        // 13. Refusal when executor lacks session.file keeps banner visible with Pick another session.
+        render(null, appRoot);
+        execKinds = ["session.send", "session.answer", "session.resume", "session.open", "session.stop", "session.dismiss"];
+        await removeShare(null);
+        await addShare({ files: [new File(["no"], "blocked.txt", { type: "text/plain" })] });
+        const noFileRoot = document.getElementById("nofile-root");
+        render(html`<${ToastHost}><${GateHost}><${MenuHost}><${App} installable=${true} onInstall=${() => {}} /><//><//><//>`, noFileRoot);
+        await quiet();
+        await clickSession("live-sess");
+        const nfBar = chatShareBar();
+        result.noFileExecRefused = Boolean(nfBar) && nfBar.textContent.includes("Pick another session");
+        render(null, noFileRoot);
+        execKinds = ["session.send", "session.file", "session.answer", "session.resume", "session.open", "session.stop", "session.dismiss"];
+        await removeShare(null);
+
+        // 14. ?share=failed shows an error toast and clears the query parameter.
+        history.replaceState(history.state, "", "/fixture.html?share=failed");
+        const failedRoot = document.getElementById("failed-root");
+        render(html`<${ToastHost}><${GateHost}><${MenuHost}><${App} installable=${true} onInstall=${() => {}} /><//><//><//>`, failedRoot);
+        result.failedQueryToast = await sawToast("share failed") && !location.search.includes("share=failed");
+        await quiet();
+        render(null, failedRoot);
+
+        // 15. Settings card "share to a session".
+        const setRoot = document.getElementById("settings-root");
+        render(html`<${ToastHost}><${GateHost}><${Settings} onClose=${() => {}} exec=${{ available: true }} installable=${true} onInstall=${() => {}} /><//><//>`, setRoot);
+        await quiet();
+        const bm = setRoot.querySelector(".sharebm");
+        const inst = setRoot.querySelector(".sharebtn");
+        result.settingsHasCard = setRoot.textContent.includes("share to a session");
+        result.settingsBookmarkletOK = WIDE_MODE ? Boolean(bm && decodeURIComponent(bm.href).includes("/share#") && !decodeURIComponent(bm.href).includes("/share?")) : !bm;
+        result.settingsInstallBtn = Boolean(inst && inst.textContent.includes("Install the app"));
+    } catch (err) {
+        result.error = String((err && err.stack) || err);
+    }
+    window.done = result;
+})();
+</script>

@@ -600,6 +600,15 @@ agents the check says so and skips it. The check changes nothing else.
 
 **`./install.sh enroll`** gives a code for another device, with its countdown.
 
+**Optional Dolphin service menu (KDE).** To send local file paths straight into
+a session without uploading bytes, install `deploy/share-to-aacpanel.desktop`
+with the executable bit required by KDE:
+`install -Dm755 deploy/share-to-aacpanel.desktop ~/.local/share/kio/servicemenus/share-to-aacpanel.desktop`.
+Replace the default `http://127.0.0.1:8777` URL in `Exec=` (or export
+`AACPANEL_URL`) with your panel's address. It opens `/share#path=…`, so paths
+stay in the URL fragment and out of proxy logs. The panel works unchanged
+without this file.
+
 **`./install.sh update [--to P]`** moves the clone on and updates the whole
 stack. A clone on a branch pulls it (`git pull --ff-only`); a clone on a release
 goes to the newest release of its paradigm. Releases are tagged `vP.M.m`:

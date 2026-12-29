@@ -14,6 +14,7 @@ import { SecretsShelf } from "./secrets.js";
 import { BriefGuide } from "./settings/briefguide.js";
 import { SessionListPrefs } from "./settings/sessions.js";
 import { ConnectedPanels } from "./settings/peers.js";
+import { bookmarkletURL } from "../share/store.js";
 
 const SETTINGS_URL = "/api/settings";
 
@@ -34,7 +35,7 @@ function useSettings() {
     return state;
 }
 
-export function Settings({ onClose, exec }) {
+export function Settings({ onClose, exec, installable = false, onInstall = null }) {
     const wide = useWide();
     const scrim = useScrimClose(onClose);
 
@@ -67,7 +68,7 @@ export function Settings({ onClose, exec }) {
                             ${Icon.close()}
                         </button>
                     </div>
-                    <div class="dkmodalbody"><${List} state=${state} exec=${exec} /></div>
+                    <div class="dkmodalbody"><${List} state=${state} exec=${exec} installable=${installable} onInstall=${onInstall} /></div>
                 </div>
             </div>
         `;
@@ -77,13 +78,13 @@ export function Settings({ onClose, exec }) {
         <${BackHead} onBack=${onClose} label="back">
             <h2>Settings</h2>
         <//>
-        <${List} state=${state} exec=${exec} />
+        <${List} state=${state} exec=${exec} installable=${installable} onInstall=${onInstall} />
     `;
 }
 
-function List({ state, exec }) {
+function List({ state, exec, installable, onInstall }) {
     return html`
-        <${Device} />
+        <${Device} installable=${installable} onInstall=${onInstall} />
 
         <${SessionListPrefs} />
 
@@ -120,7 +121,7 @@ function List({ state, exec }) {
 // Device holds what belongs to this browser rather than to the host. The
 // microphone is the device's, so a phone that dictates and a desk that does not
 // is an ordinary arrangement, and the switch is kept here and nowhere else.
-function Device() {
+function Device({ installable, onInstall }) {
     const toast = useToast();
     const heard = Boolean(speech());
     const [on, setOn] = useState(() => dictation());
@@ -165,7 +166,46 @@ function Device() {
                 : html`<p class="hint">This browser has no speech recognition, so there is nothing to turn on.</p>`}
         </section>
 
+        <${ShareCard} installable=${installable} onInstall=${onInstall} />
+
         <${Installed} />
+    `;
+}
+
+function ShareCard({ installable, onInstall }) {
+    const wide = useWide();
+    const toast = useToast();
+    const standalone = typeof window !== "undefined"
+        && ((window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || Boolean(navigator.standalone));
+    const canInstall = !standalone && Boolean(installable && onInstall);
+    const origin = typeof location !== "undefined" ? location.origin : "";
+    const bookmark = bookmarkletURL(origin);
+
+    return html`
+        <section class="card setrow">
+            <div class="setline">
+                <span class="setkey">share to a session</span>
+            </div>
+            ${wide
+                ? html`
+                    <p class="setval">Drag this button to the bookmarks bar. On any page it sends the address and the selected text here.</p>
+                    <a class="btn sharebm" href=${bookmark}
+                       onClick=${(event) => {
+                           event.preventDefault();
+                           toast("Drag to the bookmarks bar", "Drop this button onto your browser's bookmarks bar.");
+                       }}>
+                        ${Icon.send()}
+                        <span>Share to aacpanel</span>
+                    </a>
+                    <p class="setval">Installed as an app, the panel also stands in Open with, and in the Share menu of Windows.</p>
+                `
+                : html`
+                    <p class="setval">Installed as an app, the panel stands in the Share menu of this phone.</p>
+                `}
+            ${canInstall && html`
+                <button class="btn sharebtn" type="button" onClick=${onInstall}>Install the app</button>
+            `}
+        </section>
     `;
 }
 

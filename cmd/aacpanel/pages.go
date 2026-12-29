@@ -109,6 +109,36 @@ func embedFile(name, contentType string) http.Handler {
 	})
 }
 
+const sharePageCSP = "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+// sharePage serves the static landing page for /share#... without auth or host data.
+func sharePage() http.Handler {
+	body, err := web.FS.ReadFile("share.html")
+	if err != nil {
+		log.Printf("the frontend is not built: share.html is unavailable (%v); build it with `go run ./cmd/webbuild`", err)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "the frontend is not built", http.StatusServiceUnavailable)
+		})
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		h.Set("Cache-Control", "no-cache")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", sharePageCSP)
+		w.Write(body)
+	})
+}
+
+// shareFallback answers a share POST that reached the server without a service worker.
+// It never reads or stores the body; the page asks the person to share again once ready.
+func (s *Server) shareFallback(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/app?share=retry", http.StatusSeeOther)
+}
+
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	if s.auth.Authorized(r) {
 		http.Redirect(w, r, safeNext(r.URL.Query().Get("next")), http.StatusSeeOther)

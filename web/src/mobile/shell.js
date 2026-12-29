@@ -28,6 +28,7 @@ import { loadContourInstances, resolvePluginContour, useContourChips } from "../
 import { PluginStrip } from "../ui/pluginchips.js";
 import { ContourPlugins, PluginInstall, PluginPage, PluginSettings } from "../screens/plugins.js";
 import { LinkContext, useSessionLinks } from "../links.js";
+import { useShare } from "../share/ui.js";
 
 const TAB_KEY = "aacpanel.tab";
 
@@ -123,6 +124,14 @@ export function MobileShell({
         } catch (err) {
         }
     }, []);
+
+    const share = useShare();
+    const shareArrival = share ? share.arrival : 0;
+    useEffect(() => {
+        if (!shareArrival || !share || !share.pending) return;
+        setMenu(false);
+        goTab("sessions");
+    }, [shareArrival, goTab]);
 
     const [want, setWant] = useState(null);
     const goHome = useCallback((name, id, toAct = null, archived = false, profile = "") => {
@@ -307,7 +316,7 @@ export function MobileShell({
                     : page === "accounts"
                     ? html`<${Accounts} snapshot=${snapshot} at=${accountAt} onBack=${() => setPage(null)} onTerm=${term.route ? goTerm : null} />`
                     : page === "settings"
-                    ? html`<${Settings} onClose=${() => setPage(null)} exec=${exec} />`
+                    ? html`<${Settings} onClose=${() => setPage(null)} exec=${exec} installable=${installable} onInstall=${onInstall} />`
                     : page === "profiles"
                     ? html`<${Profiles} sessions=${snapshot && snapshot.sessions} />`
                     : page === "journal"
@@ -449,6 +458,7 @@ export function MobileShell({
                     onTerm=${term.route ? goTerm : null}
                     onContour=${setActiveContour}
                     onPlugins=${openPluginsList}
+                    shareArrival=${shareArrival}
                 onUsage=${() => setPage("usage")} onAccount=${openAccount} />`}
             </main>
 
@@ -515,13 +525,13 @@ export function MobileShell({
 function Screen({
     tab, tree, snapshot, sessionsSnapshot, nodesLoading, filter, onFilter, open, onToggle, onLogs, onDone, wait, exec, treeError, hostError, ageSec,
     history, faults, onLayer, onChat, want, onWanted, onUsage, terms, wantTerm, onWantedTerm, onTerm, onSession, onAccount,
-    onContour, onPlugins,
+    onContour, onPlugins, shareArrival = 0,
 }) {
     if (tab === "sessions") {
         return html`<${Sessions} snapshot=${sessionsSnapshot || snapshot} nodesLoading=${nodesLoading} error=${hostError} ageSec=${ageSec} filter=${filter}
             exec=${exec} wait=${wait} faults=${faults} onLayer=${onLayer} onChat=${onChat}
             want=${want} onWanted=${onWanted} onUsage=${onUsage} onTerm=${onTerm} onAccount=${onAccount}
-            onContour=${onContour} onPlugins=${onPlugins} />`;
+            onContour=${onContour} onPlugins=${onPlugins} shareArrival=${shareArrival} />`;
     }
     if (tab === "terminals" && terms) {
         return html`<${Terminals} snapshot=${snapshot} exec=${exec} onLayer=${onLayer}

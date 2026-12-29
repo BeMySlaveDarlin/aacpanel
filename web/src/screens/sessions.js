@@ -23,6 +23,7 @@ import { Tasks } from "./tasks.js";
 import { ContourPlugins, PluginPage } from "./plugins.js";
 import { contourLabel, contourOnline, isRemote, looksRemoteKey, nodeExec, nodeIdOf, nodeStateForContour, orderContourNames, useNodeTick } from "../nodes.js";
 import { linkChat } from "../links.js";
+import { ShareBanner, useShare } from "../share/ui.js";
 
 // sessionChips reports that the sessions tab has no chips.
 export function sessionChips() {
@@ -43,8 +44,9 @@ export function Sessions(props) {
     `;
 }
 
-function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount, onContour, onPlugins }) {
+function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait, faults = [], onLayer, onChat, want, onWanted, pick, onUsage, onTerm, onAccount, onContour, onPlugins, shareArrival = 0 }) {
     useNodeTick();
+    const share = useShare();
     const [project, setProject] = useState(null);
     useAnswers();
 
@@ -66,8 +68,25 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
     const [shown, setShown] = useState([]);
 
     const [chat, setChat] = useState(null);
-    const openChat = (name, id) =>
-        pick ? pick({ name, id: id || null }) : setChat({ name, id: id || null });
+    const openChat = (name, id) => {
+        if (share && share.pending) share.pick();
+        if (pick) pick({ name, id: id || null });
+        else setChat({ name, id: id || null });
+    };
+
+    useEffect(() => {
+        if (!shareArrival || !share || !share.pending) return;
+        setChat(null);
+        setProject(null);
+        setPast(false);
+        setSettings(0);
+        setTasks(null);
+        setLocalPlugins(null);
+    }, [shareArrival]);
+
+    useEffect(() => {
+        if (share && share.picked && !chat && !pick) share.unpick();
+    }, [Boolean(share && share.picked), Boolean(chat)]);
 
     useEffect(() => {
         if (!want) return;
@@ -139,6 +158,7 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
             wait=${wait}
             archive=${recent.find((r) => r.sessionId === chat.id) || null}
             toAct=${chat.toAct || null}
+            shareAccept=${Boolean(share && share.picked)}
             onBack=${() => setChat((cur) => (cur && cur.from) || null)}
             onUsage=${onUsage}
             onTerm=${isRemote(chat.name) ? null : onTerm}
@@ -230,6 +250,10 @@ function SessionsTab({ snapshot, nodesLoading = false, error, ageSec, exec, wait
                 error="the session collector did not run — the list is empty not because there are no sessions"
                 hint="they are counted by aacpanel-agent on the host — why it did not work is said in the line above."
             />
+        `}
+
+        ${share && share.pending && html`
+            <${ShareBanner} bundle=${share.pending} hint="Tap a session" onDismiss=${share.dismiss} />
         `}
 
         <${Pages}

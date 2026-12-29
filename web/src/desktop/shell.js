@@ -34,6 +34,7 @@ import { MapSettings } from "./settings.js";
 import { MenuHost } from "./menu.js";
 import { MAX, MIN, useScale } from "./scale.js";
 import { LinkContext, linkChat, useSessionLinks } from "../links.js";
+import { ShareBanner, useShare } from "../share/ui.js";
 
 export const SECTIONS = [
     { id: "home", label: "Home", icon: Icon.orbit },
@@ -181,6 +182,7 @@ export function DesktopShell({
     snapshot, sessionsSnapshot = null, nodesLoading = false,
     tree, treeError, hostError, ageSec, history, faults, alerts, openAlerts,
     exec, onRefresh, wait, theme, onTheme, updateReady, updating, onApplyUpdate, route, jump, onJumped,
+    installable = false, onInstall = null,
 }) {
     const viewSnapshot = sessionsSnapshot || snapshot;
     // Read once, as the shell starts: afterwards the state is the truth and
@@ -333,6 +335,20 @@ export function DesktopShell({
         setPanel((cur) => (cur === "journal" || (PANELS[id] || []).some((p) => p.id === cur) ? cur : null));
     }, []);
     const goBack = useCallback(() => goSection(from || "home"), [goSection, from]);
+
+    const share = useShare();
+    const shareArrival = share ? share.arrival : 0;
+    useEffect(() => {
+        if (!shareArrival || !share || !share.pending) return;
+        setTasks(null);
+        setPluginRoute(null);
+        setSettings(false);
+        setMapOpen(false);
+        goSection("sessions");
+    }, [shareArrival, goSection]);
+    useEffect(() => {
+        if (share && share.picked && !chat) share.unpick();
+    }, [Boolean(share && share.picked), Boolean(chat)]);
 
     // A chip of the status line opens the page of the accounts on its card;
     // opening the page otherwise opens it on none.
@@ -492,7 +508,13 @@ export function DesktopShell({
             limits=${viewSnapshot && viewSnapshot.limits}
             current=${chat && chat.name}
             currentId=${chat && chat.id}
-            onPick=${showChat}
+            onPick=${(target) => {
+                showChat(target);
+                if (share && share.pending) share.pick();
+            }}
+            shareBanner=${share && share.pending && (!share.picked || Boolean(share.refusal))
+                ? html`<${ShareBanner} bundle=${share.pending} hint="Tap a session" onDismiss=${share.dismiss} />`
+                : null}
             onTerm=${term.route ? openTerm : null}
             onSettings=${openMapAt}
             onTasks=${openTasks}
@@ -697,6 +719,7 @@ export function DesktopShell({
                 wait=${wait}
                 archive=${chat.archived ? chat.row : null}
                 toAct=${chat.toAct || null}
+                shareAccept=${Boolean(share && share.picked)}
                 onBack=${() => {
                     if (chat && chat.from) {
                         openChat(chat.from);
@@ -852,7 +875,7 @@ export function DesktopShell({
                 </footer>
 
 
-                ${settings && html`<${Settings} onClose=${() => setSettings(false)} exec=${exec} />`}
+                ${settings && html`<${Settings} onClose=${() => setSettings(false)} exec=${exec} installable=${installable} onInstall=${onInstall} />`}
 
                 ${mapOpen && html`
                     <${MapSettings}

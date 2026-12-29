@@ -5212,6 +5212,31 @@ previous conversation at its saved scroll position, and composer attachments
 survive the jump. The link context memoizes strictly on the set of known names
 and task numbers so routine snapshots do not re-render the feed.
 
+**Sharing into a session.** Items shared from other apps land in an IndexedDB
+inbox (`aacpanel-share`) that survives reloads and sign-in, merges new shares
+into pending ones, and drops entries older than 24 hours; `toLogin` carries no
+share payload. While anything waits in the inbox, both shells open the ordinary
+Sessions list with a banner above it (summary, `Tap a session`, and discard);
+picking a session appends text and links to its draft, adds files via partial
+`intake` (skipping and naming oversized files while keeping the rest), places a
+host path as `> [file /abs/path]` (and any extra paths as text), and never
+auto-sends. If the picked session is closed, waiting for an answer, or on
+another machine refusing host paths, the banner waits over the conversation and
+applies automatically once writable (or lets the person switch or discard). The
+inbox takes input from five doors: Web Share Target (`POST /share`, intercepted
+in the service worker before `releasedUntil` and redirecting 303 to `/app`;
+without a worker the server returns 303 `/app?share=retry` without reading the
+body, and a worker error returns 303 `/app?share=failed`), `file_handlers` with
+`launch_handler: navigate-existing` (so Chromium delivers `share_target` POSTs
+to an open window) and `launchQueue` (wired before `/login`, surfacing read and
+write errors), the unauthenticated `/share#…` landing page (fragment only so
+text stays out of proxy logs, 64 KB UTF-8 text cap, strict CSP, plain text
+output only, redirecting with `location.replace` so Back never re-imports), desktop drag-and-drop onto `.dkchat` (with a window-level
+file drop guard so misses do not navigate away), and the optional Dolphin
+service menu in `deploy/share-to-aacpanel.desktop`. Settings under **This
+device** exposes the desktop bookmarklet (targeting `/share#`) and `Install the
+app` when installable.
+
 **The page has no external domains at all.** The fonts are vendored and lie in
 the precache together with the shell: without them the panel, opened with no
 network, is drawn in a system font — that is, it looks unlike itself exactly

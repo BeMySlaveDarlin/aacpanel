@@ -76,7 +76,9 @@ func TestAPIBaseInterceptLivesInOneModule(t *testing.T) {
 		if name != "src/api.js" && (strings.Contains(code, "window.fetch =") || strings.Contains(code, "window.EventSource =")) {
 			t.Errorf("%s: a second fetch/EventSource intercept — the route of requests is described by one module", name)
 		}
-		if strings.Contains(code, "location.replace(") {
+		// sharepage.js is a one-shot landing redirect: keeping /share#... in history
+		// would re-import the fragment whenever the person presses Back.
+		if name != "src/sharepage.js" && strings.Contains(code, "location.replace(") {
 			t.Errorf("%s: a location.replace jump — the page does not move", name)
 		}
 	}

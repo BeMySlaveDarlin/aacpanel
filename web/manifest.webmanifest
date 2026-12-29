@@ -11,6 +11,66 @@
   "orientation": "portrait",
   "background_color": "#070c14",
   "theme_color": "#070c14",
+  "launch_handler": {
+    "client_mode": ["navigate-existing", "auto"]
+  },
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        { "name": "files", "accept": ["*/*"] }
+      ]
+    }
+  },
+  "file_handlers": [
+    {
+      "action": "/app",
+      "name": "Share to a session",
+      "accept": {
+        "text/plain": [".txt", ".log", ".env", ".ini", ".cfg", ".conf", ".diff", ".patch", ".csv", ".tsv"],
+        "text/markdown": [".md", ".markdown"],
+        "text/html": [".html", ".htm"],
+        "text/css": [".css", ".scss", ".less"],
+        "text/javascript": [".js", ".mjs", ".cjs", ".jsx"],
+        "text/typescript": [".ts", ".tsx"],
+        "application/json": [".json", ".jsonl", ".webmanifest"],
+        "application/xml": [".xml", ".svg"],
+        "application/yaml": [".yaml", ".yml"],
+        "application/toml": [".toml"],
+        "text/x-python": [".py", ".pyi"],
+        "text/x-go": [".go"],
+        "text/x-rust": [".rs"],
+        "text/x-c": [".c", ".h", ".cc", ".cpp", ".hpp"],
+        "text/x-java": [".java", ".kt"],
+        "text/x-shellscript": [".sh", ".bash", ".zsh"],
+        "application/sql": [".sql"],
+        "image/*": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".heic", ".heif", ".ico"],
+        "application/pdf": [".pdf"],
+        "application/rtf": [".rtf"],
+        "application/msword": [".doc"],
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": [".docx"],
+        "application/vnd.ms-excel": [".xls"],
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
+        "application/vnd.ms-powerpoint": [".ppt"],
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": [".pptx"],
+        "application/vnd.oasis.opendocument.text": [".odt"],
+        "application/vnd.oasis.opendocument.spreadsheet": [".ods"],
+        "application/vnd.oasis.opendocument.presentation": [".odp"],
+        "application/zip": [".zip"],
+        "application/gzip": [".gz", ".tgz"],
+        "application/x-tar": [".tar"],
+        "application/x-7z-compressed": [".7z"],
+        "application/vnd.rar": [".rar"],
+        "audio/*": [".mp3", ".wav", ".ogg", ".opus", ".flac", ".m4a", ".aac"],
+        "video/*": [".mp4", ".webm", ".mkv", ".mov", ".avi"]
+      }
+    }
+  ],
   "icons": [
     { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

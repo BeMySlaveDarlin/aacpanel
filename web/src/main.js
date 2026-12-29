@@ -8,6 +8,7 @@ import { ToastHost, useToast } from "./ui/toasts.js";
 import { html } from "./html.js";
 import * as pwa from "./pwa.js";
 import * as api from "./api.js";
+import { watchLaunchQueue } from "./share/ui.js";
 
 import "../vendor/uplot.css";
 import "../vendor/xterm.css";
@@ -89,6 +90,7 @@ function stuckWhy(held) {
 }
 
 api.install();
+watchLaunchQueue();
 
 const root = document.getElementById("app");
 if (root) {

@@ -1,0 +1,140 @@
+/* Incoming share banner, desktop drop target and Settings share card. */
+
+.sharebar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    min-width: 0;
+    margin: .35rem .55rem;
+    padding: .45rem .55rem;
+    border: var(--hair) solid color-mix(in srgb, var(--accent) 55%, transparent);
+    border-radius: var(--r-card);
+    background: var(--accent-bg);
+    color: var(--ink);
+    font-size: var(--t-sm);
+}
+
+.sharebar-ico {
+    flex: none;
+    display: grid;
+    place-items: center;
+    color: var(--accent);
+}
+
+.sharebar-ico svg {
+    width: var(--i-md);
+    height: var(--i-md);
+}
+
+.sharebar-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: .1rem .5rem;
+}
+
+.sharebar-what {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.sharebar-hint {
+    font-size: var(--t-xs);
+    color: var(--ink-dim);
+}
+
+.sharebar-close {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-small);
+    background: none;
+    color: var(--ink-dim);
+    cursor: pointer;
+}
+
+.sharebar-close svg {
+    width: var(--i-sm);
+    height: var(--i-sm);
+}
+
+.sharebar-close:hover {
+    color: var(--ink);
+    background: var(--surface-2);
+}
+
+.sharebm, .sharebtn {
+    align-self: flex-start;
+    width: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    margin-block: .25rem;
+    text-decoration: none;
+}
+
+.sharebm svg {
+    width: var(--i-sm);
+    height: var(--i-sm);
+    flex: none;
+}
+
+.chatdrop {
+    display: none;
+}
+
+@media (min-width: 1100px) {
+    .dkchat {
+        position: relative;
+    }
+
+    .chatdrop {
+        position: absolute;
+        inset: 0;
+        z-index: 30;
+        display: none;
+        place-items: center;
+        padding: 1.5rem;
+        pointer-events: none;
+        background: color-mix(in srgb, var(--bg) 55%, transparent);
+        border: 1.5px solid var(--accent);
+        border-radius: var(--r-card);
+    }
+
+    .chatdrop.on {
+        display: grid;
+    }
+
+    .chatdrop-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        max-width: 100%;
+        padding: .6rem 1rem;
+        border-radius: var(--r-card);
+        background: var(--accent);
+        color: var(--on-accent);
+        font-size: var(--t-md);
+        font-weight: 600;
+        box-shadow: var(--toast-drop);
+        overflow-wrap: anywhere;
+    }
+
+    .sharebar-close {
+        width: 28px;
+        height: 28px;
+    }
+
+    .chatdrop-pill svg {
+        width: var(--i-md);
+        height: var(--i-md);
+        flex: none;
+    }
+}
