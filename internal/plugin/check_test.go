@@ -11,7 +11,12 @@ import (
 )
 
 func TestCheckScaffoldPasses(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "starter")
+	// The starter is built wherever it stands, under a .git that is not one too.
+	top := t.TempDir()
+	if err := os.Mkdir(filepath.Join(top, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(top, "starter")
 	if err := Scaffold(ScaffoldOptions{Name: "starter", Dir: dir, Build: true}); err != nil {
 		t.Fatalf("Scaffold: %v", err)
 	}

@@ -253,7 +253,7 @@ func TestPluginInstallApproveUpdateAndSourceIsolationPG(t *testing.T) {
 	if err := os.WriteFile(mainPath, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	buildCmd := exec.Command("go", "build", "-o", "bin/server", ".")
+	buildCmd := exec.Command("go", "build", "-buildvcs=false", "-o", "bin/server", ".")
 	buildCmd.Dir = src
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("rebuild failed: %v\n%s", err, out)

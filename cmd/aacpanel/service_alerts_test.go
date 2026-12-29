@@ -21,7 +21,7 @@ import (
 func buildExecBinary(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "aacpanel-exec")
-	cmd := exec.Command("go", "build", "-o", bin, "../aacpanel-exec")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "../aacpanel-exec")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build aacpanel-exec: %v\n%s", err, out)
 	}

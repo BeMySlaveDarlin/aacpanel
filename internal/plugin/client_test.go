@@ -111,7 +111,7 @@ func main() {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("go", "build", "-o", "bin/server", ".")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", "bin/server", ".")
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build probe plugin: %v: %s", err, string(out))
@@ -277,7 +277,7 @@ func main() {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.Command("go", "build", "-o", "bin/server", ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", "bin/server", ".")
 	build.Dir = dir
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build drain plugin: %v: %s", err, out)

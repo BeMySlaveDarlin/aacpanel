@@ -100,7 +100,10 @@ func Scaffold(opts ScaffoldOptions) error {
 	}
 
 	if opts.Build {
-		cmd := exec.Command("go", "build", "-o", "bin/server", ".")
+		// A plugin needs no stamp of its repository, and asking for one fails
+		// under a .git that git does not read, such as the empty one the
+		// sandbox of codex leaves above a temporary directory.
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", "bin/server", ".")
 		cmd.Dir = absDir
 		out, err := cmd.CombinedOutput()
 		if err != nil {

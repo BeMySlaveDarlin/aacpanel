@@ -27,7 +27,7 @@ func TestTheRefusalsOfABareMachine(t *testing.T) {
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "aacpanel-install")
-	build := exec.Command("go", "build", "-o", bin, ".")
+	build := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("the installer did not build: %v\n%s", err, out)
