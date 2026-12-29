@@ -147,6 +147,23 @@ func (l *Link) Ready(ctx context.Context) error {
 	}
 }
 
+// uncompacted puts into a thread's configuration what keeps codex from
+// summarizing the conversation on its own: the panel's context cap restarts a
+// session with a handoff, and a summary would come first. Counted over the
+// whole context, the limit is held to nine tenths of the window whatever the
+// configuration says; counted over what came after the opening instructions it
+// is taken as given, and no window is as large as this one. codex still
+// summarizes at the very edge of the window, which nothing turns off, and
+// /compact by hand works as before.
+func uncompacted(config map[string]any) map[string]any {
+	if config == nil {
+		config = map[string]any{}
+	}
+	config["model_auto_compact_token_limit"] = 1_000_000_000
+	config["model_auto_compact_token_limit_scope"] = "body_after_prefix"
+	return config
+}
+
 // params carries the same launch overrides into a start and a recovery.
 // approvalPolicy "untrusted" is never sent: codex 0.174 rejects it.
 func (b Begin) params() map[string]any {
@@ -160,7 +177,7 @@ func (b Begin) params() map[string]any {
 			params[key] = value
 		}
 	}
-	config := map[string]any{}
+	config := uncompacted(nil)
 	if b.Workspace {
 		if !b.HomeNetwork {
 			config["sandbox_workspace_write.network_access"] = true
@@ -175,9 +192,7 @@ func (b Begin) params() map[string]any {
 	if b.Tools != "" {
 		maps.Copy(config, toolsConfig(b.Tools, b.Allowed))
 	}
-	if len(config) > 0 {
-		params["config"] = config
-	}
+	params["config"] = config
 	return params
 }
 
@@ -322,9 +337,11 @@ func (l *Link) ResumeWith(ctx context.Context, threadID, cwd, model, effort stri
 	if model != "" {
 		params["model"] = model
 	}
+	config := uncompacted(nil)
 	if effort != "" {
-		params["config"] = map[string]any{"model_reasoning_effort": effort}
+		config["model_reasoning_effort"] = effort
 	}
+	params["config"] = config
 	if err := within(ctx, c, "thread/resume", params, &out); err != nil {
 		return "", err
 	}
@@ -397,10 +414,11 @@ func (l *Link) Reconnect(ctx context.Context, threadID, tools string, allowed []
 	if err := within(ctx, c, "thread/resume", map[string]any{"threadId": threadID, "excludeTurns": true}, &before); err != nil {
 		return err
 	}
-	params := map[string]any{"threadId": threadID, "excludeTurns": true}
+	config := uncompacted(nil)
 	if tools != "" {
-		params["config"] = toolsConfig(tools, allowed)
+		maps.Copy(config, toolsConfig(tools, allowed))
 	}
+	params := map[string]any{"threadId": threadID, "excludeTurns": true, "config": config}
 	lost := l.reload(ctx, c, threadID, before, params)
 	var unsettled Unsettled
 	if lost != nil && !errors.As(lost, &unsettled) {

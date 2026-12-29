@@ -161,7 +161,7 @@ func TestReconnectedHeldThreadRecoversWithCurrentPanelTools(t *testing.T) {
 				if len(after) != 0 {
 					t.Fatalf("reconnect filled an empty mark: %s", after)
 				}
-				want = map[string]any{}
+				want = map[string]any{"config": neverSummarized(nil)}
 			} else if got := params(t, after); !reflect.DeepEqual(got, want) {
 				t.Fatalf("reconnect kept the wrong recovery settings: %s, want %v", after, want)
 			}

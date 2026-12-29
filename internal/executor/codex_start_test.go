@@ -44,9 +44,11 @@ func TestAResumedCodexThreadKeepsItsArchivedParent(t *testing.T) {
 // withTools is the configuration of a thread the panel starts: what the map
 // chose, and the panel's MCP server beside the servers of config.toml, the
 // tools a claude session is allowed running without a request to the person
-// and the letter asking.
+// and the letter asking, and codex kept from summarizing the conversation on
+// its own.
 func withTools(config map[string]any) map[string]any {
-	out := map[string]any{"mcp_servers.aacpanel.command": panelTools, "mcp_servers.aacpanel.args": []any{"-mcp"}}
+	out := map[string]any{"mcp_servers.aacpanel.command": panelTools, "mcp_servers.aacpanel.args": []any{"-mcp"},
+		"model_auto_compact_token_limit": 1e9, "model_auto_compact_token_limit_scope": "body_after_prefix"}
 	for _, tool := range []string{"checklist", "role", "contour_rules", "brief_publish", "brief_delete", "notify", "file_send", "secret_ask", "request", "session_restart", "session_convert", "session_move", "session_ready", "session_close",
 		"observer_list", "observer_stop", "observer_tail", "alarm_set", "alarm_list", "alarm_cancel", "crew_status", "session_answer"} {
 		out["mcp_servers.aacpanel.tools."+tool+".approval_mode"] = "approve"

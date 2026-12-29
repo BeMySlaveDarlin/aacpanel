@@ -183,12 +183,21 @@ var agyHolderCommand = func() (string, []string, error) {
 // and look for no Secret Service: the way of a host without a desktop.
 const agyFileSignInEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 
+// AgyAutoCompactEnv is the fill at which agy summarizes a conversation. Left
+// to itself it does so at half of a 1M window, below the panel's context cap,
+// and the restart with a handoff never comes. agy has no switch to turn the
+// summarizing off, only a threshold up to the window, so it stands just short
+// of the window's end.
+const AgyAutoCompactEnv = "AGY_CLI_AUTO_COMPACT_OVERRIDE"
+
 // AgySessionEnv prepares the environment for an `agy acp` session:
 //   - strips Claude, systemd-unit, hook-held and all graphical variables
 //     (DISPLAY, WAYLAND_DISPLAY, KDE_FULL_SESSION, XDG_CURRENT_DESKTOP, ...);
 //   - injects ONLY DBUS_SESSION_BUS_ADDRESS from the live desktop session so
 //     agy reaches Secret Service for sign-in without ever opening a browser;
 //   - sets BROWSER=true and AGY_CLI_DISABLE_AUTO_UPDATE=true;
+//   - moves agy's own summarizing to the end of the window, unless the host
+//     names a threshold of its own;
 //   - sets AACP_PARENT when opened as a helper and AACP_MCP_OFF=1 when
 //     panelTools is turned off.
 func AgySessionEnv(own []string, display, lang, parent string, panelTools bool) ([]string, []string) {
@@ -248,6 +257,9 @@ func AgySessionEnv(own []string, display, lang, parent string, panelTools bool) 
 	env["BROWSER"] = "true"
 	// Only "true" disables agy's self-updater.
 	env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+	if env[AgyAutoCompactEnv] == "" {
+		env[AgyAutoCompactEnv] = "99%"
+	}
 	if parent != "" {
 		env[ParentEnv] = parent
 	}

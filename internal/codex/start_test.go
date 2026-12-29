@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -138,11 +139,11 @@ func TestAThreadStartsWithWhatTheMapChoseAndNothingElse(t *testing.T) {
 	if len(starts) != 3 {
 		t.Fatalf("thread/start went %d times", len(starts))
 	}
-	if got := params(t, starts[0]); !reflect.DeepEqual(got, map[string]any{"cwd": "/srv/proj"}) {
+	if got := params(t, starts[0]); !reflect.DeepEqual(got, map[string]any{"cwd": "/srv/proj", "config": neverSummarized(nil)}) {
 		t.Errorf("a thread of a map that chose nothing started with %v", got)
 	}
 	want := map[string]any{"cwd": "/srv/proj", "model": "gpt-5.5", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "read-only",
-		"config": map[string]any{"model_reasoning_effort": "high"}}
+		"config": neverSummarized(map[string]any{"model_reasoning_effort": "high"})}
 	if got := params(t, starts[1]); !reflect.DeepEqual(got, want) {
 		t.Errorf("a thread started with %v, expected %v", got, want)
 	}
@@ -668,5 +669,60 @@ func TestResumeWithPassesModelAndEffort(t *testing.T) {
 	cfg, _ := got["config"].(map[string]any)
 	if got["model"] != "gpt-5.4-codex" || cfg["model_reasoning_effort"] != "xhigh" {
 		t.Errorf("thread/resume params: %+v", got)
+	}
+}
+
+// neverSummarized is a thread's configuration with what the panel says to
+// every thread it loads: codex summarizes no conversation before the edge of
+// its window.
+func neverSummarized(config map[string]any) map[string]any {
+	out := map[string]any{"model_auto_compact_token_limit": 1e9, "model_auto_compact_token_limit_scope": "body_after_prefix"}
+	maps.Copy(out, config)
+	return out
+}
+
+// The daemon forgets the overrides of a thread it unloads, so every way back
+// in says again that the conversation is not summarized.
+func TestEveryLoadOfAThreadKeepsItFromSummarizingOnItsOwn(t *testing.T) {
+	says := func(t *testing.T, way string, got map[string]any) {
+		t.Helper()
+		config, _ := got["config"].(map[string]any)
+		for key, want := range neverSummarized(nil) {
+			if config[key] != want {
+				t.Errorf("%s: %s = %v, expected %v", way, key, config[key], want)
+			}
+		}
+	}
+	srv, l := linked(t, idle(threadA))
+	ready(t, l)
+	last := func() map[string]any {
+		resumes := srv.Calls("thread/resume")
+		return params(t, resumes[len(resumes)-1])
+	}
+	if _, err := l.Resume(t.Context(), threadA); err != nil {
+		t.Fatal(err)
+	}
+	says(t, "resume", last())
+	worked(srv, threadA)
+	if err := l.Reconnect(t.Context(), threadA, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	says(t, "reconnect without the panel's tools", last())
+	if err := os.MkdirAll(heldDir(l.name), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for mark, body := range map[string]string{"an empty mark": "", "a mark without it": `{"config":{"model_reasoning_effort":"high"}}`} {
+		if err := os.WriteFile(heldPath(l.name, threadA), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := l.resumeParams(threadA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		says(t, "recovery by "+mark, params(t, raw))
 	}
 }

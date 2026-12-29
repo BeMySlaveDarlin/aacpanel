@@ -159,6 +159,15 @@ func TestAgySessionEnvUsesDesktopBusAndDropsDesktopGUI(t *testing.T) {
 		}
 	}
 
+	// agy summarizes only at the end of the window, unless the host says when.
+	if got := envValue(env, AgyAutoCompactEnv); got != "99%" {
+		t.Errorf("%s = %q, want 99%%", AgyAutoCompactEnv, got)
+	}
+	hostEnv, _ := AgySessionEnv(append(slices.Clone(own), AgyAutoCompactEnv+"=80%"), ":0", "en_US.UTF-8", "", true)
+	if got := envValue(hostEnv, AgyAutoCompactEnv); got != "80%" {
+		t.Errorf("%s = %q, want the threshold of the host", AgyAutoCompactEnv, got)
+	}
+
 	offEnv, _ := AgySessionEnv(own, ":0", "en_US.UTF-8", "", false)
 	if got := envValue(offEnv, agy.MCPOffEnv); got != "1" {
 		t.Errorf("panelTools=false must set %s=1, got %q", agy.MCPOffEnv, got)

@@ -113,6 +113,9 @@ func (l *Link) resumeParams(id string) (map[string]any, error) {
 	if params == nil {
 		params = map[string]any{}
 	}
+	// A mark kept by an earlier executor may not say it.
+	config, _ := params["config"].(map[string]any)
+	params["config"] = uncompacted(config)
 	params["threadId"], params["excludeTurns"] = id, true
 	return params, nil
 }

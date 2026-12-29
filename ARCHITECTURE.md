@@ -269,6 +269,14 @@ by hand still works. The price: a session whose project has no `autoRestart`
 grows to the model's limit and then fails with a prompt that is too long. A
 launch whose `env` names `DISABLE_AUTO_COMPACT`, `DISABLE_COMPACT` or
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` keeps its own values.
+Codex and Gemini have no such switch, so the panel moves their summarizing as
+far as it goes. Every Codex thread the panel starts, resumes or takes back
+carries `model_auto_compact_token_limit` above any window, counted over
+`body_after_prefix`: counted over the whole context it would be held to nine
+tenths of the window. Codex then summarizes only at the very edge, 95% of the
+window. A Gemini session gets `AGY_CLI_AUTO_COMPACT_OVERRIDE=99%`, unless the
+environment of the host names another threshold; left alone, `agy` summarizes at
+half of a 1M window. `/compact` by hand works in both.
 Codex receives the command through its daemon's message path, without terminal
 keystrokes, and its `session_ready` call is bound to the calling thread.
 The cycle excludes Codex in tmux, and the prompt stamp gives it no automatic restart instruction.
