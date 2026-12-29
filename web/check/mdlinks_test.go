@@ -33,6 +33,9 @@ func TestAnAddressIsALinkInBoldAndItalicsToo(t *testing.T) {
 		BareLinks    int      `json:"bareLinks"`
 		BareText     string   `json:"bareText"`
 		NoRootPaths  []chip   `json:"noRootPaths"`
+		BracketLinks []string `json:"bracketLinks"`
+		BracketText  string   `json:"bracketText"`
+		LongMs       float64  `json:"longMs"`
 	}
 	runFixture(t, "mdlinks.html", &got)
 	want := "http://192.168.1.20:8093/board.html,https://b.example/y,https://c.example/z"
@@ -65,6 +68,11 @@ func TestAnAddressIsALinkInBoldAndItalicsToo(t *testing.T) {
 		{"file:/// with .. traversal — refused", became{Text: "climb (file:///opt/book1/../secret.env)"}},
 		{"file:/// with encoded .. traversal — refused", became{Text: "encoded-climb (file:///opt/book1/%2e%2e/secret.env)"}},
 		{"file:// with foreign host — refused", became{Text: "remote (file://other.host/etc/hosts)"}},
+		{"[#N [title]](https://…) — brackets in the name belong to the name", became{Text: "#1851 [Check of the extension]", Tag: "a", Href: "https://ex.test/pull/1851"}},
+		{"[#N [title]](/abs/x.md) — a path under such a name opens the file", became{Text: "#12 [The title]", Tag: "code", Opens: "/abs/x.md"}},
+		{"such a link in bold", became{Text: "#12 [The title]", Tag: "b"}},
+		{"[ ] [a](https://x) — a box before a link stays a box", became{Text: "[ ] a", Tag: "a", Href: "https://x"}},
+		{"[a [b](https://x) — a bracket left open is text before the link", became{Text: "[a b", Tag: "a", Href: "https://x"}},
 	}
 	if len(got.Each) != len(cases) {
 		t.Fatalf("%d links drawn for %d written: %+v", len(got.Each), len(cases), got.Each)
@@ -100,6 +108,15 @@ func TestAnAddressIsALinkInBoldAndItalicsToo(t *testing.T) {
 	if !strings.Contains(got.BareText, "javascript:file:///opt/book1/nope.md") ||
 		!strings.Contains(got.BareText, "file:///opt/book1/../nope.env") {
 		t.Errorf("refused bare URIs were altered: %q", got.BareText)
+	}
+	if want := "a [one] https://x/1,b https://x/2"; strings.Join(got.BracketLinks, ",") != want {
+		t.Errorf("a line with brackets links %v, expected %s", got.BracketLinks, want)
+	}
+	if want := "First a [one] and b, a [note] (not a link), #1224 [Title]."; got.BracketText != want {
+		t.Errorf("a line with brackets reads %q, expected %q", got.BracketText, want)
+	}
+	if got.LongMs > 1000 {
+		t.Errorf("a long line of open brackets took %.0f ms to read", got.LongMs)
 	}
 	if len(got.NoRootPaths) != 1 || got.NoRootPaths[0] != (chip{Text: "/opt/book1/docs/a.md", Path: "/opt/book1/docs/a.md"}) {
 		t.Errorf("file:// without PathRoot = %+v", got.NoRootPaths)

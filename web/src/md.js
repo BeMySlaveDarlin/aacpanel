@@ -22,8 +22,10 @@ export const PathRoot = createContext("");
 
 // The address of a link may stand apart from its brackets, as in
 // "[the report]( /srv/plans/README.md)": markdown allows the spaces, a model
-// writes them, and a link that misses them is shown as its raw markup.
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\[[^\]]+\]\(\s*[^)\s]+\s*\))/g;
+// writes them, and a link that misses them is shown as its raw markup. The
+// name of a link may hold brackets of its own, one pair deep, as in
+// "[#12 [The title]](https://…)".
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|\[(?<label>(?:[^[\]]|\[[^[\]]*\])+)\]\(\s*(?<href>[^)\s]+)\s*\)/g;
 
 // SAFE_LINK is an address the panel makes a link of: the web's own schemes.
 // The address comes from a model or a server, and any other scheme, pressed,
@@ -157,8 +159,7 @@ export function inline(text, opts = null) {
         } else if (token.startsWith("*")) {
             out.push(html`<i>${inline(token.slice(1, -1), opts)}</i>`);
         } else {
-            const cut = token.indexOf("](");
-            out.push(link(token.slice(1, cut), token.slice(cut + 2, -1).trim()));
+            out.push(link(m.groups.label, m.groups.href));
         }
         last = m.index + token.length;
     }

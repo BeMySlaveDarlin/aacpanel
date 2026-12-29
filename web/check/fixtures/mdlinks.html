@@ -29,7 +29,17 @@ const links = [
     "[climb](file:///opt/book1/../secret.env)",
     "[encoded-climb](file:///opt/book1/%2e%2e/secret.env)",
     "[remote](file://other.host/etc/hosts)",
+    "[#1851 [Check of the extension]](https://ex.test/pull/1851)",
+    "[#12 [The title]](/abs/x.md)",
+    "**[#12 [The title]](https://ex.test/12)**",
+    "[ ] [a](https://x)",
+    "[a [b](https://x)",
 ];
+// Text with brackets around its links: two links in a line stay two, brackets
+// apart from an address stay text, and a long line that never closes its
+// brackets is read in no time.
+const bracketText = "First [a [one]](https://x/1) and [b](https://x/2), a [note] (not a link), #1224 [Title].";
+const longText = `${"[open [name] ".repeat(4000)}end`;
 const bareText = "Bare file:///opt/book1/docs/bare%20note.md, **file://localhost/opt/book1/Makefile**, "
     + "outside file:///etc/hosts; `file:///opt/book1/in-code.md` stays code; "
     + "refused javascript:file:///opt/book1/nope.md and file:///opt/book1/../nope.env.";
@@ -39,6 +49,7 @@ render(html`
     <${PathRoot.Provider} value="/opt/book1">
         ${links.map((l) => html`<div class="link">${md(l)}</div>`)}
         <div id="bare">${md(bareText)}</div>
+        <div id="brackets">${md(bracketText)}</div>
     <//>
     <div id="noroot">${md(noRootText)}</div>
 `, document.getElementById("root"));
@@ -46,6 +57,10 @@ window.done = (async () => {
     const said = document.getElementById("said");
     const bare = document.getElementById("bare");
     const noroot = document.getElementById("noroot");
+    const brackets = document.getElementById("brackets");
+    const before = performance.now();
+    md(longText);
+    const longMs = performance.now() - before;
     const chipOf = (el) => ({ text: el.textContent, path: el.dataset.path || "" });
     return {
         links: Array.from(said.querySelectorAll("a")).map((a) => a.getAttribute("href")),
@@ -69,6 +84,9 @@ window.done = (async () => {
         bareCopyable: Array.from(bare.querySelectorAll("code.copyable")).map((c) => c.textContent),
         bareLinks: bare.querySelectorAll("a").length,
         bareText: bare.textContent,
+        bracketLinks: Array.from(brackets.querySelectorAll("a")).map((a) => `${a.textContent} ${a.getAttribute("href")}`),
+        bracketText: brackets.textContent.trim(),
+        longMs,
         noRootPaths: Array.from(noroot.querySelectorAll("code.path")).map(chipOf),
     };
 })();
