@@ -60,6 +60,11 @@
     contain-intrinsic-size: auto 1200px;
 }
 
+/* A window of one file is a single block, on screen as long as the file is:
+   there is nothing to skip, and a guessed height would stop the scroll to a
+   line, or to the end, short of it. */
+.cdlines.cdwhole { content-visibility: visible; }
+
 .cdln {
     display: flex;
     border-left: 2px solid transparent;
@@ -588,7 +593,7 @@
 .fv-mid > i { flex: none; font-style: normal; white-space: pre; }
 .fv-mid-plain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.fvb-tabs { display: flex; gap: 2px; min-width: 0; padding: 8px 10px 0; background: var(--bg); overflow-x: auto; scrollbar-width: none; }
+.fvb-tabs { display: flex; flex: none; gap: 2px; min-width: 0; padding: 8px 10px 0; background: var(--bg); overflow-x: auto; scrollbar-width: none; }
 .fvb-tabs::-webkit-scrollbar { display: none; }
 .fvb-tab { display: inline-flex; flex: none; align-items: center; gap: 2px; min-width: 0; max-width: 19rem; padding: 0 4px 0 6px; border-radius: var(--r-small) var(--r-small) 0 0; background: var(--surface); color: var(--ink-dim); font-size: var(--t-sm); }
 .fvb-tabbtn { min-width: 0; max-width: 16rem; padding: 7px 5px; border: 0; background: none; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

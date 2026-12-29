@@ -10,6 +10,7 @@ type repoWorkspaceShot struct {
 	TabsAfterCap             []string `json:"tabsAfterCap"`
 	RoleTabs                 int      `json:"roleTabs"`
 	SeparateClose            bool     `json:"separateClose"`
+	TabUnderPointer          bool     `json:"tabUnderPointer"`
 	TabArrowMoved            bool     `json:"tabArrowMoved"`
 	MiddleClosed             bool     `json:"middleClosed"`
 	PinnedSaved              bool     `json:"pinnedSaved"`
@@ -28,6 +29,7 @@ type repoWorkspaceShot struct {
 	NextBelowHunk            bool     `json:"nextBelowHunk"`
 	PrevScrollTop            float64  `json:"prevScrollTop"`
 	JumpedLine               bool     `json:"jumpedLine"`
+	AskedLineInView          bool     `json:"askedLineInView"`
 	UnpinnedAboveComposer    bool     `json:"unpinnedAboveComposer"`
 	PinnedAboveComposer      bool     `json:"pinnedAboveComposer"`
 	StaleIgnored             bool     `json:"staleIgnored"`
@@ -74,6 +76,9 @@ func TestRepoWorkspaceTabsPinSearchAndWindows(t *testing.T) {
 				if got.RoleTabs != 8 || !got.SeparateClose || !got.TabArrowMoved || !got.MiddleClosed {
 					t.Errorf("tabbar contract broken: roleTabs=%d separateClose=%v arrowMoved=%v middleClosed=%v", got.RoleTabs, got.SeparateClose, got.TabArrowMoved, got.MiddleClosed)
 				}
+				if !got.TabUnderPointer {
+					t.Error("a long file squeezed the row of tabs: a press on a tab does not land on it")
+				}
 				if !got.PinnedSaved || !got.PinnedAfterReload {
 					t.Errorf("Pin did not persist across reload: saved=%v after=%v", got.PinnedSaved, got.PinnedAfterReload)
 				}
@@ -87,6 +92,9 @@ func TestRepoWorkspaceTabsPinSearchAndWindows(t *testing.T) {
 			}
 			if !got.Line1Truncated || got.CopiedLineCount != 500 {
 				t.Errorf("truncate/copy broken: truncated=%v copiedLines=%d (want 500)", got.Line1Truncated, got.CopiedLineCount)
+			}
+			if !got.AskedLineInView {
+				t.Error("a file opened at a line shows another part of it: the line asked for is off the screen")
 			}
 			if got.NextFirstLine != "201" || got.NextScrollTop != 0 || got.PrevScrollTop != 0 || !got.JumpedLine || !got.BeforeAboveHunk || !got.NextBelowHunk {
 				t.Errorf("window navigation broken: nextFirst=%q nextScroll=%v prevScroll=%v jumped=%v beforeAbove=%v nextBelow=%v",

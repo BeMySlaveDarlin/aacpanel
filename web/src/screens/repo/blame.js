@@ -21,7 +21,7 @@ export function BlameLines({ cwd, first, lines, spans, blame, commits, head, hea
     return html`
         <div class="cdhunk cdblame">
             <div class="cdhead"><span class="cdpath">${head}</span>${headAction}</div>
-            <div class="cdlines">
+            <div class="cdlines cdwhole">
                 ${lines.map((text, i) => {
                     const sha = blame[i] || "";
                     const top = i === 0 || (blame[i - 1] || "") !== sha;

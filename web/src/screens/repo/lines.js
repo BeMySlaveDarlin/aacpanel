@@ -112,7 +112,7 @@ export function FileLines({ path, first, lines, spans, notes, picked, cutLines, 
     return html`
         <div class="cdhunk">
             <div class="cdhead"><span class="cdpath">${head || path}</span>${headAction}</div>
-            <div class="cdlines">
+            <div class="cdlines cdwhole">
                 ${lines.map((text, i) => {
                     const lineNo = first + i;
                     const line = { kind: "ctx", new: lineNo, text };

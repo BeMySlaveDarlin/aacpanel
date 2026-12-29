@@ -681,6 +681,8 @@ function FileBody({
                 scrollRef.current = 0;
                 pendingScroll.current = null;
             } else if (req.kind === "bottom") {
+                // The mode turns before the end is read: the window from the start is still here.
+                if (data.lines && data.first + data.lines.length - 1 < data.total) return;
                 el.scrollTop = el.scrollHeight;
                 scrollRef.current = el.scrollTop;
                 pendingScroll.current = null;

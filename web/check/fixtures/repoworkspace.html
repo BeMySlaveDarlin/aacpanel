@@ -93,10 +93,10 @@ window.fetch = async (url) => {
         const fp = u.searchParams.get("path") || "";
         if (cwdParam === "/srv/other") otherFileReqs.push(fp);
         if (fp === "gone.go") return { ok: false, status: 404, text: async () => "there is no such file in the working tree", json: async () => ({}) };
-        if (fp === "long.go") {
+        if (fp === "long.go" || fp === "tall.go") {
             const first = Number(u.searchParams.get("first") || 1);
             const lines = Number(u.searchParams.get("lines") || 200);
-            return ok(longLines(first, lines));
+            return ok({ ...longLines(first, lines), path: fp, oid: fp });
         }
         if (fp === "trunc.go") return ok({ rev: "r1", path: fp, oid: fp, size: 70000, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: ["long line…"], cutLines: [1], spans: [[]] });
         return ok({ rev: "r1", path: fp, oid: fp, size: 10, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: [`content of ${fp}`], spans: [[]] });
@@ -215,6 +215,12 @@ window.done = (async () => {
 
     window.__repo.openFile("long.go");
     await until(() => all(".cdln").length === 200, "first 200 lines");
+    // A long file leaves the row of tabs its height: a press on a tab lands on it down to its lower edge.
+    if (wide) {
+        const tab = sel('.fvb-tabs [role="tab"][aria-selected="true"]');
+        const box = tab.getBoundingClientRect();
+        out.tabUnderPointer = document.elementFromPoint(box.x + box.width / 2, box.bottom - 2) === tab;
+    }
     // Copy the contents reads the whole 500-line file, not just the 200 shown.
     sel(".fvb-more").click();
     await until(() => all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents"));
@@ -252,6 +258,17 @@ window.done = (async () => {
     await until(() => sel('.cdln[data-line="350"]'), "go to line 350");
     await quiet();
     out.jumpedLine = Boolean(sel('.cdln[data-line="350"]'));
+    // A file nobody has opened yet opens on the line asked for, not somewhere above it.
+    window.__repo.openAt("tall.go", 390);
+    await until(() => window.__repo.file === "tall.go" && sel('.cdln[data-line="390"]'), "tall.go at line 390");
+    await quiet();
+    const asked = sel('.cdln[data-line="390"]').getBoundingClientRect();
+    const pane = sel(".fv-body").getBoundingClientRect();
+    out.askedLineInView = asked.top >= pane.top && asked.bottom <= pane.bottom;
+    window.__repo.closeTab("tall.go");
+    window.__repo.openFile("long.go");
+    await until(() => window.__repo.file === "long.go" && sel(".cdln"), "back in long.go");
+    await quiet();
 
     // 5. Panel stays above composer (unpinned & pinned on desktop).
     if (wide) {

@@ -28,6 +28,7 @@ type repoTypesShot struct {
 	LogModes          []string            `json:"logModes"`
 	LogDefaultEnd     string              `json:"logDefaultEnd"`
 	LogTailReq        bool                `json:"logTailReq"`
+	LogLastInView     bool                `json:"logLastInView"`
 	LogStartText      string              `json:"logStartText"`
 	BigLogCopyRefused bool                `json:"bigLogCopyRefused"`
 	Asked             []map[string]string `json:"asked"`
@@ -65,6 +66,9 @@ func TestRepoTypesModesAndBigLogs(t *testing.T) {
 			}
 			if !strings.Contains(got.BinText, "app.sqlite") || !strings.Contains(got.BinText, "-rw-r-----") || !got.BinDownload || !got.BinAsk {
 				t.Errorf("binary plate: text=%q download=%v ask=%v", got.BinText, got.BinDownload, got.BinAsk)
+			}
+			if !got.LogLastInView {
+				t.Error("a big log opened at its end does not show its last line")
 			}
 			if !slices.Equal(got.LogModes, []string{"End", "Start"}) || got.LogDefaultEnd != "End" || !got.LogTailReq || !strings.Contains(got.LogStartText, "start line 1") || !got.BigLogCopyRefused {
 				t.Errorf("big log: modes=%v default=%q tailReq=%v start=%q copyRefused=%v", got.LogModes, got.LogDefaultEnd, got.LogTailReq, got.LogStartText, got.BigLogCopyRefused)

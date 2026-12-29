@@ -37,7 +37,7 @@ window.fetch = async (url) => {
         if (fp === "app.sqlite") return ok({ rev: "r1", path: fp, size: 123456, mode: "-rw-r-----", binary: true });
         if (fp === "big.log") {
             return ok(tail
-                ? { rev: "r1", path: fp, size: 3000000, mode: "-rw-r--r--", first: 9801, total: 10000, more: false, lines: ["tail line 9801", "tail line 9802"] }
+                ? { rev: "r1", path: fp, size: 3000000, mode: "-rw-r--r--", first: 9801, total: 10000, more: false, lines: Array.from({ length: 200 }, (_, i) => `tail line ${9801 + i}`) }
                 : { rev: "r1", path: fp, size: 3000000, mode: "-rw-r--r--", first: 1, total: 10000, more: true, lines: ["start line 1", "start line 2"] });
         }
         return ok({ rev: "r1", path: fp, size: 10, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: ["code"] });
@@ -120,6 +120,10 @@ window.done = (async () => {
     await openType("big.log", () => sel(".cdsrc")?.textContent.includes("tail line 9801"));
     out.logModes = modeLabels();
     out.logDefaultEnd = text(sel('.cdmodes [aria-pressed="true"]'));
+    await quiet();
+    const lastLine = all(".cdln").pop().getBoundingClientRect();
+    const logPane = sel(".fv-body").getBoundingClientRect();
+    out.logLastInView = lastLine.top >= logPane.top && lastLine.bottom <= logPane.bottom;
     out.logTailReq = fileReqs.some((r) => r.path === "big.log" && r.tail);
     all(".cdmodes .cdcontrol").find((b) => text(b) === "Start").click();
     await until(() => sel(".cdsrc")?.textContent.includes("start line 1"), "log start");
