@@ -25,7 +25,7 @@ import subprocess
 import time
 from collections import deque
 
-from sesstate import inside
+from sesstate import inside, opens, secrets_dir
 
 from .locate import conversation_of
 
@@ -127,9 +127,11 @@ def _root(cwd):
     that is not a repository is read as it lies on the disk.
     """
     try:
-        return _repo_dir(cwd), True
+        top, kept = _repo_dir(cwd), True
     except NotARepo as e:
-        return e.path, False
+        top, kept = e.path, False
+    _no_secret(top)
+    return top, kept
 
 
 def _file(cwd, path):
@@ -137,7 +139,18 @@ def _file(cwd, path):
     real = inside(path, cwd)
     if not real:
         raise RepoError("the path lies outside the working tree of this project")
+    _no_secret(real)
     return real
+
+
+def _no_secret(real):
+    """Raises for a path in the directory of secrets, which the reader of the feed refuses as well.
+
+    A session of the home directory has the secrets in its working tree, and
+    the service worker keeps on the phone what the files of a project answered.
+    """
+    if opens(real, None) is None:
+        raise RepoError("the panel does not open the directory of secrets")
 
 
 # ---------------------------------------------------------------- the branch
@@ -488,6 +501,7 @@ def _walk(top):
     queue = deque([""])
     seen = 0
     deadline = time.monotonic() + WALK_SECONDS
+    secrets = os.path.realpath(secrets_dir())
     while queue:
         rel = queue.popleft()
         try:
@@ -506,7 +520,7 @@ def _walk(top):
             path = f"{rel}/{entry.name}" if rel else entry.name
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    if entry.name not in UNWALKED:
+                    if entry.name not in UNWALKED and os.path.join(top, path) != secrets:
                         queue.append(path)
                     continue
                 if entry.is_dir():

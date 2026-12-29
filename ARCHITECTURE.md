@@ -1119,9 +1119,9 @@ session runs as the owner, and the owner reads the owner's files: the tool's
 word tells the model to use the file by its path — `--env-file`, a redirect,
 `--password-stdin` — and never to read or print it, since whatever it reads
 goes into the transcript, and nothing on the host enforces that. What the panel
-holds itself is its reader of files: it refuses a path whose real path lies in
-the directory of secrets, even for a conversation running in the home
-directory, because the message names the path, the feed makes a path a link,
+holds itself is its readers of files, the one of the feed and the screen of
+files of a project: both refuse a path whose real path lies in the directory of
+secrets, even for a conversation running in the home directory, because the message names the path, the feed makes a path a link,
 and the service worker would keep what the link opened on the phone.
 
 ---

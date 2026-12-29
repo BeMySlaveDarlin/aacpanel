@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_barrier  # noqa: E402,F401
 import asked  # noqa: E402
 import chat  # noqa: E402
-from chat import locate  # noqa: E402
+from chat import locate, repo  # noqa: E402
 import contours  # noqa: E402
 import sesstate  # noqa: E402
 
@@ -2172,6 +2172,26 @@ class SecretFiles(unittest.TestCase):
                      "~/.local/state/aacpanel/secrets/github-token", "token-link",
                      os.path.join(self.home, "x", "..", ".local", "state", "aacpanel", "secrets", "github-token")):
             self.refused(path)
+
+    def test_the_files_of_a_project_hold_no_secret(self):
+        # The screen of files takes the same directory by another door: a
+        # session of the home directory has the secrets in its working tree.
+        rel = ".local/state/aacpanel/secrets"
+        asked = [{"op": "blob", "cwd": self.home, "path": p} for p in (f"{rel}/github-token", self.secret, "token-link")]
+        asked += [{"op": "tree", "cwd": self.home, "path": rel}, {"op": "tree", "cwd": self.secrets},
+                  {"op": "blob", "cwd": self.secrets, "path": "github-token"},
+                  {"op": "find", "cwd": self.secrets, "query": "github"},
+                  {"op": "diff", "cwd": self.home, "path": f"{rel}/github-token"},
+                  {"op": "blame", "cwd": self.home, "path": f"{rel}/github-token"}]
+        for request in asked:
+            with self.subTest(request=request):
+                reply = repo.answer(request)
+                self.assertNotIn("github-token", json.dumps(reply.get("repo")))
+                self.assertNotIn("ghp_not_for_the_panel", json.dumps(reply))
+        self.assertFalse(repo.answer(asked[0])["ok"])
+        found = repo.answer({"op": "find", "cwd": self.home, "query": "t"})
+        self.assertEqual(sorted(found["repo"]["paths"]), ["notes.txt", "token-link"])
+        self.assertEqual(repo.answer({"op": "blob", "cwd": self.home, "path": "notes.txt"})["repo"]["lines"], ["plain words"])
 
     def test_the_directory_moves_with_the_state_of_the_owner(self):
         state = os.path.join(self.home, "state")
