@@ -32,7 +32,7 @@
 }
 .waitbar.bad .askdot { background: var(--crit); }
 
-.askhead { display: flex; align-items: baseline; gap: .5rem; margin-bottom: .5rem; }
+.askhead { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
 .asklabel { color: var(--ink-faint); font-size: var(--t-xs); font-weight: 500; }
 
 /* The head of a question's card says who asks in the colour of a wait; the

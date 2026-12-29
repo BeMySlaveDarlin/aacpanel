@@ -162,7 +162,9 @@
 .brief-decisions > .phead { padding: .35rem 1rem; }
 .bway { font-size: var(--t-sm); color: var(--ink-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bdecision-body { padding: 1rem; max-width: 44rem; margin: 0 auto; }
-.embedded > .bdecision-body { padding: 0 .15rem .6rem; margin: 0; }
+/* A page of its own keeps a reading width; in the conversation the card is as
+   wide as the feed, and its body ends where its foot does. */
+.embedded > .bdecision-body { max-width: none; padding: 0 .15rem .6rem; margin: 0; }
 .bdecision-head > span { display: flex; align-items: center; gap: .4rem; color: var(--wait); font-size: var(--t-sm); }
 .bdecision-head svg { width: var(--i-sm); height: var(--i-sm); }
 .bdecision-head h1, .bdecision-head h2 { margin: .65rem 0; font-size: var(--t-lg); font-weight: 600; line-height: 1.3; }
@@ -189,6 +191,8 @@
 .bdecision-hint { color: var(--ink-faint); font-size: var(--t-sm); }
 .bdecision-options { border-top: var(--hair) solid var(--line); }
 .bchoice { border-bottom: var(--hair) solid var(--line); padding: .65rem .35rem; }
+/* In the conversation the foot's line closes the list. */
+.embedded .bdecision-options > .bchoice:last-child { border-bottom: 0; }
 .bchoice.picked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .bchoice-pick { position: relative; display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; align-items: baseline; column-gap: .6rem; row-gap: .15rem; font-size: var(--t-sm); cursor: pointer; }
 .bchoice-pick:has(input:focus-visible) { outline: 1px solid var(--accent); outline-offset: 3px; }
@@ -228,7 +232,7 @@
 .bsummary-proposal { color: var(--ink-dim); }
 .brecommend { margin-top: .8rem; }
 .bdecision-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .65rem 1rem; background: var(--sheet-bg); border-top: var(--hair) solid var(--line); }
-.embedded > .bdecision-foot { padding: .5rem 0 0; background: none; }
+.embedded > .bdecision-foot { margin: 0 .15rem; padding: .5rem 0 0; background: none; }
 .bdecision-progress { flex: 1 0 100%; font-size: var(--t-sm); color: var(--ink-dim); }
 .bdecision-foot .btn { min-height: 2.5rem; }
 .bdecision-review, .bdecision-send { margin-left: auto; }
