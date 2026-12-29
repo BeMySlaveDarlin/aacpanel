@@ -52,6 +52,7 @@ const archiveRow = {
 };
 
 const callsAsked = [];
+let leadHeld = null;
 let archiveFetches = [];
 let namesFetches = 0;
 let tasksFetches = 0;
@@ -209,6 +210,7 @@ window.fetch = async (url) => {
         const session = u.searchParams.get("session") || "";
         const id = u.searchParams.get("id") || "";
         if (session === "lead") {
+            if (leadHeld) await leadHeld;
             return json({ items: mainFeedItems, first: 1, last: 34, total: mainFeedItems.length, moreBefore: false, state: null });
         }
         if (id === UUID_CLOSED) {
@@ -579,7 +581,14 @@ function renderShell(snap, want = null) {
         out.closedHasResume = Boolean(document.querySelector(".resumebar button"));
 
         // Go back via browser history (phone back gesture & desktop browser Back) -> returns to lead with draft, attachment and scroll kept.
+        // The answer comes after the empty feed was laid out: a feed with nothing in it yet must not pass for one left at its end.
+        let answerLead;
+        leadHeld = new Promise((r) => { answerLead = r; });
         history.back();
+        await until(() => document.querySelector(".chatfeed") && !document.querySelector(".chatfeed .feedrow"), "the feed of lead before its answer");
+        for (let i = 0; i < 3; i += 1) await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        leadHeld = null;
+        answerLead();
         await until(() => document.querySelector(".chatfeed")?.textContent.includes("Live gem-1222"), "back to lead");
         await quiet();
         const backFeed = document.querySelector(".chatfeed");

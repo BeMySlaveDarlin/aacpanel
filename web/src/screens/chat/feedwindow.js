@@ -263,12 +263,13 @@ export function useFeedWindow({ name, id, parent = "", live }) {
     // put returns a box to where the feed was left: to the end if the feed was
     // following new messages there — the end as it is now, not as it was on leaving —
     // and to the same row if it was scrolled up. A feed nobody has scrolled counts
-    // as being at its end, which is where a feed opens. A box with nothing in it yet
-    // cannot be scrolled anywhere, and the arriving items try again.
+    // as being at its end, which is where a feed opens. A feed too short to scroll
+    // is put as well: left unsaid, the box would still answer for the conversation
+    // before it, and coming back there, empty until its rows are read, it would pass
+    // for that one left at its end and lose its place.
     const put = (box) => {
         if (state.kind !== "ready" || restoringRef.current) return;
         const at = leftAt(keyRef.current);
-        if (!at && box.scrollHeight <= box.clientHeight) return;
         putRef.current = box;
         putKeyRef.current = keyRef.current;
         if (!at) {
