@@ -341,6 +341,15 @@ class OutsideProcesses(AgyLiveBase):
         self.assertEqual([(p["pid"], p["sessionId"], p["cwd"]) for p in found],
                          [(AGY_PID, OUTSIDE_SID, "/srv/ide")])
 
+    def test_one_shot_run_of_the_panel_is_no_session(self):
+        for pid, sid, home in ((OTHER_PID, HELD_SID, os.path.join(self.root, "aacp-summary-agy-17", "home")),
+                               (AGY_PID, OUTSIDE_SID, self.personal)):
+            self.make_conv(home, sid, cwd="/srv/ide")
+            db_path = os.path.join(home, "antigravity-cli", "conversations", f"{sid}.db")
+            self.process(pid, "agy", ["agy", "acp", f"--gemini_dir={home}"], files=[db_path])
+
+        self.assertEqual([r["sessionId"] for r in live.sessions()["sessions"]], [OUTSIDE_SID])
+
     def test_helper_command_without_lock_and_unserved_host_produce_no_outside_rows(self):
         self.process(OTHER_PID, "agy", ["agy", "usage", "--json"], files=[])
         self.assertEqual(ctx.agy_processes(), [])

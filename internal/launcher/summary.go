@@ -281,6 +281,10 @@ func summarizeCodex(ctx context.Context, spec SummarySpec) (Summary, error) {
 
 const agySummaryAgentName = "summary"
 
+// agySummaryDir begins the name of the temporary directory of a one-shot agy
+// run; the collector tells the run from a session by it.
+const agySummaryDir = "aacp-summary-agy-"
+
 const agySummaryAgentHeader = `---
 name: summary
 description: Stand-up summary writer with no tools
@@ -351,7 +355,7 @@ func summarizeAgy(ctx context.Context, spec SummarySpec) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	tmpDir, err := os.MkdirTemp("", "aacp-summary-agy-*")
+	tmpDir, err := os.MkdirTemp("", agySummaryDir+"*")
 	if err != nil {
 		return Summary{}, fmt.Errorf("could not prepare a temporary directory for agy: %w", err)
 	}

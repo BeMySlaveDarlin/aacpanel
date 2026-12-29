@@ -239,3 +239,16 @@ func TestSummarizeAgySendsSystemPromptOnlyInAgentFile(t *testing.T) {
 		t.Fatalf("session/prompt must contain only data, got %q", got.Prompt)
 	}
 }
+
+// The collector skips the one-shot runs of agy by the name of their temporary
+// directory. A name out of step brings each run back into the list of sessions
+// for the seconds it lives.
+func TestTheOneShotAgyDirectoryIsTheCollectors(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "agent", "ctx.py"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `AGY_ONE_SHOT = "` + agySummaryDir + `"`; !strings.Contains(string(body), "\n"+want+"\n") {
+		t.Errorf("agent/ctx.py has no line %s", want)
+	}
+}

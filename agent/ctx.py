@@ -1246,6 +1246,10 @@ AGY_HELPERS = frozenset({
     "usage", "models", "login", "logout", "update", "remote-control",
     "conversations", "help", "version", "auth",
 })
+# The temporary home of the panel's own one-shot runs (task summaries, turn
+# checks) begins with this name; shown as a session, each would flash in the
+# list and close with a false push.
+AGY_ONE_SHOT = "aacp-summary-agy-"
 
 
 def _agy_fill(data, found, model):
@@ -1684,6 +1688,8 @@ def _agy_process(pid, held_pids, held_sids):
         return []
     p_cwd = proc_cwd(pid)
     home = _agy_dir_arg(args, p_cwd)
+    if os.path.basename(os.path.dirname(home)).startswith(AGY_ONE_SHOT):
+        return []
     out = []
     for sid in _agy_conversations(pid, home):
         if sid in held_sids:

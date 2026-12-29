@@ -2351,7 +2351,9 @@ A Gemini (`agy`) conversation runs on either of two transports:
   `seen.sock` when the executor runs inside a user namespace). Outside `agy`
   sessions started away from the panel remain read-only except for a human
   `session.close`, which sends `SIGTERM` (never `SIGKILL`) only to a verified
-  non-panel `agy` process holding that conversation id.
+  non-panel `agy` process holding that conversation id. The panel's own one-shot
+  runs of `agy` (task summaries, turn checks) are told by the name of their
+  temporary home and are no sessions.
 
 **Strict contour isolation and bus environment.** `~/.gemini` stands for the
 personal contour alone; working contours require an explicit bound `agy`
