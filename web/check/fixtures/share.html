@@ -540,6 +540,9 @@ function makeDataTransfer({ files = [], text = "" } = {}) {
         await removeShare(null);
 
         // 14. ?share=failed shows an error toast and clears the query parameter.
+        // The conversation above took its history entry with it: the step back lands later and
+        // would carry the query away with the entry it was written on.
+        await holds(() => !(history.state && history.state.overlay));
         history.replaceState(history.state, "", "/fixture.html?share=failed");
         const failedRoot = document.getElementById("failed-root");
         render(html`<${ToastHost}><${GateHost}><${MenuHost}><${App} installable=${true} onInstall=${() => {}} /><//><//><//>`, failedRoot);
