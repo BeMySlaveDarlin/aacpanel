@@ -211,13 +211,13 @@ export function Sheet({ text, name, numbered = false, totalRows = 0 }) {
     return html`
         <div class=${`filesheet${numbered ? " fv-sheet" : ""}`}>
             <table>
-                <thead><tr>
+                <thead><tr data-line=${numbered ? 1 : undefined}>
                     ${numbered && html`<th class="fv-n"></th>`}
                     ${head.map((cell, n) => html`<th key=${n} class=${numeric[n] ? "num" : undefined}>${cell}</th>`)}
                 </tr></thead>
                 <tbody>
                     ${body.map((line, n) => html`
-                        <tr key=${n}>
+                        <tr key=${n} data-line=${numbered ? n + 2 : undefined}>
                             ${numbered && html`<td class="fv-n">${n + 2}</td>`}
                             ${line.map((cell, k) => html`<td key=${k} class=${numeric[k] ? "num" : undefined}>${cell}</td>`)}
                         </tr>

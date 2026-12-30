@@ -20,7 +20,11 @@ async function ask(path, params, opts) {
 
 export const changesOf = (cwd, base) => ask("/api/repo/changes", clean({ cwd, base }));
 export const treeOf = (cwd, path) => ask("/api/repo/tree", clean({ cwd, path }));
-export const findOf = (cwd, q, opts) => ask("/api/repo/find", clean({ cwd, q }), opts);
+export const findOf = (cwd, q, pathOrOpts, opts) => {
+    const path = typeof pathOrOpts === "string" ? pathOrOpts : "";
+    const reqOpts = typeof pathOrOpts === "string" ? opts : pathOrOpts;
+    return ask("/api/repo/find", clean({ cwd, q, path }), reqOpts);
+};
 export const searchOf = (cwd, q, path, opts) => ask("/api/repo/search", clean({ cwd, q, path }), opts);
 export const fileOf = (cwd, path, rev, first, lines, tail, opts) =>
     ask("/api/repo/file", clean({ cwd, path, rev, first: tail ? "" : first, lines, tail: tail ? 1 : "" }), opts);

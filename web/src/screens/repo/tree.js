@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { Icon } from "../../ui/icons.js";
+import { useHoldMenu } from "../../ui/menu.js";
+import { RepoFileMenu, RepoFolderMenu } from "./menus.js";
 
 function Mid({ text }) {
     const raw = String(text || "");
@@ -19,9 +21,45 @@ export function FileMarks({ file }) {
     `;
 }
 
+function TreeFileRow({ path, name, depth, active, changed, menuProps, onPick }) {
+    const ref = useRef(null);
+    const menu = useHoldMenu(ref, RepoFileMenu, menuProps, `file ${name}`);
+    return html`<div role="none">
+        <button ref=${ref} ...${menu} class=${`cdnode${active ? " on" : ""}`} type="button"
+                role="treeitem" data-path=${path}
+                aria-selected=${active ? "true" : "false"}
+                aria-current=${active ? "true" : undefined}
+                style=${depth ? `padding-left:${12 + Math.min(depth, 8) * 14}px` : undefined}
+                onClick=${() => onPick(path)}>
+            <span class="cdcaret"></span>
+            <span class="cdnodeicon">${Icon.file()}</span>
+            <span class="cdnm"><${Mid} text=${name} /></span>
+            ${changed && html`<${FileMarks} file=${changed} />`}
+        </button>
+    </div>`;
+}
+
+function TreeFolderRow({ path, label, chain, depth, active, unfolded, inside, menuProps, onToggle, children }) {
+    const ref = useRef(null);
+    const menu = useHoldMenu(ref, RepoFolderMenu, menuProps, `folder ${path}`);
+    return html`<div role="none">
+        <button ref=${ref} ...${menu} class=${`cdnode${active ? " on" : ""}`} type="button"
+                role="treeitem" data-path=${path} data-dir="1" data-chain=${chain.join("\0")}
+                aria-expanded=${unfolded ? "true" : "false"}
+                style=${depth ? `padding-left:${12 + Math.min(depth, 8) * 14}px` : undefined}
+                onClick=${onToggle}>
+            <span class="cdcaret">${unfolded ? "▾" : "▸"}</span>
+            <span class="cdnodeicon">${Icon.files()}</span>
+            <span class="cdnm cddirectory"><${Mid} text=${label} /></span>
+            ${inside > 0 && html`<span class="cdinside" aria-label="changed files inside">${inside}</span>`}
+        </button>
+        ${unfolded && html`<div role="group">${children}</div>`}
+    </div>`;
+}
+
 const MAX_COMPACT = 8;
 
-export function TreePane({ repo, dirs, loadDir, expanded, setExpanded, onPick }) {
+export function TreePane({ repo, dirs, loadDir, expanded, setExpanded, onPick, fileMenuProps, folderMenuProps }) {
     const treeRef = useRef(null);
     const counts = useMemo(() => new Map(((repo.data && repo.data.files) || []).map((f) => [f.path, f])), [repo.data]);
 
@@ -156,21 +194,10 @@ export function TreePane({ repo, dirs, loadDir, expanded, setExpanded, onPick })
                 const base = dirPath ? `${dirPath}/${entry.name}` : entry.name;
                 if (!entry.dir) {
                     const changed = !repo.plain && counts.get(base);
-                    return html`
-                        <div key=${base} role="none">
-                            <button class=${`cdnode${repo.file === base ? " on" : ""}`} type="button"
-                                    role="treeitem" data-path=${base}
-                                    aria-selected=${repo.file === base ? "true" : "false"}
-                                    aria-current=${repo.file === base ? "true" : undefined}
-                                    style=${depth ? `padding-left:${12 + Math.min(depth, 8) * 14}px` : undefined}
-                                    onClick=${() => onPick(base)}>
-                                <span class="cdcaret"></span>
-                                <span class="cdnodeicon">${Icon.file()}</span>
-                                <span class="cdnm"><${Mid} text=${entry.name} /></span>
-                                ${changed && html`<${FileMarks} file=${changed} />`}
-                            </button>
-                        </div>
-                    `;
+                    return html`<${TreeFileRow} key=${base} path=${base} name=${entry.name} depth=${depth}
+                        active=${repo.file === base} changed=${changed}
+                        menuProps=${fileMenuProps ? fileMenuProps(base) : null}
+                        onPick=${onPick} />`;
                 }
 
                 // Compact single-child directory chains once expanded so deep
@@ -193,21 +220,12 @@ export function TreePane({ repo, dirs, loadDir, expanded, setExpanded, onPick })
                 const inside = !repo.plain
                     ? [...counts.keys()].filter((p) => p.startsWith(`${cur}/`)).length : 0;
                 const label = labelParts.join("/");
-                return html`
-                    <div key=${base} role="none">
-                        <button class=${`cdnode${repo.file === cur ? " on" : ""}`} type="button"
-                                role="treeitem" data-path=${cur} data-dir="1" data-chain=${chain.join("\0")}
-                                aria-expanded=${unfolded ? "true" : "false"}
-                                style=${depth ? `padding-left:${12 + Math.min(depth, 8) * 14}px` : undefined}
-                                onClick=${() => toggle(chain)}>
-                            <span class="cdcaret">${unfolded ? "▾" : "▸"}</span>
-                            <span class="cdnodeicon">${Icon.files()}</span>
-                            <span class="cdnm cddirectory"><${Mid} text=${label} /></span>
-                            ${inside > 0 && html`<span class="cdinside" aria-label="changed files inside">${inside}</span>`}
-                        </button>
-                        ${unfolded && html`<div role="group">${renderDir(cur, depth + 1)}</div>`}
-                    </div>
-                `;
+                return html`<${TreeFolderRow} key=${base} path=${cur} label=${label} chain=${chain} depth=${depth}
+                    active=${repo.file === cur} unfolded=${unfolded} inside=${inside}
+                    menuProps=${folderMenuProps ? folderMenuProps(cur) : null}
+                    onToggle=${() => toggle(chain)}>
+                    ${renderDir(cur, depth + 1)}
+                <//>`;
             })}
             ${state.data && state.data.cut && html`<p class="cdcut">Showing <b>${entries.length}</b> of <b>${state.data.total}</b> names.</p>`}
         `;

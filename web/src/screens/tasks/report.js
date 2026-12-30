@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
-import { render } from "../../md.js";
+import { inline, PathRoot, render } from "../../md.js";
+import { LinkContext } from "../../links.js";
+import { useDocPaths } from "../repo/docfile.js";
 import { knows, useExec, whyNot } from "../../exec.js";
 import { useAction } from "../../actions/gate.js";
 import { serves } from "../../actions/registry.js";
@@ -107,8 +109,10 @@ export function groupSummaryItems(items) {
         const key = item.project || "Other";
         let bucket = byProject.get(key);
         if (!bucket) {
-            bucket = { project: key, items: [] };
+            bucket = { project: key, projectPath: item.projectPath || "", items: [] };
             byProject.set(key, bucket);
+        } else if (!bucket.projectPath && item.projectPath) {
+            bucket.projectPath = item.projectPath;
         }
         bucket.items.push(item);
     }
@@ -122,7 +126,7 @@ export function groupSummaryItems(items) {
             }
         }
         if (sections.length > 0) {
-            out.push({ project: bucket.project, total: bucket.items.length, voiced: bucket.items.filter((it) => Boolean(it.voicedAt)).length, sections });
+            out.push({ project: bucket.project, projectPath: bucket.projectPath, total: bucket.items.length, voiced: bucket.items.filter((it) => Boolean(it.voicedAt)).length, sections });
         }
     }
     return out;
@@ -656,68 +660,89 @@ export function SummarySheet({ contour, name, contours = [], snapshot = null, in
                             </span>
                         </div>
                         ${groups.map((proj) => html`
-                            <section class="pjblock tqsumproj" key=${proj.project} aria-label=${`Project ${proj.project}`}>
-                                <header class="tqsumprojhead">
-                                    <h3>${proj.project}</h3>
-                                    <span class="tqsumprojcount">${proj.voiced}/${proj.total}</span>
-                                </header>
-                                ${proj.sections.map((sec) => html`
-                                    <div class="tqsumst" data-status=${sec.id} key=${sec.id}>
-                                        <h4 class="tqsumsthead">${sec.label}</h4>
-                                        <ul class="tqsumlist">
-                                            ${sec.items.map((item) => {
-                                                const voiced = Boolean(item.voicedAt);
-                                                const expanded = Boolean(openSources[item.id]);
-                                                const hasTasks = Array.isArray(item.tasks) && item.tasks.length > 0;
-                                                return html`<li class=${`tqsumitem${voiced ? " voiced" : ""}`} key=${item.id}>
-                                                    <div class="tqsumitemrow">
-                                                        <button class=${`tqsumcheck${voiced ? " on" : ""}`} type="button"
-                                                            role="checkbox"
-                                                            aria-checked=${voiced ? "true" : "false"}
-                                                            aria-label=${voiced ? `Unmark voiced: ${item.text}` : `Mark voiced: ${item.text}`}
-                                                            disabled=${Boolean(busyItems[item.id])}
-                                                            onClick=${() => toggleVoiced(item)}>
-                                                            ${voiced ? Icon.check() : ""}
-                                                        </button>
-                                                        <span class="tqsumtext">${item.text}</span>
-                                                        ${hasTasks && html`
-                                                            <button class=${`tqsumsrcbtn${expanded ? " open" : ""}`} type="button"
-                                                                aria-expanded=${expanded ? "true" : "false"}
-                                                                aria-label="Source tasks"
-                                                                title="Show source tasks"
-                                                                onClick=${() => setOpenSources((prev) => ({ ...prev, [item.id]: !prev[item.id] }))}>
-                                                                <span>${item.tasks.length}</span><span class="chev" aria-hidden="true">${Icon.chevron()}</span>
-                                                            </button>
-                                                        `}
-                                                    </div>
-                                                    ${expanded && hasTasks && html`
-                                                        <div class="tqsumsrcs">
-                                                            ${item.tasks.map((t) => html`
-                                                                <button class="tqsumsrclink" type="button" key=${`${t.projectId}:${t.number}`}
-                                                                    onClick=${() => onOpen && onOpen({ projectId: t.projectId, project: t.project || proj.project, number: t.number, title: t.title })}>
-                                                                    <span class="tqid">#${t.number}</span>
-                                                                    <span class="tqsumsrctitle">${t.title || `Task #${t.number}`}</span>
-                                                                    ${(t.externalRefs || []).map((ref) => html`<${Issue} key=${ref} value=${ref} />`)}
-                                                                </button>
-                                                            `)}
-                                                        </div>
-                                                    `}
-                                                </li>`;
-                                            })}
-                                        </ul>
-                                    </div>
-                                `)}
-                            </section>
+                            <${SummaryProject} key=${proj.project} proj=${proj}
+                                openSources=${openSources} busyItems=${busyItems}
+                                toggleVoiced=${toggleVoiced}
+                                onToggle=${(id) => setOpenSources((prev) => ({ ...prev, [id]: !prev[id] }))}
+                                onOpen=${onOpen} />
                         `)}
                     </div>
                 `}
 
                 ${state.summary && groups.length === 0 && state.summary.text && html`
-                    <div class="msg tqbody">${render(state.summary.text)}</div>
+                    <${SummaryFallback} text=${state.summary.text} />
                     <p class="hint"><time datetime=${state.summary.createdAt}>${new Date(state.summary.createdAt).toLocaleString()}</time> · ${state.summary.model}</p>
                 `}
             </section>
         </div>
+    <//>`;
+}
+
+function SummaryProject({ proj, openSources, busyItems, toggleVoiced, onToggle, onOpen }) {
+    const docs = useDocPaths(proj.projectPath || "");
+    return html`<${PathRoot.Provider} value=${proj.projectPath || ""}>
+        <${LinkContext.Provider} value=${docs.links}>
+            <section class="pjblock tqsumproj" aria-label=${`Project ${proj.project}`}>
+                <header class="tqsumprojhead">
+                    <h3>${proj.project}</h3>
+                    <span class="tqsumprojcount">${proj.voiced}/${proj.total}</span>
+                </header>
+                ${proj.sections.map((sec) => html`
+                    <div class="tqsumst" data-status=${sec.id} key=${sec.id}>
+                        <h4 class="tqsumsthead">${sec.label}</h4>
+                        <ul class="tqsumlist">
+                            ${sec.items.map((item) => {
+                                const voiced = Boolean(item.voicedAt);
+                                const expanded = Boolean(openSources[item.id]);
+                                const hasTasks = Array.isArray(item.tasks) && item.tasks.length > 0;
+                                return html`<li class=${`tqsumitem${voiced ? " voiced" : ""}`} key=${item.id}>
+                                    <div class="tqsumitemrow">
+                                        <button class=${`tqsumcheck${voiced ? " on" : ""}`} type="button"
+                                            role="checkbox"
+                                            aria-checked=${voiced ? "true" : "false"}
+                                            aria-label=${voiced ? `Unmark voiced: ${item.text}` : `Mark voiced: ${item.text}`}
+                                            disabled=${Boolean(busyItems[item.id])}
+                                            onClick=${() => toggleVoiced(item)}>
+                                            ${voiced ? Icon.check() : ""}
+                                        </button>
+                                        <span class="tqsumtext">${inline(item.text, { links: docs.links })}</span>
+                                        ${hasTasks && html`
+                                            <button class=${`tqsumsrcbtn${expanded ? " open" : ""}`} type="button"
+                                                aria-expanded=${expanded ? "true" : "false"}
+                                                aria-label="Source tasks"
+                                                title="Show source tasks"
+                                                onClick=${() => onToggle(item.id)}>
+                                                <span>${item.tasks.length}</span><span class="chev" aria-hidden="true">${Icon.chevron()}</span>
+                                            </button>
+                                        `}
+                                    </div>
+                                    ${expanded && hasTasks && html`
+                                        <div class="tqsumsrcs">
+                                            ${item.tasks.map((t) => html`
+                                                <button class="tqsumsrclink" type="button" key=${`${t.projectId}:${t.number}`}
+                                                    onClick=${() => onOpen && onOpen({ projectId: t.projectId, project: t.project || proj.project, number: t.number, title: t.title })}>
+                                                    <span class="tqid">#${t.number}</span>
+                                                    <span class="tqsumsrctitle">${t.title || `Task #${t.number}`}</span>
+                                                    ${(t.externalRefs || []).map((ref) => html`<${Issue} key=${ref} value=${ref} />`)}
+                                                </button>
+                                            `)}
+                                        </div>
+                                    `}
+                                </li>`;
+                            })}
+                        </ul>
+                    </div>
+                `)}
+            </section>
+        <//>
+        ${docs.sheet}
+    <//>`;
+}
+
+function SummaryFallback({ text }) {
+    const docs = useDocPaths("");
+    return html`<${LinkContext.Provider} value=${docs.links}>
+        <div class="msg tqbody">${render(text, { links: docs.links })}</div>
     <//>`;
 }
 

@@ -349,6 +349,16 @@ class Find(Repo):
         self.assertIn("pkg/mod.go", paths)
         self.assertIn("deep/down/here/mod.go", paths)
 
+    def test_find_scoped_to_a_folder_stays_inside_it(self):
+        write(self.dir, "deep/down/here/mod.go", "package here\n")
+        out = repo.find(self.dir, "mod.go", "deep/down")
+        self.assertEqual(out["paths"], ["deep/down/here/mod.go"])
+        self.assertEqual(out["path"], "deep/down")
+        with self.assertRaises(repo.RepoError):
+            repo.find(self.dir, "mod.go", "pkg/mod.go")
+        with self.assertRaises(repo.RepoError):
+            repo.find(self.dir, "mod.go", "../outside")
+
     def test_what_git_does_not_know_about_is_found_too(self):
         # A file written a minute ago is the most interesting one in a review,
         # and a search that skips it sends a person walking the tree by hand.
@@ -510,6 +520,9 @@ class PlainFind(Plain):
         self.assertEqual(out["paths"], ["pkg/mod.go", "deep/down/here/mod.go"])
         self.assertFalse(out["cut"])
         self.assertNotIn("partial", out)
+        scoped = repo.find(self.dir, "mod.go", "deep")
+        self.assertEqual(scoped["paths"], ["deep/down/here/mod.go"])
+        self.assertEqual(scoped["path"], "deep")
 
     def test_what_a_tool_filled_is_not_walked(self):
         # Directories a tool fills hold names nobody types, and enough of them
@@ -785,6 +798,16 @@ class BigBlobAndTail(Repo):
         self.assertEqual(out["total"], 3)
         self.assertFalse(out["more"])
         self.assertEqual(out["lines"], ["one", "two", "three"])
+
+    def test_subdirectory_cwd_resolves_paths_from_git_root(self):
+        write(self.dir, "sub/a.go", "package sub\n")
+        sub = os.path.join(self.dir, "sub")
+        top = os.path.realpath(self.dir)
+        self.assertEqual(repo.changes(sub)["root"], top)
+        self.assertEqual(repo.tree(sub)["root"], top)
+        self.assertEqual(repo.blob(sub, "sub/a.go")["lines"], ["package sub"])
+        with self.assertRaises(repo.RepoError):
+            repo.blob(sub, "a.go")
 
     def test_a_file_without_a_trailing_newline_counts_its_last_line(self):
         write(self.dir, "nonl.txt", "alpha\nbeta\ngamma")

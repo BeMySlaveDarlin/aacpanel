@@ -122,6 +122,54 @@ keeps `DENY` / `frame-ancestors 'none'` everywhere else. Notes replace the list
 inside the panel with a way back to Files. The side chat docks to the central
 column, so it leaves the files column free even when the feed is showing code.
 
+**References from code and documents.** Selecting lines in code, diffs (new
+side, or deleted lines marked `deleted`), blame, numbered CSV tables or rendered
+Markdown raises a compact action bar (`Ask`, `Note`, `Copy`) above the selection
+at a desk and in the footer on a phone. `Ask` appends a reference card to a
+horizontal scrolling row above the composer (up to 8 cards per message, kept in
+`localStorage` under the conversation key so sessions stay isolated and cards
+survive reloads; shared host paths append to the same row without overwriting
+existing cards, and recalling a queued message merges returned cards ahead of
+existing draft cards without duplicates). Cards travel to all three agents in one
+format: `> [file /abs/path:40-52]` (or `· deleted`, plus optional `· "word"`)
+followed by quoted excerpt lines (capped at 20 lines and 2000 chars, with
+`@path` tokens containing `.` or `/` after line start or whitespace escaped in
+one place — `escapeExcerptAt` in `web/src/screens/chat/place.js`, leaving bare
+annotations like `@param`, `@Override` and `@media` untouched), back-to-back
+before a blank line and the person's text; legacy `> [file /abs/path]` and call
+cards continue to parse, and file excerpts are preserved on read. Context menus
+(`ui/menu.js`) cover files, folders (`Search inside`), tabs (`Show in the tree`,
+`Close`, `Close the others`), lines and code selections (`Find in the project`),
+with `allowSelection` opting code lines in while the rest of the panel keeps the
+browser's menu over selected text. On a desk, clicking a line number opens its
+menu to the right of the gutter so line numbers below remain clickable; on a
+phone, tapping a line number only selects and stretches the range using the
+bottom bar without a popup menu. A second press stretches the range; `Escape`
+clears it at a desk, and on a phone a tap on the code or on the same number.
+Changing the file, mode or line window clears the selection too.
+Matching an existing note (`noteAt`) compares path, range bounds and the first
+line of the quote because the server caps stored quotes at 2000 runes. Name
+search (`GET /api/repo/find`) accepts an optional `path` folder scope for
+`Search inside`. Rendered Markdown inside Files carries `data-line` /
+`data-end-line` (absent from feed Markdown), renders non-interactive task
+checkboxes, resolves relative images through inline file download, renders
+network images as clickable links without loading them (and local images without
+`resolveImage` as file links with their alt text), uses GitHub-style heading
+slugs (preserving `_`, single-space hyphens without collapsing, `-1`/`-2`
+duplicate suffixes), safely decodes percent-encoded paths and anchors, and
+follows `#anchor` and sibling file links. Live `path:line` and `path:start-end`
+references resolve relative paths against the session/document directory while
+checking containment and repository-relative paths against the collector's git
+`root`, and work in subagent chats, tasks, handoffs, briefs, requests, side chat
+and task reports (staying plain text when a document has no root or the path
+lies outside it). The modal gallery file viewer (`Look`) mounts its `QuoteTip`
+only inside `<dialog.pv>` and adds a file reference card when the file carries
+a path; ordinary sheets mount no second quote button.
+
+Diff hunks keep `content-visibility: auto` with per-hunk
+`contain-intrinsic-size` derived from their row count so switching tabs returns
+to the same spot in a multi-hunk diff.
+
 **A revision travels with every window.** It holds the head, the branch, the
 index state and the working-tree changes, independent of the comparison base.
 A repository under a working session moves between two requests, and a window
@@ -771,12 +819,13 @@ only once that has happened. Told before the file exists, a session would open a
 path to nothing; settled before the signal, a reading that never left would read
 as delivered.
 
-Every note carries the text of its line. A branch moves while it is being read,
-so a number alone stops meaning anything the moment somebody commits above it:
-the text identifies the line, the number says where to look first, and three
-lines is as far as it looks. Further than that is different code wearing the
-same words, and such a note is set apart as outdated rather than dropped onto a
-stranger.
+Every note carries the text of its line and an optional `endLine` when it spans
+a range (`endLine` is omitted for single-line notes and rejected when it precedes
+`line`). A branch moves while it is being read, so a number alone stops meaning
+anything the moment somebody commits above it: the text identifies the line, the
+number says where to look first, and three lines is as far as it looks. Further
+than that is different code wearing the same words, and such a note is set apart
+as outdated rather than dropped onto a stranger.
 
 **Nothing the session writes is markup.** Every field of the document is text
 carrying inline markdown at most, and the panel turns that into nodes on its

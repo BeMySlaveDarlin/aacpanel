@@ -13,7 +13,7 @@ import { Icon } from "./ui/icons.js";
 import { SideScroll } from "./ui/sidescroll.js";
 import { highlight, kept, langOf } from "./hl.js";
 import { MermaidBlock } from "./mermaid.js";
-import { CodeRef, TaskRef, looksLikeSession } from "./links.js";
+import { CodeRef, PathRef, TaskRef, looksLikeSession } from "./links.js";
 
 // PathRoot carries the session's working directory to markdown rendered inside
 // a conversation, so file:// references are labelled relative to it while
@@ -25,7 +25,7 @@ export const PathRoot = createContext("");
 // writes them, and a link that misses them is shown as its raw markup. The
 // name of a link may hold brackets of its own, one pair deep, as in
 // "[#12 [The title]](https://…)".
-const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|\[(?<label>(?:[^[\]]|\[[^[\]]*\])+)\]\(\s*(?<href>[^)\s]+)\s*\)/g;
+const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|!\[(?<alt>[^\]\n]*)\]\(\s*(?<src>[^)\s]+)\s*\)|\[(?<label>(?:[^[\]]|\[[^[\]]*\])+)\]\(\s*(?<href>[^)\s]+)\s*\)/g;
 
 // SAFE_LINK is an address the panel makes a link of: the web's own schemes.
 // The address comes from a model or a server, and any other scheme, pressed,
@@ -33,6 +33,42 @@ const INLINE = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|\[(?<label>(?:[^[\]]|\[[
 export const SAFE_LINK = /^https?:\/\//i;
 
 const FILE_URI = /^file:\/\/([^/?#]*)(\/[^?#]*)(?:[?#].*)?$/i;
+
+// parsePathRef splits a trailing :line or :line-endLine reference off a path.
+export function parsePathRef(raw) {
+    const str = String(raw || "");
+    const m = /^(.+?):(\d+)(?:-(\d+))?$/.exec(str);
+    if (!m) return { path: str, line: 0, endLine: 0 };
+    const line = Number(m[2]);
+    const endLine = m[3] ? Number(m[3]) : 0;
+    return {
+        path: m[1],
+        line: line > 0 ? line : 0,
+        endLine: endLine > line ? endLine : 0,
+    };
+}
+
+// safeDecode decodes a URI component without throwing on stray percent signs.
+export function safeDecode(raw) {
+    const str = String(raw || "");
+    if (!str.includes("%")) return str;
+    try {
+        return decodeURIComponent(str);
+    } catch {
+        return str;
+    }
+}
+
+// headingSlug turns heading text (Latin or Cyrillic) into a GitHub-style fragment anchor.
+export function headingSlug(text) {
+    return String(text || "")
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+        .replace(/[`*~]/g, "")
+        .toLowerCase()
+        .trim()
+        .replace(/[^\p{L}\p{N}_\s-]+/gu, "")
+        .replace(/\s/g, "-") || "section";
+}
 
 // fileURIPath returns the decoded absolute path of a local file:// URI, or
 // null for another scheme, a remote host, malformed encoding or a path with
@@ -68,25 +104,83 @@ export function shortFilePath(path, root) {
 // FilePath renders a file:// reference as the path chip inline code paths use:
 // labelled relative to the session's root, with the decoded absolute path in
 // data-path so a tap opens the file preview through the existing handler.
-function FilePath({ path }) {
+function FilePath({ path, links = null }) {
     const root = useContext(PathRoot);
-    return html`<code class="path" data-path=${path}>${shortFilePath(path, root)}</code>`;
+    const label = shortFilePath(path, root);
+    if (links) return html`<${PathRef} path=${path} label=${label} />`;
+    return html`<code class="path" data-path=${path}>${label}</code>`;
+}
+
+// imageNode never loads remote network URLs or unsafe schemes: only local
+// paths passed through resolveImage become an <img>. Remote addresses stay
+// clickable links and local paths without resolveImage open as file links.
+function imageNode(alt, src, opts) {
+    const raw = String(src || "").trim();
+    const text = String(alt || raw || "");
+    const links = opts && opts.links;
+    if (!raw) return html`<span class="mdimg-off">${text}</span>`;
+    if (SAFE_LINK.test(raw)) {
+        return html`<a class="mdimg-off" href=${raw} target="_blank" rel="noopener noreferrer">${text}</a>`;
+    }
+    if (/^(?:data:|javascript:|vbscript:|\/\/)/i.test(raw)) {
+        return html`<span class="mdimg-off">${text}</span>`;
+    }
+    if (opts && opts.resolveImage) {
+        const url = opts.resolveImage(raw);
+        if (!url) return html`<span class="mdimg-off">${text}</span>`;
+        return html`<img class="mdimg" src=${url} alt=${alt || ""} loading="lazy" decoding="async" />`;
+    }
+    const canOpen = (p) => Boolean(links && links.openPath && (!links.canOpenPath || links.canOpenPath(p)));
+    const file = fileURIPath(raw);
+    if (file) {
+        if (links) return canOpen(file) ? html`<${PathRef} path=${file} label=${text} />` : html`<span class="mdimg-off">${text}</span>`;
+        return html`<code class="path" data-path=${file}>${text}</code>`;
+    }
+    const decoded = /%2f/i.test(raw) ? "" : safeDecode(raw);
+    if (decoded && (isPath(decoded) || PATHLIKE.test(raw.replace(/%20/gi, "_")))) {
+        if (links) return canOpen(decoded) ? html`<${PathRef} path=${decoded} label=${text} />` : html`<span class="mdimg-off">${text}</span>`;
+        return html`<code class="path" data-path=${decoded}>${text}</code>`;
+    }
+    return html`<span class="mdimg-off">${text}</span>`;
 }
 
 // link is what a markdown link becomes. A web address opens in a tab of its
 // own; a file:// URI or a path to a file becomes the path in code a tap opens
 // the file by; any other address is shown as words, not followed.
-function link(label, href) {
+function link(label, href, opts) {
+    const links = opts && opts.links;
+    const canOpen = (p) => Boolean(links && links.openPath && (!links.canOpenPath || links.canOpenPath(p)));
     if (SAFE_LINK.test(href)) return html`<a href=${href} target="_blank" rel="noopener noreferrer">${label}</a>`;
+    if (opts && opts.doc && href.startsWith("#") && href.length > 1) {
+        return html`<a class="mdanchor" href=${href} data-anchor=${safeDecode(href.slice(1))}>${label}</a>`;
+    }
     const file = fileURIPath(href);
-    if (file) return html`<${FilePath} path=${file} />`;
-    if (isPath(href)) return html`<code class="path" data-path=${href}>${label}</code>`;
+    if (file) {
+        if (links && !canOpen(file)) return `${label} (${href})`;
+        return html`<${FilePath} path=${file} links=${links} />`;
+    }
+    if (opts && opts.resolveFile) {
+        const resolved = opts.resolveFile(href);
+        if (resolved && resolved.path) {
+            const ref = resolved.line > 0
+                ? `${resolved.path}:${resolved.line}${resolved.endLine > resolved.line ? `-${resolved.endLine}` : ""}`
+                : resolved.path;
+            return html`<button type="button" class="mdrelpath" data-path=${ref}
+                data-anchor=${resolved.anchor || undefined}>${label}</button>`;
+        }
+    }
+    if (isPath(href)) {
+        if (links) {
+            return canOpen(href) ? html`<${PathRef} path=${href} label=${label} />` : `${label} (${href})`;
+        }
+        return html`<code class="path" data-path=${href}>${label}</code>`;
+    }
     return `${label} (${href})`;
 }
 
 const BARE_URL = /(?:https?|file):\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/gi;
 
-const PATHLIKE = /^(?:~\/|\.{0,2}\/)?(?:[\w.@+-]+\/)*[\w.@+-]+\.[A-Za-z][\w]{0,9}(?::\d+)?$/;
+const PATHLIKE = /^(?:~\/|\.{0,2}\/)?(?:[\w.@+-]+\/)*[\w.@+-]+\.[A-Za-z][\w]{0,9}(?::\d+(?:-\d+)?)?$/;
 
 // isPath reports whether the token looks like a path to a project file.
 export function isPath(token) {
@@ -95,7 +189,7 @@ export function isPath(token) {
     return true;
 }
 
-const CODE_EXT = /\.(js|css|go|py|sh|md|json|ya?ml|html|sql|txt|toml|ini|conf|mod|sum|env|jsonl|tsx?|jsx?)(:\d+)?$/i;
+const CODE_EXT = /\.(js|css|go|py|sh|md|json|ya?ml|html|sql|txt|toml|ini|conf|mod|sum|env|jsonl|tsx?|jsx?)(:\d+(?:-\d+)?)?$/i;
 
 const TASK_REF = /#([1-9]\d*)/g;
 const TASK_LEAD = /^[\s(\[{«"'—–,]$/;
@@ -129,7 +223,7 @@ export function inline(text, opts = null) {
     const noTasks = Boolean(opts && opts.noTasks);
     const links = opts && opts.links;
     const pushText = (chunk) => {
-        const linked = autolink(chunk);
+        const linked = autolink(chunk, links);
         const parts = Array.isArray(linked) ? linked : [linked];
         for (const part of parts) {
             if (!noTasks && links && typeof part === "string") {
@@ -148,7 +242,7 @@ export function inline(text, opts = null) {
         if (token.startsWith("`")) {
             const body = token.slice(1, -1);
             out.push(isPath(body)
-                ? html`<code class="path" data-path=${body}>${body}</code>`
+                ? (links ? html`<${PathRef} path=${body} label=${body} />` : html`<code class="path" data-path=${body}>${body}</code>`)
                 : links && links.openSession && looksLikeSession(body) && links.session(body)
                 ? html`<${CodeRef} text=${body} />`
                 : html`<code class="copyable">${body}</code>`);
@@ -158,8 +252,10 @@ export function inline(text, opts = null) {
             out.push(html`<b>${inline(token.slice(2, -2), opts)}</b>`);
         } else if (token.startsWith("*")) {
             out.push(html`<i>${inline(token.slice(1, -1), opts)}</i>`);
+        } else if (token.startsWith("![")) {
+            out.push(imageNode(m.groups.alt, m.groups.src, opts));
         } else {
-            out.push(link(m.groups.label, m.groups.href));
+            out.push(link(m.groups.label, m.groups.href, opts));
         }
         last = m.index + token.length;
     }
@@ -167,7 +263,7 @@ export function inline(text, opts = null) {
     return out;
 }
 
-export function autolink(text) {
+export function autolink(text, links = null) {
     const out = [];
     let last = 0;
     for (const m of text.matchAll(BARE_URL)) {
@@ -180,7 +276,9 @@ export function autolink(text) {
             node = html`<a href=${raw} target="_blank" rel="noopener noreferrer">${raw}</a>`;
         } else {
             const file = fileURIPath(raw);
-            if (file) node = html`<${FilePath} path=${file} />`;
+            if (file && (!links || (links.openPath && (!links.canOpenPath || links.canOpenPath(file))))) {
+                node = html`<${FilePath} path=${file} links=${links} />`;
+            }
         }
         if (!node) continue;
         if (m.index > last) out.push(text.slice(last, m.index));
@@ -272,8 +370,29 @@ function Code({ lang, children }) {
 export function render(text, opts) {
     const breaks = Boolean(opts && opts.breaks);
     const links = opts && opts.links;
-    const inlineOpts = links ? { links } : null;
-    const headingOpts = links ? { links, noTasks: true } : { noTasks: true };
+    const withLines = Boolean(opts && opts.lines);
+    const withDoc = Boolean(opts && (opts.doc || opts.lines));
+    const shared = {
+        ...(links ? { links } : {}),
+        ...(opts && opts.doc ? { doc: true } : {}),
+        ...(opts && opts.resolveImage ? { resolveImage: opts.resolveImage } : {}),
+        ...(opts && opts.resolveFile ? { resolveFile: opts.resolveFile } : {}),
+    };
+    const inlineOpts = Object.keys(shared).length ? shared : null;
+    const headingOpts = { ...shared, noTasks: true };
+    const lineAttrs = (start, end) => (withLines ? { "data-line": start, "data-end-line": Math.max(start, end) } : {});
+    const usedSlugs = new Set();
+    const nextSlug = (raw) => {
+        const base = headingSlug(raw);
+        let slug = base;
+        let n = 1;
+        while (usedSlugs.has(slug)) {
+            slug = `${base}-${n}`;
+            n += 1;
+        }
+        usedSlugs.add(slug);
+        return slug;
+    };
     const lines = String(text || "").split("\n");
     const out = [];
     let i = 0;
@@ -281,6 +400,7 @@ export function render(text, opts) {
     while (i < lines.length) {
         const line = lines[i];
         const block = line.trimStart();
+        const startLine = i + 1;
 
         if (block.startsWith("```")) {
             const lang = block.slice(3).trim();
@@ -293,6 +413,7 @@ export function render(text, opts) {
                 const pad = /^[ \t]*/.exec(row)[0].length;
                 body.push(row.slice(Math.min(indent, pad)));
             }
+            const endLine = Math.min(i + 1, lines.length);
             i += 1;
             const code = body.join("\n");
             if (lang.toLowerCase() === "mermaid") {
@@ -301,7 +422,7 @@ export function render(text, opts) {
             }
             const runnable = opts && opts.onRun && /^(sh|bash|shell|zsh|python|py|python3|)$/i.test(lang);
             out.push(html`
-                <div class=${`mdcode${body.length === 1 ? " oneline" : ""}${runnable ? " runnable" : ""}`}>
+                <div class=${`mdcode${body.length === 1 ? " oneline" : ""}${runnable ? " runnable" : ""}`} ...${lineAttrs(startLine, endLine)}>
                     <pre><${Code} lang=${lang}>${code}<//></pre>
                     ${runnable && html`<button type="button" class="mdrun" onClick=${() => opts.onRun(code, lang)}
                         title="Run in the session" aria-label="Run in the session">${Icon.play()}</button>`}
@@ -321,10 +442,11 @@ export function render(text, opts) {
                 raw.push(lines[i]);
                 rows.push(cells(lines[i++]));
             }
+            const endLine = i;
             const right = cells(raw[1]).map((c) => /^:?-+:$/.test(c) && !/^:-+:$/.test(c));
             const cls = head.map((_, col) => (right[col] || numeric(rows.map((r) => r[col])) ? "mdnum" : undefined));
             out.push(html`
-                <div class=${`mdtab${head.length <= 3 ? " mdfit" : ""}`}>
+                <div class=${`mdtab${head.length <= 3 ? " mdfit" : ""}`} ...${lineAttrs(startLine, endLine)}>
                     <div class="mdtable">
                         <table>
                             <thead><tr>${head.map((c, col) => html`<th class=${cls[col]}>${hard(cellLines(c), inlineOpts)}</th>`)}</tr></thead>
@@ -344,13 +466,14 @@ export function render(text, opts) {
         const heading = /^(#{1,4})\s+(.*)$/.exec(line);
         if (heading) {
             const level = Math.min(heading[1].length, 3);
-            out.push(html`<div class=${`mdh mdh${level}`}>${inline(heading[2], headingOpts)}</div>`);
+            const id = withDoc ? nextSlug(heading[2]) : undefined;
+            out.push(html`<div class=${`mdh mdh${level}`} id=${id} ...${lineAttrs(startLine, startLine)}>${inline(heading[2], headingOpts)}</div>`);
             i += 1;
             continue;
         }
 
         if (/^\s*(---|\*\*\*|___)\s*$/.test(line)) {
-            out.push(html`<div class="mdrule"></div>`);
+            out.push(html`<div class="mdrule" ...${lineAttrs(startLine, startLine)}></div>`);
             i += 1;
             continue;
         }
@@ -361,8 +484,9 @@ export function render(text, opts) {
                 quote.push(lines[i].replace(/^\s*>\s?/, ""));
                 i += 1;
             }
+            const endLine = i;
             out.push(html`
-                <blockquote class="mdquote">
+                <blockquote class="mdquote" ...${lineAttrs(startLine, endLine)}>
                     <button type="button" class="mdcopy" data-md=${quote.join("\n")}
                         title="Copy the quote" aria-label="Copy the quote">${Icon.copy()}</button>
                     ${inline(quote.join(" "), inlineOpts)}
@@ -373,6 +497,7 @@ export function render(text, opts) {
 
         const bullet = /^\s*([-*+])\s+/;
         const numbered = /^\s*(\d+)[.)]\s+/;
+        const checkbox = /^\[([ xX])\]\s+(.*)$/;
         if (bullet.test(line) || numbered.test(line)) {
             const words = (it) => (breaks ? hard(it, inlineOpts) : inline(it.join(" "), inlineOpts));
             const depthOf = (row) => row.length - row.trimStart().length;
@@ -389,7 +514,15 @@ export function render(text, opts) {
                 const items = [];
                 let at = from;
                 while (at < lines.length && mark.test(lines[at]) && depthOf(lines[at]) === depth) {
-                    const item = { words: [lines[at].replace(mark, "")], kids: [] };
+                    const first = lines[at].replace(mark, "");
+                    const taskMatch = !ordered ? checkbox.exec(first) : null;
+                    const item = {
+                        words: [taskMatch ? taskMatch[2] : first],
+                        task: taskMatch ? taskMatch[1].toLowerCase() === "x" : null,
+                        kids: [],
+                        start: at + 1,
+                        end: at + 1,
+                    };
                     at += 1;
                     while (at < lines.length) {
                         let next = at;
@@ -397,11 +530,13 @@ export function render(text, opts) {
                         if (next < lines.length && isItem(lines[next]) && depthOf(lines[next]) > depth) {
                             const inner = list(next);
                             item.kids.push(inner.node);
+                            item.end = inner.next;
                             at = inner.next;
                             continue;
                         }
                         if (next > at || at >= lines.length || isItem(lines[at]) || starts(lines[at])) break;
                         item.words.push(lines[at].trim());
+                        item.end = at + 1;
                         at += 1;
                     }
                     items.push(item);
@@ -409,10 +544,13 @@ export function render(text, opts) {
                     while (next < lines.length && !lines[next].trim()) next += 1;
                     if (next > at && next < lines.length && mark.test(lines[next]) && depthOf(lines[next]) === depth) at = next;
                 }
-                const li = (it, n) => html`<li key=${n}>${words(it.words)}${it.kids}</li>`;
+                const listEnd = items.length ? items[items.length - 1].end : from + 1;
+                const li = (it, n) => (it.task !== null
+                    ? html`<li key=${n} class="mdtask" ...${lineAttrs(it.start, it.end)}><span class=${`mdcheck${it.task ? " on" : ""}`} aria-hidden="true">${it.task ? Icon.check() : ""}</span><span class="mdtasktext">${words(it.words)}</span>${it.kids}</li>`
+                    : html`<li key=${n} ...${lineAttrs(it.start, it.end)}>${words(it.words)}${it.kids}</li>`);
                 const node = ordered
-                    ? html`<ol class="mdlist" start=${Number(numbered.exec(head)[1])}>${items.map(li)}</ol>`
-                    : html`<ul class="mdlist">${items.map(li)}</ul>`;
+                    ? html`<ol class="mdlist" start=${Number(numbered.exec(head)[1])} ...${lineAttrs(from + 1, listEnd)}>${items.map(li)}</ol>`
+                    : html`<ul class="mdlist" ...${lineAttrs(from + 1, listEnd)}>${items.map(li)}</ul>`;
                 return { node, next: at };
             };
             const read = list(i);
@@ -433,7 +571,8 @@ export function render(text, opts) {
             para.push(lines[i]);
             i += 1;
         }
-        out.push(html`<p>${breaks ? hard(para, inlineOpts) : inline(para.join(" "), inlineOpts)}</p>`);
+        const endLine = i;
+        out.push(html`<p ...${lineAttrs(startLine, endLine)}>${breaks ? hard(para, inlineOpts) : inline(para.join(" "), inlineOpts)}</p>`);
     }
 
     return out;

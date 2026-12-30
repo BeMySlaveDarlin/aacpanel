@@ -17,12 +17,13 @@ import (
 // it. With the text of the line in hand a note can be found again a few lines
 // away, and told apart from a place that merely has the same number now.
 type ReviewNote struct {
-	ID    string    `json:"id"`
-	Path  string    `json:"path"`
-	Line  int       `json:"line"`
-	Quote string    `json:"quote"`
-	Text  string    `json:"text"`
-	At    time.Time `json:"at"`
+	ID      string    `json:"id"`
+	Path    string    `json:"path"`
+	Line    int       `json:"line"`
+	EndLine int       `json:"endLine,omitempty"`
+	Quote   string    `json:"quote"`
+	Text    string    `json:"text"`
+	At      time.Time `json:"at"`
 }
 
 // Review is one reading of a branch and the notes left on it.

@@ -14,6 +14,7 @@ import { useSteady } from "./ui/pure.js";
 import { MenuItem, MenuList, useHoldMenu } from "./ui/menu.js";
 import { useToast } from "./ui/toasts.js";
 import { copyText } from "./screens/chat/copy.js";
+import { PathRoot, parsePathRef } from "./md.js";
 
 export const LinkContext = createContext(null);
 
@@ -252,7 +253,7 @@ function buildLinkIndex({ snapshot, closedRows, taskRows, selfName, selfLive, se
     return { sessions, byId, tasks };
 }
 
-function linkSignature(index, canOpen, canTask) {
+function linkSignature(index, canOpen, canTask, canPath) {
     const sessParts = [];
     for (const [k, t] of index.sessions.entries()) {
         sessParts.push(`${k}\x01${t.live ? 1 : 0}\x01${t.id || ""}\x01${t.name}\x01${t.profile || ""}`);
@@ -268,7 +269,36 @@ function linkSignature(index, canOpen, canTask) {
         taskParts.push(`${t.projectId}\x02${n}:${t.status === "done" || t.status === "cancelled" ? 1 : 0}:${t.title}`);
     }
     taskParts.sort();
-    return `${canOpen ? 1 : 0}|${canTask ? 1 : 0}|${sessParts.join("\x03")}|${idParts.join("\x03")}|${taskParts.join("\x03")}`;
+    return `${canOpen ? 1 : 0}|${canTask ? 1 : 0}|${canPath ? 1 : 0}|${sessParts.join("\x03")}|${idParts.join("\x03")}|${taskParts.join("\x03")}`;
+}
+
+export function resolveProjectPath(raw, baseDir, root = baseDir) {
+    const parsed = parsePathRef(raw);
+    const cleanBase = String(baseDir || "").replace(/\/+$/, "");
+    const cleanRoot = String(root || baseDir || "").replace(/\/+$/, "");
+    const rawPath = parsed.path;
+    const base = { path: rawPath, line: parsed.line, endLine: parsed.endLine, inside: false, rel: "", abs: rawPath };
+    if (!rawPath || !cleanRoot || rawPath.startsWith("~/")) return base;
+    let joined = rawPath;
+    if (!rawPath.startsWith("/")) {
+        if (!cleanBase) return base;
+        joined = `${cleanBase}/${rawPath}`;
+    }
+    const segs = [];
+    for (const part of joined.split("/")) {
+        if (!part || part === ".") continue;
+        if (part === "..") {
+            if (!segs.length) return base;
+            segs.pop();
+            continue;
+        }
+        segs.push(part);
+    }
+    const abs = "/" + segs.join("/");
+    if (abs.startsWith(`${cleanRoot}/`)) {
+        return { ...base, inside: true, rel: abs.slice(cleanRoot.length + 1), abs };
+    }
+    return { ...base, abs };
 }
 
 export function useSessionLinks({
@@ -280,15 +310,18 @@ export function useSessionLinks({
     projectId = 0,
     onOpenChat = null,
     onOpenTask = null,
+    onOpenPath = null,
 }) {
     const canOpen = Boolean(onOpenChat);
     const canTask = Boolean(onOpenTask && projectId && !remoteNodeId);
+    const canPath = Boolean(onOpenPath);
 
     const closedRows = useClosedNames(remoteNodeId, canOpen);
     const taskRows = useTaskNumbers(projectId, canTask);
 
     const steadyOpen = useSteady(onOpenChat || (() => {}));
     const steadyTask = useSteady(onOpenTask || (() => {}));
+    const steadyPath = useSteady(onOpenPath || (() => {}));
 
     const { index, sig } = useMemo(() => {
         if (snapshot) recordSnapshotTransitions(snapshot);
@@ -302,8 +335,8 @@ export function useSessionLinks({
             remoteNodeId,
             projectId,
         });
-        return { index: built, sig: linkSignature(built, canOpen, canTask) };
-    }, [snapshot, closedRows, taskRows, selfName, selfLive, selfId, remoteNodeId, projectId, canOpen, canTask]);
+        return { index: built, sig: linkSignature(built, canOpen, canTask, canPath) };
+    }, [snapshot, closedRows, taskRows, selfName, selfLive, selfId, remoteNodeId, projectId, canOpen, canTask, canPath]);
     const indexRef = useRef(index);
     indexRef.current = index;
 
@@ -317,8 +350,25 @@ export function useSessionLinks({
             task: (number) => (canTask ? current.tasks.get(Number(number)) || null : null),
             openSession: canOpen ? steadyOpen : null,
             openTask: canTask ? steadyTask : null,
+            openPath: canPath ? steadyPath : null,
         };
     }, [sig]);
+}
+
+export function PathRef({ path, label = "" }) {
+    const links = useContext(LinkContext);
+    const root = useContext(PathRoot);
+    const shown = label || path;
+    const openable = Boolean(links && links.openPath && (!links.canOpenPath || links.canOpenPath(path)));
+    if (!openable) return html`<code class="copyable">${shown}</code>`;
+    const title = root && !path.startsWith("/") ? `${root.replace(/\/+$/, "")}/${path}` : path;
+    return html`<code class="path" data-path=${path} title=${title}
+        onClick=${(event) => {
+            if (selectionInside(event.currentTarget)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            links.openPath(path);
+        }}>${shown}</code>`;
 }
 
 function selectionInside(el) {

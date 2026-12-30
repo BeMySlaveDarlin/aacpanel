@@ -452,6 +452,9 @@ func TestTaskSummaryPeriodsVoicedMarksAndRepeatFilteringPG(t *testing.T) {
 	if len(saved.Items[0].Tasks) != 1 || saved.Items[0].Tasks[0].Title != titleB || !slices.Equal(saved.Items[0].Tasks[0].ExternalRefs, []string{"SER-20"}) {
 		t.Fatalf("saved item task enrichment failed: %+v", saved.Items[0].Tasks)
 	}
+	if saved.Items[0].ProjectPath != projBeta.Path || saved.Items[1].ProjectPath != projAlpha.Path {
+		t.Fatalf("summary item projectPath = %q / %q, want %q / %q", saved.Items[0].ProjectPath, saved.Items[1].ProjectPath, projBeta.Path, projAlpha.Path)
+	}
 
 	// Mark item 1 (taskA) as voiced.
 	updatedItem, lastVoiced, err := s.SetTaskSummaryItemVoiced(t.Context(), saved.Items[1].ID, true)

@@ -11,6 +11,8 @@ import { useToast } from "../../ui/toasts.js";
 import * as copy from "./copy.js";
 import { render } from "../../md.js";
 import { LinkContext } from "../../links.js";
+import { filePlace, PlaceContext } from "./place.js";
+import { QuoteTip, useSelectionQuote } from "./quotetip.js";
 import { FileBody } from "./filebody.js";
 import { PhotoView } from "./photo.js";
 import { usePicture } from "./shots.js";
@@ -99,9 +101,11 @@ function openURL(base, path) {
     return `${saveURL(base, path)}&inline=1`;
 }
 
-export function Look({ session, id, look, onBack, onClose, onFile, back = false }) {
+export function Look({ session, id, look, onBack, onClose, onFile, onQuote, back = false }) {
     const toast = useToast();
     const links = useContext(LinkContext);
+    const placeActions = useContext(PlaceContext);
+    const bodyRef = useRef(null);
     const [state, setState] = useState({ kind: "loading" });
     const [more, setMore] = useState({ busy: false, error: "" });
     // An observer's log is read as a background command's output is: its
@@ -110,6 +114,7 @@ export function Look({ session, id, look, onBack, onClose, onFile, back = false 
     const task = look.kind === "task" || observer;
     const file = look.kind === "file";
     const gallery = file && Boolean(onClose);
+    const quote = useSelectionQuote(bodyRef, gallery);
     const photo = look.shot;
     const imageBox = useRef(null);
     const picture = usePicture(photo?.src, imageBox, Boolean(photo));
@@ -209,12 +214,30 @@ export function Look({ session, id, look, onBack, onClose, onFile, back = false 
     const index = Math.max(0, group.findIndex((entry) => photo ? entry.shot?.src === photo.src : entry.path === look.path));
     const previous = onFile && index > 0 ? () => onFile(group[index - 1], group) : undefined;
     const next = onFile && index + 1 < group.length ? () => onFile(group[index + 1], group) : undefined;
+    const takeLookQuote = (text, detail) => {
+        const sel = document.getSelection();
+        if (file && look.path && placeActions && placeActions.ask) {
+            const rawLines = String((detail && detail.raw) || text || "").split(/\r?\n/);
+            const targetPath = look.path.startsWith("/") ? look.path : (state.path || look.path);
+            if (targetPath && targetPath.startsWith("/")) {
+                placeActions.ask(filePlace({ path: targetPath, excerpt: rawLines }));
+                if (sel) sel.removeAllRanges();
+                if (onClose) onClose();
+                return;
+            }
+        }
+        if (onQuote) {
+            onQuote(text);
+            if (sel) sel.removeAllRanges();
+        }
+    };
+    const showLookQuote = Boolean(gallery && quote && ((look.path && look.path.startsWith("/") && placeActions && placeActions.ask) || onQuote));
     const content = html`
         ${onBack && !gallery
             ? html`<${BackHead} back=${back} onBack=${onBack} label="to the list" tools=${tools}>${who}<//>`
             : html`<div class="sheethead">${who}${tools && html`<span class="sheettools">${tools}</span>`}</div>`}
 
-        <div class="callbody" data-file=${file ? "" : undefined} onClick=${(event) => copy.fromClick(event, toast)}>
+        <div class="callbody" ref=${bodyRef} data-file=${file ? "" : undefined} onClick=${(event) => copy.fromClick(event, toast)}>
             ${observer && look.command && html`<pre class="lookcmd">${look.command}</pre>`}
             ${state.kind === "loading" && !photo && html`<p class="hint">Reading…</p>`}
             ${state.kind === "failed" && !photo && html`<p class="hint crit">${state.error}</p>`}
@@ -238,5 +261,8 @@ export function Look({ session, id, look, onBack, onClose, onFile, back = false 
         </div>
     `;
     return gallery ? html`<${Gallery} label=${state.name || look.name || look.path} onClose=${onClose}
-        index=${index} total=${group.length} onPrevious=${previous} onNext=${next}>${content}<//>` : content;
+        index=${index} total=${group.length} onPrevious=${previous} onNext=${next}>
+        ${content}
+        ${showLookQuote && html`<${QuoteTip} quote=${quote} container=${bodyRef} onQuote=${takeLookQuote} />`}
+    <//>` : content;
 }

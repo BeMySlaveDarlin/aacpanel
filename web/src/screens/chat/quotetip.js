@@ -47,23 +47,28 @@ function touchScreen() {
         && window.matchMedia("(pointer: coarse)").matches;
 }
 
-function inside(node) {
+function inside(node, container) {
     if (!node) return false;
     const el = node.nodeType === 1 ? node : node.parentElement;
-    return Boolean(el && el.closest && el.closest(QUOTABLE));
+    if (!el || !el.closest) return false;
+    if (container) return container.contains(el) && Boolean(el.closest(QUOTABLE));
+    if (el.closest(".fv-body, dialog.pv")) return false;
+    return Boolean(el.closest(QUOTABLE));
 }
 
 // selectedQuote returns the quote of the current selection and where it lies.
-function selectedQuote() {
+function selectedQuote(container = null) {
     const sel = typeof document !== "undefined" ? document.getSelection() : null;
     if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
-    if (!inside(sel.anchorNode) || !inside(sel.focusNode)) return null;
-    const text = quoteOf(sel.toString());
+    if (!inside(sel.anchorNode, container) || !inside(sel.focusNode, container)) return null;
+    const raw = sel.toString();
+    const text = quoteOf(raw);
     if (!text) return null;
     const box = sel.getRangeAt(0).getBoundingClientRect();
     if (!box || (!box.width && !box.height)) return null;
     return {
         text,
+        raw,
         at: { left: box.left, top: box.top, right: box.right, bottom: box.bottom,
               width: box.width, height: box.height },
     };
@@ -72,11 +77,15 @@ function selectedQuote() {
 // useSelectionQuote returns the quote of the current selection, following it as
 // the feed scrolls: the selection stays where the text is, and so does the
 // button that quotes it.
-export function useSelectionQuote() {
+export function useSelectionQuote(containerRef = null, enabled = true) {
     const [quote, setQuote] = useState(null);
 
     useEffect(() => {
-        const watch = () => setQuote(selectedQuote());
+        if (!enabled) {
+            setQuote(null);
+            return undefined;
+        }
+        const watch = () => setQuote(selectedQuote(containerRef ? containerRef.current : null));
         document.addEventListener("selectionchange", watch);
         // Scrolling does not bubble, so the feed is listened to on the way down.
         window.addEventListener("scroll", watch, true);
@@ -87,13 +96,13 @@ export function useSelectionQuote() {
             window.removeEventListener("scroll", watch, true);
             window.removeEventListener("resize", watch);
         };
-    }, []);
+    }, [containerRef, enabled]);
 
-    return quote;
+    return enabled ? quote : null;
 }
 
 // QuoteTip renders the button that puts the selected piece into the composer.
-export function QuoteTip({ quote, onQuote }) {
+export function QuoteTip({ quote, onQuote, container = null }) {
     const node = useRef(null);
     const [spot, setSpot] = useState(null);
 
@@ -106,15 +115,17 @@ export function QuoteTip({ quote, onQuote }) {
         // selection moves, sometimes while it still grows in.
         const size = { width: node.current.offsetWidth, height: node.current.offsetHeight };
         if (touchScreen()) {
-            const feed = document.querySelector(".chatfeed");
-            const foot = feed ? feed.getBoundingClientRect().bottom : window.innerHeight;
+            const box = container && container.current
+                ? container.current
+                : document.querySelector(".chatfeed");
+            const foot = box ? box.getBoundingClientRect().bottom : window.innerHeight;
             setSpot(dockQuoteTip(foot, size, window.innerWidth, window.innerHeight));
             return;
         }
         setSpot(placeQuoteTip(quote.at, size, window.innerWidth, window.innerHeight));
-    }, [quote]);
+    }, [quote, container]);
 
-    const take = useCallback(() => quote && onQuote(quote.text), [quote, onQuote]);
+    const take = useCallback(() => quote && onQuote(quote.text, quote), [quote, onQuote]);
 
     if (!quote) return null;
     return html`

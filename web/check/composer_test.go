@@ -63,8 +63,12 @@ func TestComposerDraftIsPerConversation(t *testing.T) {
 		}
 	}
 
+	draftsFn := jsBlock(t, chatFile, screen, "function drafts(")
+	if !strings.Contains(draftsFn, "readJSONMap(DRAFTS_KEY)") {
+		t.Errorf("%s: drafts() does not read via readJSONMap(DRAFTS_KEY)", chatFile)
+	}
 	for _, c := range []struct{ what, block string }{
-		{"reading", jsBlock(t, chatFile, screen, "function drafts(")},
+		{"reading", jsBlock(t, chatFile, screen, "function readJSONMap(")},
 		{"writing", draft},
 	} {
 		if !strings.Contains(c.block, "try {") {
@@ -80,6 +84,30 @@ func TestComposerDraftIsPerConversation(t *testing.T) {
 		if !strings.Contains(kept, want) {
 			t.Errorf("%s: draft cleanup does not look at %s — the phone storage is shared by the whole site", chatFile, want)
 		}
+	}
+
+	if !strings.Contains(composer, "useDraftPlaces(") {
+		t.Errorf("%s: the composer does not hold draft reference cards per conversation", chatFile)
+	}
+	readPlaces := jsBlock(t, chatFile, screen, "function savedPlaces(")
+	if !strings.Contains(readPlaces, "readJSONMap(DRAFT_PLACES_KEY)[key]") {
+		t.Errorf("%s: savedPlaces() does not read via readJSONMap(DRAFT_PLACES_KEY)[key]", chatFile)
+	}
+	writePlaces := jsBlock(t, chatFile, screen, "function writeSavedPlaces(")
+	for _, want := range []string{"all[key] = ", "delete all[key]", "keepPlaces(", "try {"} {
+		if !strings.Contains(writePlaces, want) {
+			t.Errorf("%s: writeSavedPlaces() is missing %q", chatFile, want)
+		}
+	}
+	keptPlaces := jsBlock(t, chatFile, screen, "function keepPlaces(")
+	for _, want := range []string{"DRAFT_TTL", "DRAFT_MAX"} {
+		if !strings.Contains(keptPlaces, want) {
+			t.Errorf("%s: keepPlaces() does not look at %s", chatFile, want)
+		}
+	}
+	usePlaces := jsBlock(t, chatFile, screen, "function useDraftPlaces(")
+	if !strings.Contains(usePlaces, "state.key === key") {
+		t.Errorf("%s: useDraftPlaces() does not guard state by conversation key", chatFile)
 	}
 }
 

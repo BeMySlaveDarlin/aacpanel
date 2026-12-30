@@ -13,6 +13,7 @@
 <script type="module">
 import { h, render } from "preact";
 import { RepoScene as RepoView, quiet, showChanged } from "/check/fixtures/repo-scene.js";
+import { MenuHost } from "/src/desktop/menu.js";
 import { ToastHost } from "/src/ui/toasts.js";
 
 const CHANGES = {
@@ -110,7 +111,7 @@ window.fetch = async (url, init = {}) => {
 
 const root = document.getElementById("root");
 const draw = () => render(
-    h(ToastHost, null, h(RepoView, { cwd: "/srv/proj", name: "work", onBack() {}, onSend() {} })),
+    h(ToastHost, null, h(MenuHost, null, h(RepoView, { cwd: "/srv/proj", name: "work", onBack() {}, onSend() {} }))),
     root,
 );
 draw();
@@ -122,7 +123,7 @@ const text = (el) => (el ? el.textContent.replace(/\s+/g, " ").trim() : "");
 
 async function until(q, tries = 80) {
     for (let i = 0; i < tries; i++) {
-        const el = sel(q);
+        const el = typeof q === "function" ? q() : sel(q);
         if (el) return el;
         await quiet();
     }
@@ -146,13 +147,34 @@ window.done = (async () => {
     await until(".cdln");
     await quiet();
 
-    // A line is picked up by its number, and the box opens under that line
-    // rather than over the screen.
-    const line = all(".cdln")[2];
-    line.querySelector(".cdgut").click();
+    // On a phone, tapping a line number selects and stretches the range using
+    // the bottom bar (Ask, Note, Copy) without opening a popup menu over code.
+    const line3 = all(".cdln")[2];
+    line3.querySelector(".cdgut").click();
+    await until(".fv-selbar.phone");
+    await quiet();
+    const menuOpenedFirst = Boolean(sel(".ctxmenu"));
+    const menuLabels = all(".fv-selbar.phone button").map(text);
+    const line1 = all(".cdln")[0];
+    line1.querySelector(".cdgut").click();
+    await quiet();
+    const rangeCount = all(".cdln.inrange").length;
+    window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    await quiet();
+    const clearedByEsc = all(".cdln.inrange").length === 0;
+
+    // Pick line 2 then line 3 to open a ranged note (2–3) via the bottom bar.
+    all(".cdln")[1].querySelector(".cdgut").click();
+    await quiet();
+    line3.querySelector(".cdgut").click();
+    await until(".fv-selbar.phone");
+    await quiet();
+    const stretchedRange = all(".cdln.inrange").map((l) => text(l.querySelector(".cdno")));
+    const addNoteBtn = all(".fv-selbar.phone button").find((b) => text(b) === "Note");
+    addNoteBtn.click();
     await until(".cdnote");
     await quiet();
-    const picked = sel(".cdln.picked");
+    const picked = all(".cdln.picked").at(-1);
     const boxUnderTheLine = Boolean(picked && picked.nextElementSibling
         && picked.nextElementSibling.classList.contains("cdnote"));
     const quotedBack = text(sel(".cdnoteline"));
@@ -207,6 +229,11 @@ window.done = (async () => {
     const left = Object.keys(panel.readings).length;
 
     return {
+        menuOpenedFirst,
+        menuLabels,
+        rangeCount,
+        clearedByEsc,
+        stretchedRange,
         boxUnderTheLine,
         quotedBack,
         emptyRefuses,

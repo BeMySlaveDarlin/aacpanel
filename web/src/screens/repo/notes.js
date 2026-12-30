@@ -104,12 +104,19 @@ function blank(kind) {
     return { kind, id: "", notes: [], sentAt: null, at: "" };
 }
 
+function firstLine(q) {
+    return String(q == null ? "" : q).split("\n")[0];
+}
+
 // noteAt finds the note standing on a line. A line carries one: a second note
 // on the same line is the first one said again, and what the writer meant was
-// to change what they wrote.
-export function noteAt(notes, path, line, quote) {
+// to change what they wrote. Long quotes are capped by the server, so only
+// the first line is compared alongside path and range bounds.
+export function noteAt(notes, path, line, quote, endLine = 0) {
+    const wantEnd = endLine > line ? endLine : 0;
+    const head = firstLine(quote);
     return (notes || []).find(
-        (n) => n.path === path && n.line === line && n.quote === quote,
+        (n) => n.path === path && n.line === line && (n.endLine || 0) === wantEnd && firstLine(n.quote) === head,
     ) || null;
 }
 
@@ -136,19 +143,28 @@ export function place(notes, path, lines, drift = DRIFT) {
     if (!mine.length) return { byIndex, stale };
 
     const numberOf = (line) => (line.kind === "del" ? line.old : line.new);
+    const firstQuote = (q) => String(q || "").split("\n")[0];
     const taken = new Set();
 
     const put = (note, i) => {
         byIndex.set(i, note);
         taken.add(i);
+        const span = note.endLine > note.line ? note.endLine - note.line : 0;
+        for (let k = 1; k <= span && i + k < lines.length; k += 1) {
+            if (!taken.has(i + k)) {
+                byIndex.set(i + k, note);
+                taken.add(i + k);
+            }
+        }
     };
 
     // The line that has both the number and the words is the line it was
     // written on; nothing else can be closer.
     const left = [];
     for (const note of mine) {
+        const head = firstQuote(note.quote);
         const exact = lines.findIndex(
-            (l, i) => !taken.has(i) && numberOf(l) === note.line && l.text === note.quote,
+            (l, i) => !taken.has(i) && numberOf(l) === note.line && l.text === head,
         );
         if (exact >= 0) put(note, exact);
         else left.push(note);
@@ -158,13 +174,14 @@ export function place(notes, path, lines, drift = DRIFT) {
     // first: the same line of code twice in a file is ordinary, and the one
     // just above where it used to be is the one that moved.
     for (const note of left) {
+        const head = firstQuote(note.quote);
         let best = -1;
         // The ceiling lives in this one number: nothing further than it is
         // considered at all, so a note never lands on a stranger that happens
         // to read the same.
         let far = drift + 1;
         lines.forEach((l, i) => {
-            if (taken.has(i) || l.text !== note.quote) return;
+            if (taken.has(i) || l.text !== head) return;
             const no = numberOf(l);
             if (no == null) return;
             const away = Math.abs(no - note.line);
@@ -295,10 +312,11 @@ export function useReview(cwd, session, base) {
         return () => { gone = true; };
     }, [cwd, session, complain]);
 
-    const add = useCallback((path, line, quote, text) => {
+    const add = useCallback((path, line, quote, text, endLine = 0) => {
         const at = box.current;
         const written = String(text || "").trim();
         if (!written || !path || !(line > 0)) return;
+        const rangeEnd = endLine > line ? endLine : 0;
         // A reading that has gone is settled. What is written after it starts
         // the next one rather than changing what the session was handed.
         if (at.sent) {
@@ -307,7 +325,7 @@ export function useReview(cwd, session, base) {
             at.notes = [];
             setState((was) => ({ ...was, id: "", notes: [], sentAt: null }));
         }
-        const held = noteAt(at.notes, path, line, quote);
+        const held = noteAt(at.notes, path, line, quote, rangeEnd);
         if (held) {
             write(at.notes.map((n) => (n.id === held.id ? { ...n, text: written.slice(0, TEXT_MAX) } : n)));
             return;
@@ -316,12 +334,14 @@ export function useReview(cwd, session, base) {
             complain(`a reading holds ${NOTES_MAX} notes, and this one is full`);
             return;
         }
-        write([...at.notes, {
+        const entry = {
             id: noteId(), path, line,
             quote: String(quote == null ? "" : quote),
             text: written.slice(0, TEXT_MAX),
             at: new Date().toISOString(),
-        }]);
+        };
+        if (rangeEnd > line) entry.endLine = rangeEnd;
+        write([...at.notes, entry]);
     }, [write, complain]);
 
     // What the panel says about the reading, once it has left this screen. The
@@ -365,7 +385,7 @@ export function useReview(cwd, session, base) {
 // to say what is wrong with it. It stands under the line rather than in a sheet
 // over the code — what a note is about is the line above it, and a note written
 // with the line hidden is written from memory.
-export function NoteBox({ note, quote, onSave, onRemove, onClose }) {
+export function NoteBox({ note, quote, line = 0, endLine = 0, onSave, onRemove, onClose }) {
     const [text, setText] = useState((note && note.text) || "");
     const area = useRef(null);
 
@@ -390,9 +410,10 @@ export function NoteBox({ note, quote, onSave, onRemove, onClose }) {
         }
     };
 
+    const head = endLine > line ? `${line}–${endLine}: ${(quote || "").split("\n")[0].trim()}` : ((quote || "").trim() || "an empty line");
     return html`
         <div class="cdnote">
-            <div class="cdnoteline">${(quote || "").trim() || "an empty line"}</div>
+            <div class="cdnoteline">${head}</div>
             <textarea
                 class="cdnotein"
                 ref=${area}
@@ -480,12 +501,12 @@ export function NotesPane({ review, onOpen, onSend, wide, stale }) {
                 ${notes.map((n) => html`
                     <div class="cdnrow" key=${n.id}>
                         <button class="cdnat" type="button" title=${n.path}
-                                onClick=${() => onOpen(n.path, n.line, n.quote)}>
+                                onClick=${() => onOpen(n.path, n.line, n.quote, n.endLine || 0)}>
                             <span class="cdnwhere">
                                 <span class="cdnfile">${n.path.split("/").pop()}</span>
-                                <span class="cdnline">:${n.line}</span>
+                                <span class="cdnline">:${n.line}${n.endLine > n.line ? `–${n.endLine}` : ""}</span>
                             </span>
-                            <span class="cdnquote">${(n.quote || "").trim()}</span>
+                            <span class="cdnquote">${(n.quote || "").split("\n")[0].trim()}</span>
                             <span class="cdntext">${n.text}</span>
                         </button>
                         ${!sent && html`
@@ -507,12 +528,12 @@ export function NotesPane({ review, onOpen, onSend, wide, stale }) {
                     ${outdated.map((n) => html`
                         <div class="cdnrow" key=${n.id}>
                             <button class="cdnat" type="button" title=${n.path}
-                                    onClick=${() => onOpen(n.path, n.line, n.quote)}>
+                                    onClick=${() => onOpen(n.path, n.line, n.quote, n.endLine || 0)}>
                                 <span class="cdnwhere">
                                     <span class="cdnfile">${n.path.split("/").pop()}</span>
-                                    <span class="cdnline">:${n.line}</span>
+                                    <span class="cdnline">:${n.line}${n.endLine > n.line ? `–${n.endLine}` : ""}</span>
                                 </span>
-                                <span class="cdnquote">${(n.quote || "").trim()}</span>
+                                <span class="cdnquote">${(n.quote || "").split("\n")[0].trim()}</span>
                                 <span class="cdntext">${n.text}</span>
                             </button>
                             ${!sent && html`

@@ -6,13 +6,19 @@ import (
 )
 
 type keptNote struct {
-	Path  string `json:"path"`
-	Line  int    `json:"line"`
-	Quote string `json:"quote"`
-	Text  string `json:"text"`
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	EndLine int    `json:"endLine"`
+	Quote   string `json:"quote"`
+	Text    string `json:"text"`
 }
 
 type repoNotesShot struct {
+	MenuOpenedFirst    bool       `json:"menuOpenedFirst"`
+	MenuLabels         []string   `json:"menuLabels"`
+	RangeCount         int        `json:"rangeCount"`
+	ClearedByEsc       bool       `json:"clearedByEsc"`
+	StretchedRange     []string   `json:"stretchedRange"`
 	BoxUnderTheLine    bool       `json:"boxUnderTheLine"`
 	QuotedBack         string     `json:"quotedBack"`
 	EmptyRefuses       bool       `json:"emptyRefuses"`
@@ -30,19 +36,23 @@ type repoNotesShot struct {
 	ReadingsLeft       int        `json:"readingsLeft"`
 }
 
-// A note is left by the number of the line it is about, and the box for it
-// opens under that line. A box that stands anywhere else is written into with
-// the line out of sight, and what is written from memory is written about the
-// wrong line.
-func TestRepoANoteIsLeftByTheNumberOfItsLine(t *testing.T) {
+// On a phone, tapping a line number selects and stretches the range using the
+// bottom bar (Ask, Note, Copy) without opening a popup menu over the code.
+func TestRepoALineNumberOpensItsMenuAndNoteCanSpanARange(t *testing.T) {
 	var got repoNotesShot
 	runFixture(t, "reponotes.html", &got)
 
-	if !got.BoxUnderTheLine {
-		t.Error("the box is not under the line it is about: nothing follows the picked line")
+	if got.MenuOpenedFirst {
+		t.Errorf("tapping a line number on a phone opened a popup menu (labels=%v)", got.MenuLabels)
 	}
-	if !strings.Contains(got.QuotedBack, "childEnv") {
-		t.Errorf("the box quotes %q back — the line being written about has to be in it", got.QuotedBack)
+	if !got.ClearedByEsc || got.RangeCount != 3 || strings.Join(got.StretchedRange, ",") != "2,3" {
+		t.Errorf("range stretch/Escape failed: rangeCount=%d cleared=%v stretched=%v", got.RangeCount, got.ClearedByEsc, got.StretchedRange)
+	}
+	if !got.BoxUnderTheLine {
+		t.Error("the box is not under the end of the range it is about")
+	}
+	if !strings.Contains(got.QuotedBack, "2–3") {
+		t.Errorf("the box quotes %q back — expected the range 2–3 in its heading", got.QuotedBack)
 	}
 	if !got.EmptyRefuses {
 		t.Error("a note with nothing written in it can be saved: the service refuses it, and the screen should not offer it")
@@ -50,14 +60,13 @@ func TestRepoANoteIsLeftByTheNumberOfItsLine(t *testing.T) {
 	if !got.BoxClosed {
 		t.Error("the box is still open after the note was saved")
 	}
-	if len(got.NotedLines) != 1 || strings.TrimSpace(got.NotedLines[0]) != "3" {
-		t.Errorf("the lines marked as noted are %v — the note was left on line 3 and on nothing else", got.NotedLines)
+	if strings.Join(got.NotedLines, ",") != "2,3" {
+		t.Errorf("the lines marked as noted are %v — the note spans lines 2 and 3", got.NotedLines)
 	}
 }
 
-// The note carries the text of the line it stands on. Without it the service
-// refuses the reading outright, and a line number alone stops meaning anything
-// the moment somebody commits above it.
+// The note carries the text of its line(s) and its range end. Without the quote
+// the service refuses the reading outright.
 func TestRepoANoteCarriesTheLineItStandsOn(t *testing.T) {
 	var got repoNotesShot
 	runFixture(t, "reponotes.html", &got)
@@ -66,11 +75,11 @@ func TestRepoANoteCarriesTheLineItStandsOn(t *testing.T) {
 		t.Fatalf("%d notes reached the panel — one was written", len(got.Kept))
 	}
 	note := got.Kept[0]
-	if note.Quote != "func childEnv() {}" {
-		t.Errorf("the note quotes %q: what went out is not the line it was written on", note.Quote)
+	if !strings.Contains(note.Quote, "func childEnv() {}") {
+		t.Errorf("the note quotes %q: what went out is missing the line it was written on", note.Quote)
 	}
-	if note.Path != "pkg/env.go" || note.Line != 3 {
-		t.Errorf("the note stands at %s:%d — it was written on pkg/env.go line 3", note.Path, note.Line)
+	if note.Path != "pkg/env.go" || note.Line != 2 || note.EndLine != 3 {
+		t.Errorf("the note stands at %s:%d-%d — expected pkg/env.go:2-3", note.Path, note.Line, note.EndLine)
 	}
 	if strings.TrimSpace(note.Text) == "" {
 		t.Error("the note reached the panel with nothing written in it")
@@ -94,8 +103,8 @@ func TestRepoTheNotesButtonCountsTheReading(t *testing.T) {
 	if len(got.Listed) != 1 {
 		t.Fatalf("the list holds %v — one note was written", got.Listed)
 	}
-	if !strings.Contains(got.Listed[0], "env.go") || !strings.Contains(got.Listed[0], ":3") {
-		t.Errorf("the note reads %q — a list that does not say where a note stands is read with a second hand", got.Listed[0])
+	if !strings.Contains(got.Listed[0], "env.go") || !strings.Contains(got.Listed[0], ":2–3") {
+		t.Errorf("the note reads %q — expected env.go:2–3", got.Listed[0])
 	}
 }
 

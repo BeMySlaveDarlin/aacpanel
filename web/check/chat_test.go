@@ -142,9 +142,34 @@ func TestChatQuoteReplyIsWired(t *testing.T) {
 	if !strings.Contains(screen, `addEventListener("scroll"`) {
 		t.Errorf("%s: the quote button does not follow the feed as it scrolls — it stays where the text no longer is", chatFile)
 	}
-	if n := strings.Count(screen, "<${QuoteTip}"); n != 1 {
-		t.Errorf("%s: the quote button is mounted %d times — one screen, one button: the sheet of an output lies "+
-			"over the same feed, and a second copy stands on top of the first", chatFile, n)
+	for path, body := range srcFiles(t) {
+		if !strings.HasPrefix(path, "src/screens/chat/") || !strings.HasSuffix(path, ".js") {
+			continue
+		}
+		n := strings.Count(body, "<${QuoteTip}")
+		switch path {
+		case "src/screens/chat/conversation.js", "src/screens/chat/look.js":
+			if n != 1 {
+				t.Errorf("%s: the quote button is mounted %d times, want 1", path, n)
+			}
+		default:
+			if n != 0 {
+				t.Errorf("%s: unexpected quote button mount (%d) — two copies would stack over one feed", path, n)
+			}
+		}
+	}
+	lookSrc := srcFiles(t)["src/screens/chat/look.js"]
+	if !strings.Contains(lookSrc, "useSelectionQuote(bodyRef, gallery)") {
+		t.Errorf("src/screens/chat/look.js: QuoteTip selection listener is not gated on gallery")
+	}
+	retAt := strings.Index(lookSrc, "return gallery ?")
+	tipAt := strings.Index(lookSrc, "<${QuoteTip}")
+	if retAt < 0 || tipAt < retAt {
+		t.Errorf("src/screens/chat/look.js: QuoteTip must mount only inside <Gallery>, never in an ordinary sheet")
+	}
+	tipSrc := srcFiles(t)["src/screens/chat/quotetip.js"]
+	if !strings.Contains(tipSrc, `el.closest(".fv-body, dialog.pv")`) || !strings.Contains(tipSrc, "container.contains(el)") {
+		t.Errorf("src/screens/chat/quotetip.js: unscoped QuoteTip must exclude dialog.pv while scoped QuoteTip stays inside its container")
 	}
 	if strings.Contains(screen, "QuoteBar") {
 		t.Errorf("%s: the strip above the composer is back — it is held on screen for something that happens rarely, "+

@@ -248,7 +248,7 @@ func jsBlock(t *testing.T, file, body, head string) string {
 func paragraphLine(t *testing.T, file, body string) string {
 	t.Helper()
 	for _, line := range strings.Split(body, "\n") {
-		if strings.Contains(line, "out.push(html") && strings.Contains(line, "<p>") {
+		if strings.Contains(line, "out.push(html") && (strings.Contains(line, "<p>") || strings.Contains(line, "<p ")) {
 			return line
 		}
 	}

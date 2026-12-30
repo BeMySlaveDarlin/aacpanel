@@ -3532,8 +3532,10 @@ class NamedFiles(unittest.TestCase):
         self.assertEqual(got, [{"path": "web/api.js", "name": "api.js", "size": 12}])
 
     def test_the_line_number_is_not_part_of_the_name(self):
-        got = chat.named_files("look at `web/api.js:42`", self.cwd)
+        got = chat.named_files("look at `web/api.js:42` and `web/api.js:10-20`", self.cwd)
         self.assertEqual([f["path"] for f in got], ["web/api.js"])
+        ranged = chat.named_files("look at `web/api.js:10-20`", self.cwd)
+        self.assertEqual([f["path"] for f in ranged], ["web/api.js"])
 
     def test_a_command_in_backticks_does_not_become_a_file(self):
         self.assertEqual(chat.named_files("call `git status` and `--no-verify`", self.cwd), [])

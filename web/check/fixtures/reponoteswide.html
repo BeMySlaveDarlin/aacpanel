@@ -11,6 +11,7 @@
 <script type="module">
 import { h, render } from "preact";
 import { RepoScene as RepoView, quiet, showChanged } from "/check/fixtures/repo-scene.js";
+import { MenuHost } from "/src/desktop/menu.js";
 import { ToastHost } from "/src/ui/toasts.js";
 
 const CHANGES = {
@@ -126,7 +127,7 @@ async function onSend(reading) {
 }
 
 render(
-    h(ToastHost, null, h(RepoView, { cwd: "/srv/proj", name: "work", onBack() {}, onSend })),
+    h(ToastHost, null, h(MenuHost, null, h(RepoView, { cwd: "/srv/proj", name: "work", onBack() {}, onSend }))),
     document.getElementById("root"),
 );
 
@@ -163,6 +164,21 @@ const backToFiles = async () => {
     await quiet();
 };
 
+let menuClearsGutter = false;
+const openNoteViaMenu = async (gutter) => {
+    gutter.click();
+    await until(".ctxmenu .pkname");
+    await quiet();
+    const gb = gutter.getBoundingClientRect();
+    const mb = sel(".ctxmenu").getBoundingClientRect();
+    if (mb.left >= gb.right) menuClearsGutter = true;
+    const btn = all('.ctxmenu [role="menuitem"]').find((b) => text(b.querySelector(".pkname")) === "Add a note");
+    if (!btn) throw new Error(`No Add a note menu item in ${all('.ctxmenu .pkname').map(text).join(", ")}`);
+    btn.click();
+    await until(".cdnote");
+    await quiet();
+};
+
 window.done = (async () => {
     (await showChanged()).click();
     await until(".cdln");
@@ -175,9 +191,7 @@ window.done = (async () => {
     const treeGoneOnNotes = Boolean(sel(".cdsidebody[hidden] .cdtree"));
     await backToFiles();
 
-    sel(".cdln.del .cdgut").click();
-    await until(".cdnote");
-    await quiet();
+    await openNoteViaMenu(sel(".cdln.del .cdgut"));
     const boxInTheCode = Boolean(sel(".cdmain .cdnote"));
     type(sel(".cdnotein"), "this went out with the line above it, and the warning with it");
     await quiet();
@@ -208,9 +222,7 @@ window.done = (async () => {
     // changing what the session was handed.
     await backToFiles();
     await quiet();
-    sel(".cdln.add .cdgut").click();
-    await until(".cdnote");
-    await quiet();
+    await openNoteViaMenu(sel(".cdln.add .cdgut"));
     type(sel(".cdnotein"), "and this one belongs to the next reading");
     await quiet();
     sel(".cdnotekeep").click();
@@ -219,6 +231,7 @@ window.done = (async () => {
     const firstStillSent = Object.values(panel.readings).filter((r) => r.sentAt).length;
 
     return {
+        menuClearsGutter,
         sendDisabledEmpty,
         emptyHint,
         treeGoneOnNotes,

@@ -150,6 +150,11 @@ def _note(item):
     if not path or line <= 0:
         raise Refused("a note stands on a line of a file, and this one names none")
 
+    raw_end = item.get("endLine")
+    end_line = _count(raw_end) if raw_end is not None and raw_end != "" else 0
+    if end_line < 0 or (end_line > 0 and end_line < line):
+        raise Refused("the end of a note's range cannot come before its start")
+
     text = _body(item.get("text"))
     if not text:
         raise Refused("a note with nothing written in it is not a note")
@@ -160,8 +165,11 @@ def _note(item):
     if len(quote) > MAX_QUOTE:
         raise Refused(f"the line a note stands on runs past {MAX_QUOTE} characters")
 
-    return {"id": note_id, "path": path, "line": line,
-            "quote": quote, "text": text, "at": _stamp(item.get("at"))}
+    out = {"id": note_id, "path": path, "line": line,
+           "quote": quote, "text": text, "at": _stamp(item.get("at"))}
+    if end_line > line:
+        out["endLine"] = end_line
+    return out
 
 
 def _notes(raw):

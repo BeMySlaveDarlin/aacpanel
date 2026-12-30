@@ -71,10 +71,22 @@ class Clean(unittest.TestCase):
                     {"id": "n1", "path": "pkg/env.go", "line": 0, "text": "x"},
                     {"id": "n1", "path": "pkg/env.go", "line": -3, "text": "x"},
                     {"id": "n1", "path": "pkg/env.go", "line": "seventy", "text": "x"},
+                    {"id": "n1", "path": "pkg/env.go", "line": 74, "endLine": 70, "text": "x"},
+                    {"id": "n1", "path": "pkg/env.go", "line": 74, "endLine": -1, "text": "x"},
                     {"id": "n1", "path": "pkg/env.go", "line": 74, "text": "   "},
                     {"id": "", "path": "pkg/env.go", "line": 74, "text": "x"}):
             with self.assertRaises(reviews.Refused, msg=repr(bad)):
                 reviews.clean(dict(REVIEW, notes=[bad]))
+
+    def test_a_note_keeps_a_line_range_and_omits_a_single_line_end(self):
+        ranged = dict(REVIEW["notes"][0], line=10, endLine=20)
+        same = dict(REVIEW["notes"][1], line=91, endLine=91)
+        legacy = dict(REVIEW["notes"][1], id="n3", line=92)
+        got = reviews.clean(dict(REVIEW, notes=[ranged, same, legacy]))["notes"]
+        self.assertEqual(got[0]["line"], 10)
+        self.assertEqual(got[0]["endLine"], 20)
+        self.assertNotIn("endLine", got[1])
+        self.assertNotIn("endLine", got[2])
 
     def test_two_notes_under_one_name_are_refused(self):
         twice = [dict(REVIEW["notes"][0]), dict(REVIEW["notes"][1], id="n1")]

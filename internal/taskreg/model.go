@@ -35,6 +35,7 @@ type Snapshot struct {
 type Task struct {
 	ProjectID     int             `json:"projectId"`
 	Project       string          `json:"project"`
+	ProjectPath   string          `json:"projectPath,omitempty"`
 	ContourID     int             `json:"contourId"`
 	Contour       string          `json:"contour"`
 	Number        int64           `json:"number"`

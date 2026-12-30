@@ -30,7 +30,7 @@ function markText(text, query) {
     return out;
 }
 
-export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, expanded, setExpanded, onPick, onPickLine }) {
+export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, scope = "", onClearScope = null, expanded, setExpanded, onPick, onPickLine }) {
     const [at, setAt] = useState(0);
     const [names, setNames] = useState({ kind: "idle" });
     const [hits, setHits] = useState({ kind: "idle" });
@@ -66,7 +66,7 @@ export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, expanded,
         setNames({ kind: "loading" });
         setHits(!plain && canText ? { kind: "loading" } : { kind: "idle" });
         const timer = setTimeout(() => {
-            findOf(cwd, trimmed, { signal: ctl.signal })
+            findOf(cwd, trimmed, scope, { signal: ctl.signal })
                 .then((data) => {
                     if (mine !== reqSeq.current || ctl.signal.aborted) return;
                     setNames({ kind: "ready", data });
@@ -76,7 +76,7 @@ export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, expanded,
                     setNames({ kind: "failed", error: String(e.message || e) });
                 });
             if (!plain && canText) {
-                searchOf(cwd, trimmed, "", { signal: ctl.signal })
+                searchOf(cwd, trimmed, scope, { signal: ctl.signal })
                     .then((data) => {
                         if (mine !== reqSeq.current || ctl.signal.aborted) return;
                         setHits({ kind: "ready", data });
@@ -91,7 +91,7 @@ export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, expanded,
             clearTimeout(timer);
             ctl.abort();
         };
-    }, [cwd, trimmed, plain, canText]);
+    }, [cwd, trimmed, plain, canText, scope]);
 
     const nameData = names.kind === "ready" ? names.data : null;
     const paths = (nameData && nameData.paths) || [];
@@ -160,7 +160,7 @@ export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, expanded,
     return html`
         <div class="cdfind">
             <label class=${`cdfindbox${q ? " fv-typing" : ""}`}>${Icon.search()}
-                <input class="cdfindin" ref=${box} type="text" value=${q} placeholder="Name or text"
+                <input class="cdfindin" ref=${box} type="text" value=${q} placeholder=${scope ? `Search in ${scope}` : "Name or text"}
                        aria-label="find a file by name or text" onKeyDown=${keys}
                        onInput=${(e) => { setQ(e.currentTarget.value); setAt(0); }} />
                 ${q
@@ -168,6 +168,10 @@ export function FileFinder({ cwd, plain, focus, active, wide, q, setQ, expanded,
                                    onClick=${() => clear(true)}>${Icon.close()}</button>`
                     : wide && html`<kbd>Ctrl K</kbd>`}
             </label>
+            ${scope && html`<div class="fv-scope">
+                <span>in <bdi>${scope}</bdi></span>
+                ${onClearScope && html`<button class="clipoff" type="button" aria-label="clear folder filter" onClick=${onClearScope}>${Icon.close()}</button>`}
+            </div>`}
             ${trimmed && html`
                 <div class="cdfindlist fv-found" ref=${listRef}>
                     <h4 class="fv-foundh">Names <span>${names.kind === "ready" ? paths.length : ""}</span></h4>

@@ -27,8 +27,10 @@ func TestAReadingOutlivesTheScreenItWasWrittenOnPG(t *testing.T) {
 	s, ctx := openStore(t)
 	id := "r-outlives-" + testdb.RunTag()
 
+	ranged := note("n2", "this reads twice")
+	ranged.EndLine = 82
 	want := Review{ID: id, Session: "lab", Cwd: "/srv/proj", Base: "main",
-		Notes: []ReviewNote{note("n1", "why not the other branch"), note("n2", "this reads twice")}}
+		Notes: []ReviewNote{note("n1", "why not the other branch"), ranged}}
 	if err := s.SaveReview(ctx, want); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +39,7 @@ func TestAReadingOutlivesTheScreenItWasWrittenOnPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Notes) != 2 || got.Notes[1].Text != "this reads twice" {
+	if len(got.Notes) != 2 || got.Notes[1].Text != "this reads twice" || got.Notes[1].EndLine != 82 || got.Notes[0].EndLine != 0 {
 		t.Fatalf("the notes came back as %+v", got.Notes)
 	}
 	if got.Notes[0].Quote == "" {

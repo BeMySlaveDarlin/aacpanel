@@ -217,7 +217,7 @@ func (s *Server) apiReviewFile(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range review.Notes {
 		put.Notes = append(put.Notes, chat.ReviewNote{
-			ID: n.ID, Path: n.Path, Line: n.Line, Quote: n.Quote, Text: n.Text,
+			ID: n.ID, Path: n.Path, Line: n.Line, EndLine: n.EndLine, Quote: n.Quote, Text: n.Text,
 			At: n.At.UTC().Format(time.RFC3339),
 		})
 	}
@@ -344,14 +344,20 @@ func cleanNotes(raw []store.ReviewNote) ([]store.ReviewNote, error) {
 		if n.Path == "" || n.Line <= 0 {
 			return nil, errors.New("a note stands on a line of a file, and this one names none")
 		}
+		if n.EndLine < 0 || (n.EndLine > 0 && n.EndLine < n.Line) {
+			return nil, errors.New("the end of a note's range cannot come before its start")
+		}
+		if n.EndLine == n.Line {
+			n.EndLine = 0
+		}
 		if n.Text == "" {
 			return nil, errors.New("a note with nothing written in it is not a note")
 		}
-		if len(n.Text) > maxNoteText {
-			n.Text = n.Text[:maxNoteText]
+		if text := []rune(n.Text); len(text) > maxNoteText {
+			n.Text = string(text[:maxNoteText])
 		}
-		if len(n.Quote) > maxNoteQuote {
-			n.Quote = n.Quote[:maxNoteQuote]
+		if quote := []rune(n.Quote); len(quote) > maxNoteQuote {
+			n.Quote = string(quote[:maxNoteQuote])
 		}
 		if n.At.IsZero() {
 			n.At = time.Now().UTC()

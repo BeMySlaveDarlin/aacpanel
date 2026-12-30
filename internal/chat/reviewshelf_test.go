@@ -72,7 +72,7 @@ func TestAReadingReachesTheShelfAndAnswersWithItsPath(t *testing.T) {
 	shelf := &ReviewShelf{Socket: path}
 	where, err := shelf.Put(context.Background(), ReviewPut{
 		ID: "lab-20260919-081500", Session: "lab", Cwd: "/srv/proj", Base: "main",
-		Notes: []ReviewNote{{ID: "n1", Path: "pkg/env.go", Line: 74, Quote: "\tif warn != \"\" {", Text: "reads twice"}},
+		Notes: []ReviewNote{{ID: "n1", Path: "pkg/env.go", Line: 74, EndLine: 80, Quote: "\tif warn != \"\" {", Text: "reads twice"}},
 	})
 	if err != nil {
 		t.Fatalf("the reading did not reach the shelf: %v", err)
@@ -80,8 +80,8 @@ func TestAReadingReachesTheShelfAndAnswersWithItsPath(t *testing.T) {
 	if where != "/var/lib/aacpanel/reviews/lab-20260919-081500.json" {
 		t.Errorf("the shelf answered with %q", where)
 	}
-	if len(got.Notes) != 1 || got.Notes[0].Quote != "\tif warn != \"\" {" {
-		t.Errorf("the note arrived as %+v — the quote is what finds it again later", got.Notes)
+	if len(got.Notes) != 1 || got.Notes[0].Quote != "\tif warn != \"\" {" || got.Notes[0].EndLine != 80 {
+		t.Errorf("the note arrived as %+v — the quote and range end travel with it", got.Notes)
 	}
 }
 

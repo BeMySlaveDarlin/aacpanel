@@ -1,0 +1,680 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}</style>
+<div id="root" class="shell no-nav" style="height:100vh;display:flex;flex-direction:column"></div>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<script type="module">
+import { h, render } from "preact";
+import { useState } from "preact/hooks";
+import { html } from "/src/html.js";
+import { Chat } from "/src/screens/chat.js";
+import { Look } from "/src/screens/chat/look.js";
+import { TaskSheet } from "/src/screens/tasks/detail.js";
+import { Brief } from "/src/screens/brief.js";
+import { SummarySheet } from "/src/screens/tasks/report.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { ShareContext } from "/src/share/ui.js";
+import { quiet, sel, all, text, until } from "/check/fixtures/repo-scene.js";
+
+const ROOT = "/srv/proj";
+const wide = innerWidth >= 1100;
+const now = new Date().toISOString();
+
+const LONG_LINES = Array.from({ length: 250 }, (_, i) => {
+    const n = i + 1;
+    if (n === 12) return "    return settled && age <= p.MaxAge";
+    if (n === 13) return "    @secret/token.env should be escaped";
+    if (n === 14) return "    return true";
+    return `// line ${n}: retry policy sample code`;
+});
+
+const MD_LINES = [
+    "# Runbook \u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430",
+    "",
+    "Paragraph explaining the retry check in detail.",
+    "",
+    "- [x] Verify journal rows",
+    "- [ ] Check MaxAge boundary",
+    "",
+    "![remote](https://evil.example/tracker.png)",
+    "![local](./diagram.png)",
+    "![spaced](./my%20pic.png)",
+    "Jump to [top](#runbook-\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430) or [enc](#runbook-%D0%BF%D1%80%D0%BE%D0%B2%D0%B5%D1%80%D0%BA%D0%B0) or [bad](other.md#100%) or [spaced](./My%20file.md) or [peer](../pkg/policy.go#L12).",
+];
+
+const CSV_LINES = [
+    "region,missing,diff",
+    "Novosibirsk,2,1.2%",
+    "Krasnoyarsk,1,0.7%",
+    "Irkutsk,0,0.1%",
+];
+
+const DIFF_HUNKS = Array.from({ length: 12 }, (_, h) => ({
+    header: `@@ -${h * 40 + 1},10 +${h * 40 + 1},10 @@ func block${h}`,
+    layer: "worktree",
+    lines: [
+        { kind: "ctx", old: h * 40 + 1, new: h * 40 + 1, text: `func block${h}() {`, spans: null },
+        { kind: "del", old: h * 40 + 2, text: `    oldVal := ${h}`, spans: null },
+        { kind: "add", new: h * 40 + 2, text: `    newVal := ${h + 1}`, spans: null },
+        ...Array.from({ length: 7 }, (_, j) => ({
+            kind: "ctx", old: h * 40 + 3 + j, new: h * 40 + 3 + j,
+            text: `    step${j}(newVal) // padding for multi-hunk scroll test ${h}.${j}`, spans: null,
+        })),
+    ],
+}));
+
+const CHANGES = {
+    root: ROOT, branch: "work", base: "main", baseFrom: "project",
+    head: "abc1234", rev: "r1",
+    files: [{ path: "pkg/policy.go", layer: "worktree", add: 12, delete: 12, status: "M" }],
+    total: 1, cut: false,
+};
+
+const TREE_ROOT = {
+    root: ROOT, path: "", total: 3, cut: false,
+    entries: [
+        { name: "docs", dir: true },
+        { name: "pkg", dir: true },
+        { name: "trunc.go", dir: false },
+    ],
+};
+const TREE_PKG = { root: ROOT, path: "pkg", total: 1, cut: false, entries: [{ name: "policy.go", dir: false }] };
+const TREE_DOCS = { root: ROOT, path: "docs", total: 2, cut: false, entries: [{ name: "runbook.md", dir: false }, { name: "data.csv", dir: false }] };
+
+const CHAT_ITEMS = [
+    { role: "ai", pos: 1, at: now, text: "Check `pkg/policy.go:12-14` and `/etc/os-release.conf` and - [x] plain feed check.\n\n![shot](pkg/policy.go) ![ext](https://evil.example/feed.png)" },
+];
+
+const externalImgRequests = [];
+const findCalls = [];
+const sentActions = [];
+const repoFileReqs = [];
+const copied = [];
+Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => copied.push(t) } });
+
+const ok = (body) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+window.fetch = async (url, init = {}) => {
+    const raw = String(url);
+    if (raw.startsWith("https://evil.example") || raw.includes("evil.example")) {
+        externalImgRequests.push(raw);
+        return new Response("", { status: 404 });
+    }
+    const u = new URL(raw, location.href);
+    if (u.pathname === "/api/chat") {
+        if (u.searchParams.get("session") === "sublab") {
+            return ok({ items: [{ role: "ai", pos: 1, at: now, text: "Open `policy.go:12`." }], first: 1, last: 1, total: 1, moreBefore: false, state: {} });
+        }
+        return ok({ items: CHAT_ITEMS, first: 1, last: 1, total: 1, moreBefore: false, state: {} });
+    }
+    if (u.pathname === "/api/chat/task") {
+        return ok({ kind: "text", text: "host line one\nhost line two\nhost line three", cut: false });
+    }
+    if (u.pathname === "/api/chat/file") {
+        const p = u.searchParams.get("path") || "";
+        return ok({ kind: "text", name: p.split("/").pop(), path: p, text: "host line one\nhost line two\nhost line three", size: 42, next: 0 });
+    }
+    if (u.pathname === "/api/chat/file/download") {
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#3a6ea5"/></svg>`;
+        return new Response(svg, { status: 200, headers: { "Content-Type": "image/svg+xml" } });
+    }
+    if (u.pathname === "/api/repo/changes") return ok(CHANGES);
+    if (u.pathname === "/api/repo/tree") {
+        const p = u.searchParams.get("path") || "";
+        if (u.searchParams.get("cwd") === `${ROOT}/sub` && !p) {
+            return ok({ root: ROOT, path: "", total: 0, cut: false, entries: [] });
+        }
+        return ok(p === "pkg" ? TREE_PKG : p === "docs" ? TREE_DOCS : TREE_ROOT);
+    }
+    if (u.pathname === "/api/repo/find") {
+        findCalls.push({ q: u.searchParams.get("q") || "", path: u.searchParams.get("path") || "" });
+        return ok({ root: ROOT, query: u.searchParams.get("q") || "", path: u.searchParams.get("path") || "", paths: ["pkg/policy.go"], total: 1, cut: false });
+    }
+    if (u.pathname === "/api/repo/search") {
+        return ok({ root: ROOT, query: u.searchParams.get("q") || "", path: u.searchParams.get("path") || "", matches: [], total: 0, cut: false });
+    }
+    if (u.pathname === "/api/repo/diff") {
+        return ok({ rev: "r1", path: "pkg/policy.go", base: "main", baseFrom: "project", files: [{ path: "pkg/policy.go", hunks: DIFF_HUNKS }] });
+    }
+    if (u.pathname === "/api/repo/file") {
+        const p = u.searchParams.get("path") || "";
+        repoFileReqs.push({ cwd: u.searchParams.get("cwd") || "", path: p });
+        if (p === "trunc.go") return ok({ rev: "r1", path: p, oid: p, size: 70000, mode: "-rw-r--r--", first: 1, total: 1, more: false, lines: ["long…"], cutLines: [1], spans: [[]] });
+        if (p === "docs/runbook.md") return ok({ rev: "r1", path: p, oid: p, size: MD_LINES.join("\n").length, mode: "-rw-r--r--", first: 1, total: MD_LINES.length, more: false, lines: MD_LINES, spans: [] });
+        if (p === "docs/data.csv") return ok({ rev: "r1", path: p, oid: p, size: 120, mode: "-rw-r--r--", first: 1, total: CSV_LINES.length, more: false, lines: CSV_LINES, spans: [] });
+        const reqFirst = Math.max(1, Number(u.searchParams.get("first") || 1));
+        const reqLines = Math.max(1, Number(u.searchParams.get("lines") || 200));
+        const slice = LONG_LINES.slice(reqFirst - 1, reqFirst - 1 + reqLines);
+        return ok({ rev: "r1", path: p, oid: "pol1", size: 9200, mode: "-rw-r--r--", first: reqFirst, total: LONG_LINES.length, more: reqFirst - 1 + slice.length < LONG_LINES.length, lines: slice, spans: [] });
+    }
+    if (u.pathname === "/api/reviews") return ok({ reviews: [] });
+    if (u.pathname === "/api/acts") return ok({ acts: [] });
+    if (u.pathname === "/api/term") return ok({ available: false });
+    if (u.pathname === "/api/actions") { sentActions.push(JSON.parse(init.body)); return ok({ logged: true }); }
+    if (u.pathname === "/api/projects/1/tasks/7") {
+        return ok({
+            task: { projectId: 1, project: "proj", projectPath: ROOT, number: 7, title: "Fix policy", status: "open", priority: "HIGH", markdown: "See `pkg/policy.go:12`, `~/.cache/review.md` and `/etc/hosts`." },
+            events: [],
+            handoffs: [{ file: "h1.json", key: "h1", title: "Latest", cwd: ROOT, body: "Changed `pkg/policy.go:12-14` and `/etc/hosts`." }],
+        });
+    }
+    if (u.pathname === "/api/projects/1/tasks/8") {
+        return ok({
+            task: { projectId: 1, project: "proj", projectPath: `${ROOT}/sub`, number: 8, title: "Subdir task", status: "open", priority: "HIGH", markdown: "See `policy.go:12`." },
+            events: [],
+            handoffs: [],
+        });
+    }
+    if (u.pathname === "/api/briefs/b1") {
+        return ok({
+            brief: {
+                id: "b1", cwd: ROOT, title: "Decision brief", task: "Pick", why: "Testing",
+                decisions: [{ id: "d1", title: "D1", ask: "Read `pkg/policy.go:12`.", options: [{ key: "a", label: "A", reason: "ok", cost: "0", hours: 1 }] }],
+            },
+            draft: null,
+        });
+    }
+    if (u.pathname === "/api/tasks/summary") {
+        return ok({
+            stats: { projects: 0, tasks: 0, events: 0 },
+            summary: { id: 1, contourId: 1, periodMode: "today", text: "Check `pkg/policy.go:12` without root.", items: [], createdAt: now, agent: "claude", model: "opus" },
+        });
+    }
+    return ok({});
+};
+window.EventSource = class { constructor() { this.readyState = 1; } addEventListener() {} close() {} };
+
+const exec = { available: true, kinds: ["session.send", "session.stop"] };
+let setAppState = null;
+function App() {
+    const [st, setSt] = useState({
+        cfg: { name: "lab", id: "s1" },
+        share: { pending: null, pickSeq: 0, refusal: null },
+        extra: null,
+    });
+    setAppState = setSt;
+    const shareCtx = {
+        ...st.share,
+        refuse() {},
+        consume: async () => setSt((was) => ({ ...was, share: { ...was.share, pending: null } })),
+    };
+    const live = { status: st.cfg.status || "idle", transport: "stream", sessionId: st.cfg.id, cwd: st.cfg.cwd || ROOT, pct: 10, project: { id: 1, path: st.cfg.cwd || ROOT } };
+    return h(ToastHost, null, h(GateHost, null, h(MenuHost, null,
+        h(ShareContext.Provider, { value: shareCtx },
+            st.extra || h(Chat, { name: st.cfg.name, id: st.cfg.id, live, exec, shareAccept: true, onBack() {}, onUsage() {} })))));
+}
+const root = document.getElementById("root");
+const mount = (cfg, extra = null, share = null) => {
+    setAppState((was) => ({
+        cfg,
+        extra,
+        share: share || was.share,
+    }));
+};
+render(h(App), root);
+
+function selectText(el, needle = "") {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+        if (!needle) {
+            const r = document.createRange();
+            r.selectNodeContents(el);
+            const s = document.getSelection();
+            s.removeAllRanges();
+            s.addRange(r);
+            document.dispatchEvent(new Event("selectionchange"));
+            return;
+        }
+        const at = node.textContent.indexOf(needle);
+        if (at >= 0) {
+            const r = document.createRange();
+            r.setStart(node, at);
+            r.setEnd(node, at + needle.length);
+            const s = document.getSelection();
+            s.removeAllRanges();
+            s.addRange(r);
+            document.dispatchEvent(new Event("selectionchange"));
+            return;
+        }
+    }
+    throw new Error(`Text ${needle} not found in selection target`);
+}
+
+window.done = (async () => {
+    const out = { wide, externalImgRequests };
+    localStorage.clear();
+    await until(() => sel(".chatfeed .path"), "feed path");
+    out.MdFeedNoDataLine = !sel(".chatfeed [data-line]");
+    out.FeedRemoteImgLink = Boolean(sel('.chatfeed a.mdimg-off[href="https://evil.example/feed.png"]'));
+    out.FeedLocalImgLink = text(sel('.chatfeed .path[data-path="pkg/policy.go"]')) === "shot";
+
+    // 1. Live path:range in feed opens Files tab and highlights jumped line.
+    sel('.chatfeed .path[data-path="pkg/policy.go:12-14"]').click();
+    await until(() => sel('.cdln[data-line="12"]'), "policy.go opened at line 12");
+    await quiet();
+    out.FeedPathOpensFiles = Boolean(sel(".cdfileview"));
+    out.FeedRangeOpenedLine = Number(sel(".cdln.jumped")?.dataset.line || 0);
+    out.JumpHighlighted = Boolean(sel('.cdln[data-line="12"].jumped') && sel('.cdln[data-line="14"].jumped'));
+
+    // 1b. Gutter click placement (desktop clears numbers, phone opens no menu) + window reset.
+    const gut12 = sel('.cdln[data-line="12"] .cdgut');
+    gut12.click();
+    if (wide) {
+        await until(() => sel(".ctxmenu"), "desktop line menu");
+        await quiet();
+        const gb12 = gut12.getBoundingClientRect();
+        const mb = sel(".ctxmenu").getBoundingClientRect();
+        out.LineMenuClearsGutter = mb.left >= gb12.right;
+        const gut14 = sel('.cdln[data-line="14"] .cdgut');
+        const gb14 = gut14.getBoundingClientRect();
+        const hit14 = document.elementFromPoint(gb14.left + gb14.width / 2, gb14.top + gb14.height / 2);
+        out.Line14Uncovered = Boolean(hit14 && hit14.closest('.cdln[data-line="14"] .cdgut'));
+        gut14.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 }));
+        gut14.click();
+        await until(() => all(".cdln.inrange").length === 3, "stretched range by real click");
+        out.LineStretchByClick = true;
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await until(() => !sel(".ctxmenu"), "close line menu");
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await quiet();
+    } else {
+        await until(() => sel(".fv-selbar.phone"), "phone line selection bar");
+        await quiet();
+        const noMenu1 = !sel(".ctxmenu");
+        sel('.cdln[data-line="14"] .cdgut').click();
+        await until(() => all(".cdln.inrange").length === 3, "phone range stretch");
+        out.PhoneGutterNoMenu = noMenu1 && !sel(".ctxmenu") && all(".cdln.inrange").length === 3;
+        const letGo = () => !all(".cdln.inrange").length && Boolean(sel(".fvb-foot"));
+        sel('.cdln[data-line="16"] .cdsrc').click();
+        await quiet();
+        const byCode = letGo();
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await quiet();
+        sel('.cdln[data-line="14"] .cdgut').click();
+        await until(() => all(".cdln.inrange").length === 1, "phone line picked again");
+        sel('.cdln[data-line="14"] .cdgut').click();
+        await quiet();
+        out.PhoneLetsGo = [byCode, letGo()];
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await quiet();
+    }
+    const gut190 = sel('.cdln[data-line="190"] .cdgut');
+    gut190.scrollIntoView({ block: "center" });
+    gut190.click();
+    if (wide) {
+        await until(() => sel(".ctxmenu"), "line 190 menu");
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await until(() => !sel(".ctxmenu"), "line 190 menu closed");
+    } else {
+        await until(() => sel(".fv-selbar.phone"), "line 190 bar");
+    }
+    sel(".fv-next").click();
+    await until(() => sel('.cdln[data-line="210"]'), "window 210");
+    sel('.cdln[data-line="210"] .cdgut').click();
+    await quiet();
+    const rangeAfterWindow = all(".cdln.inrange").map((el) => text(el.querySelector(".cdno")));
+    out.WindowClearedSel = rangeAfterWindow.length === 1 && rangeAfterWindow[0] === "210";
+    if (wide && sel(".ctxmenu")) {
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await until(() => !sel(".ctxmenu"), "line 210 menu closed");
+    }
+    window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    sel(".fv-prev").click();
+    await until(() => sel('.cdln[data-line="12"]'), "returned to window 1");
+    await quiet();
+
+    // 2. Selection of a word -> floating/docked bar -> Ask -> card with word highlight.
+    const ln12 = sel('.cdln[data-line="12"] .cdsrc');
+    selectText(ln12, "p.MaxAge");
+    await until(() => sel(".fv-selbar .fv-selask"), "selection bar");
+    await quiet();
+    if (wide) {
+        // Right-clicking over selected code must open RepoSelectMenu (allowSelection opt-in).
+        const rr = ln12.getBoundingClientRect();
+        ln12.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: rr.left + 80, clientY: rr.top + 8 }));
+        await until(() => sel(".ctxmenu .pkname"), "selection context menu");
+        out.SelectMenuHasFind = all('.ctxmenu .pkname').some((b) => text(b) === "Find in the project");
+        window.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+        await until(() => !sel(".ctxmenu"), "selection menu closed");
+        selectText(ln12, "p.MaxAge");
+        await until(() => sel(".fv-selbar .fv-selask"), "selection bar restored");
+    } else {
+        out.SelectMenuHasFind = true;
+    }
+    const barBox = sel(".fv-selbar").getBoundingClientRect();
+    out.SelBarVisible = barBox.width > 0 && barBox.height > 0 && barBox.bottom <= innerHeight && barBox.top >= 0;
+    out.SelBarAskLabel = text(sel(".fv-selbar .fv-selask"));
+    sel(".fv-selbar .fv-selask").click();
+    await until(() => all(".placedraft").length === 1, "first reference card");
+    await quiet();
+    out.CardWordMarked = Boolean(sel(".placedraft .placeword"));
+    if (!wide) {
+        sel('.chatfeed .path[data-path="pkg/policy.go:12-14"]').click();
+        await until(() => sel('.cdln[data-line="12"]'), "reopen policy.go on phone");
+        await quiet();
+    }
+
+    // 3. Select lines 12-13 (includes @secret/token.env) -> Ask -> 2nd card stacked; duplicate ignored.
+    const r = document.createRange();
+    r.setStartBefore(sel('.cdln[data-line="12"] .cdsrc'));
+    r.setEndAfter(sel('.cdln[data-line="13"] .cdsrc'));
+    document.getSelection().removeAllRanges();
+    document.getSelection().addRange(r);
+    document.dispatchEvent(new Event("selectionchange"));
+    await until(() => sel(".fv-selbar .fv-selask"), "multi-line bar");
+    sel(".fv-selbar .fv-selask").click();
+    await until(() => all(".placedraft").length === 2, "second card stacked");
+    out.CardCountAfterAsk = all(".placedraft").length;
+    if (!wide) {
+        sel('.chatfeed .path[data-path="pkg/policy.go:12-14"]').click();
+        await until(() => sel('.cdln[data-line="12"]'), "reopen policy.go for dup");
+        await quiet();
+    }
+    // Duplicate same line 12 word "p.MaxAge" -> ignored.
+    selectText(sel('.cdln[data-line="12"] .cdsrc'), "p.MaxAge");
+    await until(() => sel(".fv-selbar .fv-selask"), "dup bar");
+    sel(".fv-selbar .fv-selask").click();
+    await quiet();
+    out.CardCountAfterDup = all(".placedraft").length;
+
+    // 4. Reload persists cards; another session does NOT see s1's cards (even before effect flush).
+    mount({ name: "other", id: "s2" });
+    await until(() => sel(".chatfeed"), "other session");
+    await quiet();
+    out.SessionIsolated = all(".placedraft").length === 0;
+    render(null, root);
+    await quiet();
+    render(h(App), root);
+    mount({ name: "lab", id: "s1" });
+    await until(() => all(".placedraft").length === 2 && sel(".chatfeed .path"), "persisted cards reloaded");
+    await quiet();
+    out.CardPersistedReload = all(".placedraft").length;
+
+    // 5. Share append keeps existing 2 cards and adds 3rd card.
+    if (sel(".cdfileview")) {
+        if (wide) sel('.dktab[aria-pressed]')?.click();
+        else sel(".fvb-back")?.click();
+        await until(() => !sel(".cdfileview"), "back to feed before share");
+    }
+    mount({ name: "lab", id: "s1" }, null, {
+        pending: { ids: [1], at: Date.now(), entries: [], files: [], paths: [`${ROOT}/trunc.go`] },
+        pickSeq: 1,
+        refusal: null,
+    });
+    await until(() => all(".placedraft").length === 3, "share appended 3rd card");
+    out.SharePreservedCards = all(".placedraft").length;
+
+    // 6. Send message with 3 cards -> verify wire format (@ escaped) and sent cards rendered.
+    const area = sel(".composer textarea");
+    area.value = "Explain these";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+    sel(".composer .sendbtn").click();
+    await until(() => sentActions.length > 0 && all(".chatfeed .placecard").length >= 2, "sent cards");
+    const wire = sentActions.at(-1).params.text;
+    out.SentCardsCount = all(".chatfeed .placecard").length;
+    out.SentWireHasHeader = wire.includes("> [file /srv/proj/pkg/policy.go:12") && wire.includes("> [file /srv/proj/pkg/policy.go:12-13]");
+    out.SentWireEscapedAt = wire.includes("\\@secret/token.env");
+
+    // 6b. Recall queued message merges returned cards ahead of existing draft cards.
+    if (sel(".cdfileview")) {
+        if (wide) sel('.dktab[aria-pressed]')?.click();
+        else sel(".fvb-back")?.click();
+        await until(() => !sel(".cdfileview"), "feed before recall");
+    }
+    mount({ name: "lab", id: "s1", status: "busy" }, null, {
+        pending: { ids: [2], at: Date.now(), entries: [], files: [], paths: [`${ROOT}/trunc.go`] },
+        pickSeq: 2,
+        refusal: null,
+    });
+    await until(() => all(".placedraft").length === 1, "queued card ready");
+    area.value = "queued msg";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+    sel(".composer .sendbtn").click();
+    await until(() => all(".mqueue").length === 1 && all(".placedraft").length === 0, "waiting queued row");
+    mount({ name: "lab", id: "s1", status: "busy" }, null, {
+        pending: { ids: [3], at: Date.now(), entries: [], files: [], paths: [`${ROOT}/pkg/policy.go`] },
+        pickSeq: 3,
+        refusal: null,
+    });
+    await until(() => all(".placedraft").length === 1, "draft card 1");
+    mount({ name: "lab", id: "s1", status: "busy" }, null, {
+        pending: { ids: [4], at: Date.now(), entries: [], files: [], paths: [`${ROOT}/docs/data.csv`] },
+        pickSeq: 4,
+        refusal: null,
+    });
+    await until(() => all(".placedraft").length === 2, "draft card 2");
+    area.value = "draft words";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+    all(".mqueue button").find((b) => text(b) === "edit").click();
+    await until(() => all(".placedraft").length === 3, "merged recalled cards");
+    out.RecallMergedOrder = all(".placedraft .placelabel").map(text);
+    out.RecallMergedText = sel(".composer textarea").value;
+    while (sel(".placedraft .clipoff")) {
+        sel(".placedraft .clipoff").click();
+        await quiet();
+    }
+    await until(() => all(".placedraft").length === 0, "cleared draft cards");
+    area.value = "plain queued";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    await quiet();
+    sel(".composer .sendbtn").click();
+    await until(() => all(".mqueue").length === 1, "plain waiting row");
+    mount({ name: "lab", id: "s1", status: "busy" }, null, {
+        pending: { ids: [5], at: Date.now(), entries: [], files: [], paths: [`${ROOT}/pkg/policy.go`] },
+        pickSeq: 5,
+        refusal: null,
+    });
+    await until(() => all(".placedraft").length === 1, "draft card before plain recall");
+    all(".mqueue button").find((b) => text(b) === "edit").click();
+    await quiet();
+    out.RecallPlainKeptCards = all(".placedraft").length;
+    all(".placedraft .clipoff").forEach((b) => b.click());
+    area.value = "";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    mount({ name: "lab", id: "s1", status: "idle" });
+    await quiet();
+
+    // 7. Open trunc.go -> Copy the contents gives truncated reason (NOT over 2 MB).
+    if (!wide && !sel(".cdfileview")) {
+        // After send, phone is on the feed; Files button reopens the last open file first.
+        sel('button[aria-label="Files"]').click();
+        await until(() => sel('button[aria-label="open files"]'), "file reopened on phone");
+        sel('button[aria-label="open files"]').click();
+    } else {
+        (sel('button[aria-label="Files"]') || sel('button[aria-label="open files"]')).click();
+    }
+    await until(() => sel('.cdnode[data-path="trunc.go"]'), "trunc.go in tree");
+    sel('.cdnode[data-path="trunc.go"]').click();
+    await until(() => sel('.cdln[data-line="1"] .cdtrunc'), "trunc.go opened");
+    sel(".fvb-more").click();
+    await until(() => all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents"), "copy menu item");
+    all(".fvb-pop [role=menuitem]").find((b) => text(b) === "Copy the contents").click();
+    await until(() => document.body.textContent.includes("truncated"), "truncated copy toast");
+    out.TruncCopyMsg = text(sel(".toasts") || sel(".toast"));
+
+    // 8. Folder menu -> Search inside; diff deleted selection + real tab-switch scroll drift repro.
+    (sel('button[aria-label="open files"]') || sel('button[aria-label="Files"]')).click();
+    await until(() => sel('.cdnode[data-path="pkg"]'), "pkg dir");
+    if (wide) {
+        sel('.cdnode[data-path="pkg"]').dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+        await until(".ctxmenu", "folder menu");
+        out.FolderMenuItems = all('.ctxmenu [role="menuitem"] .pkname').map(text);
+        all('.ctxmenu [role="menuitem"]').find((b) => text(b.querySelector(".pkname")) === "Search inside").click();
+        await until(() => sel(".fv-scope"), "folder scope chip");
+        out.FolderScopeShown = Boolean(sel(".fv-scope"));
+        const sIn = sel(".cdfindin");
+        sIn.value = "pol";
+        sIn.dispatchEvent(new Event("input", { bubbles: true }));
+        await until(() => findCalls.some((c) => c.path === "pkg"), "scoped find");
+        out.ScopedFindParam = findCalls.at(-1).path;
+        sel('.fv-scope .clipoff').click();
+        sIn.value = "";
+        sIn.dispatchEvent(new Event("input", { bubbles: true }));
+        await quiet();
+    }
+    if (!sel('.cdnode[data-path="pkg/policy.go"]')) {
+        sel('.cdnode[data-path="pkg"]').click();
+        await until(() => sel('.cdnode[data-path="pkg/policy.go"]'), "policy.go in tree");
+    }
+    sel('.cdnode[data-path="pkg/policy.go"]').click();
+    await until(() => sel(".cdmodes"), "policy.go modes");
+    all(".cdmodes .cdcontrol").find((b) => text(b) === "Changes").click();
+    await until(() => all(".cdhunk").length >= 12, "multi-hunk diff");
+    await quiet();
+
+    // Real tab switch unmount/remount drift check on 12-hunk diff.
+    const fvBody = sel(".fv-body");
+    const targetHunk = all(".cdhunk")[7];
+    fvBody.scrollTop += targetHunk.getBoundingClientRect().top - fvBody.getBoundingClientRect().top - 12;
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await quiet();
+    const beforeTop = all(".cdhunk")[7].getBoundingClientRect().top;
+    if (wide) {
+        all('.fvb-tabbtn').find((b) => text(b) === "trunc.go").click();
+        await until(() => sel('.cdln[data-line="1"] .cdtrunc'), "switch to trunc.go tab");
+        await quiet();
+        all('.fvb-tabbtn').find((b) => text(b) === "policy.go").click();
+        await until(() => all(".cdhunk").length >= 12, "return to policy.go Changes tab");
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await quiet();
+        const afterTop = all(".cdhunk")[7].getBoundingClientRect().top;
+        out.DiffDriftPx = Math.abs(afterTop - beforeTop);
+    } else {
+        out.DiffDriftPx = 0;
+    }
+
+    // Deleted line selection (whole line so the label reads "Ask deleted").
+    const delLine = all(".cdln.del .cdsrc")[0];
+    delLine.scrollIntoView({ block: "center" });
+    await quiet();
+    selectText(delLine);
+    await until(() => sel(".fv-selbar .fv-selask"), "del bar");
+    out.DiffDelAskLabel = text(sel(".fv-selbar .fv-selask"));
+    sel(".fv-selbar .fv-selask").click();
+    await until(() => all(".placedraft").length === 1, "del card");
+    out.DiffDelMarked = text(sel(".placedraft .placelabel")).includes("deleted");
+    sel(".placedraft .clipoff").click();
+
+    // 9. Tab menu (desktop).
+    if (wide) {
+        const tabs = all(".fvb-tab");
+        tabs[0].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+        await until(".ctxmenu", "tab menu");
+        out.TabMenuItems = all('.ctxmenu [role="menuitem"] .pkname').map(text);
+        all('.ctxmenu [role="menuitem"]').find((b) => text(b.querySelector(".pkname")) === "Close the others").click();
+        await until(() => all(".fvb-tab").length === 1, "closed other tabs");
+        out.TabsAfterCloseOthers = all(".fvb-tab").length;
+    }
+
+    // 10. Markdown preview + CSV selection.
+    if (!wide && !sel(".cdfileview")) {
+        sel('button[aria-label="Files"]').click();
+        await until(() => sel('button[aria-label="open files"]'), "reopen file before md");
+        sel('button[aria-label="open files"]').click();
+    } else if (!sel('.cdnode[data-path="docs"]')) {
+        (sel('button[aria-label="open files"]') || sel('button[aria-label="Files"]')).click();
+    }
+    await until(() => sel('.cdnode[data-path="docs"]'), "docs dir");
+    sel('.cdnode[data-path="docs"]').click();
+    await until(() => sel('.cdnode[data-path="docs/runbook.md"]'), "runbook.md in tree");
+    sel('.cdnode[data-path="docs/runbook.md"]').click();
+    await until(() => sel(".mmbody.doc"), "md rendered");
+    await quiet();
+    out.MdHasDataLine = Boolean(sel(".mmbody.doc [data-line]"));
+    out.MdRemoteImgBlocked = !sel('.mmbody.doc img[src*="evil.example"]') && Boolean(sel('.mmbody.doc a.mdimg-off[href="https://evil.example/tracker.png"]'));
+    out.MdLocalImgLoaded = Boolean(sel('.mmbody.doc img.mdimg[src*="/api/chat/file/download"]'));
+    out.MdSpacedFileLink = Boolean(sel('.mmbody.doc button.mdrelpath[data-path="docs/My file.md"]'));
+    out.MdSpacedImgLoaded = Boolean(sel('.mmbody.doc img.mdimg[src*="my%20pic.png"]'));
+    out.MdEncodedAnchor = Boolean(sel('.mmbody.doc a.mdanchor[data-anchor="runbook-\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430"]'));
+    out.MdCheckboxCount = all(".mmbody.doc .mdcheck").length;
+    selectText(sel(".mmbody.doc p"), "Paragraph");
+    await until(() => sel(".fv-selbar .fv-selask"), "md sel bar");
+    out.MdSelectionAskLabel = text(sel(".fv-selbar .fv-selask"));
+    document.getSelection().removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+
+    (sel('button[aria-label="open files"]') || sel('button[aria-label="Files"]')).click();
+    await until(() => sel('.cdnode[data-path="docs/data.csv"]'), "data.csv in tree");
+    sel('.cdnode[data-path="docs/data.csv"]').click();
+    await until(() => sel(".fv-sheet tr[data-line]"), "csv sheet");
+    selectText(sel(".fv-sheet tbody tr[data-line] td:nth-child(2)"), "Novosibirsk");
+    await until(() => sel(".fv-selbar .fv-selask"), "csv sel bar");
+    out.CsvSelectionAskLabel = text(sel(".fv-selbar .fv-selask"));
+    document.getSelection().removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+
+    // 11. Modal Look quote button lives inside <dialog.pv>.
+    for (let step = 0; step < 3 && sel(".cdfileview"); step += 1) {
+        if (wide) history.back();
+        else sel(".fvb-back")?.click();
+        await quiet();
+    }
+    await until(() => !sel(".cdfileview") && sel('.cdfeedslot:not([hidden]) .path[data-path="/etc/os-release.conf"]'),
+        `outside path visible (fileview=${Boolean(sel(".cdfileview"))}, sheet=${Boolean(sel(".sheet.on"))}, paths=${all(".chatfeed .path").map((e) => e.dataset.path).join(",")})`);
+    sel('.cdfeedslot:not([hidden]) .path[data-path="/etc/os-release.conf"]').click();
+    await until(() => sel("dialog.pv .callpre"), "Look opened");
+    selectText(sel("dialog.pv .callpre"), "host line two");
+    await until(() => sel("dialog.pv .quotetip"), "Look quote tip inside dialog");
+    out.LookQuoteInsideDlg = Boolean(sel("dialog.pv .quotetip"));
+    out.LookQuoteSingle = all(".quotetip").length === 1;
+    sel("dialog.pv .quotetip").click();
+    await until(() => !sel("dialog.pv") && all(".placedraft").length >= 1, "Look quote added card");
+    out.LookQuoteAddedCard = all(".placedraft").some((d) => text(d).includes("os-release"));
+
+    // 11b. Non-gallery Look sheet must mount no QuoteTip of its own.
+    mount(curCfg(), h(Look, { session: "lab", id: "s1", look: { kind: "task", id: "t1", name: "cmd" } }));
+    await until(() => sel(".callbody .callpre"), "plain Look opened");
+    selectText(sel(".callbody .callpre"), "host line two");
+    await quiet();
+    out.PlainLookNoTip = all(".quotetip").length === 0;
+    document.getSelection().removeAllRanges();
+    document.dispatchEvent(new Event("selectionchange"));
+
+    // 12. TaskSheet, Handoff, Brief and SummarySheet paths.
+    mount(curCfg(), h(TaskSheet, { task: { projectId: 1, project: "proj", number: 7, title: "Fix policy" }, onClose() {} }));
+    await until(() => sel(".tqbody .path"), "task path");
+    out.TaskPathClickable = Boolean(sel(".tqbody .path"));
+    const handoff = sel(".tqhandoff");
+    if (handoff) handoff.open = true;
+    await quiet();
+    out.HandoffPathClickable = Boolean(sel(".tqhandoff .path"));
+    out.OutsidePathsPlain = !all(".tqbody .path, .tqhandoff .path").some((el) => /\/etc\/hosts|\.cache\/review\.md/.test(el.dataset.path || ""));
+    sel(".tqbody .path").click();
+    await until(() => sel(".docfile .cdln[data-line='12']"), "docfile sheet");
+    out.TaskPathOpenedSheet = Boolean(sel(".docfile .cdln[data-line='12'].jumped"));
+
+    mount(curCfg(), h(Brief, { id: "b1", snapshot: { sessions: [] }, exec, onBack() {} }));
+    await until(() => sel(".bdecision-ask .path"), "brief path");
+    out.BriefPathClickable = Boolean(sel(".bdecision-ask .path"));
+
+    mount(curCfg(), h(SummarySheet, { contour: 1, name: "test", contours: [{ id: 1, name: "test" }], snapshot: null, initialContour: 1, period: "today", onClose() {}, onOpen() {} }));
+    await until(() => sel(".tqsummary .tqbody"), "summary body");
+    out.SummaryNoRootPlain = !sel(".tqsummary .tqbody .path");
+
+    // 13. Subdirectory session and TaskSheet resolve relative paths against collector root.
+    mount({ name: "sublab", id: "s3", cwd: `${ROOT}/sub` });
+    await until(() => sel('.chatfeed .path[data-path="policy.go:12"]'), "subdir chat path");
+    await quiet();
+    repoFileReqs.length = 0;
+    sel('.chatfeed .path[data-path="policy.go:12"]').click();
+    await until(() => sel('.cdln[data-line="12"]'), "subdir chat file opened");
+    out.SubdirChatFilePath = repoFileReqs.at(-1)?.path || "";
+
+    mount(curCfg(), h(TaskSheet, { task: { projectId: 1, project: "proj", number: 8, title: "Subdir task" }, onClose() {} }));
+    await until(() => sel('.tqbody .path[data-path="policy.go:12"]'), "subdir task path");
+    await quiet();
+    repoFileReqs.length = 0;
+    sel('.tqbody .path[data-path="policy.go:12"]').click();
+    await until(() => sel('.docfile .cdln[data-line="12"]'), "subdir task docfile opened");
+    out.SubdirTaskFilePath = repoFileReqs.at(-1)?.path || "";
+
+    return out;
+    function curCfg() { return { name: "lab", id: "s1" }; }
+})().catch((e) => ({ error: String((e && e.stack) || e) }));
+</script>

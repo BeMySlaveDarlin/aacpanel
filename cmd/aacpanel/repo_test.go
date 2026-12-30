@@ -160,6 +160,24 @@ func TestRepoSearchForwardsQueryAndPreservesMatches(t *testing.T) {
 	}
 }
 
+func TestRepoFindForwardsFolderScope(t *testing.T) {
+	reply := map[string]any{
+		"ok": true, "op": "find",
+		"repo": map[string]any{"root": "/srv/proj", "query": "mod", "path": "pkg", "paths": []string{"pkg/mod.go"}, "total": 1, "cut": false},
+	}
+	agent := startAgent(t, reply)
+	srv := &Server{chat: chat.New(agent.path)}
+	w := httptest.NewRecorder()
+	srv.apiRepoFind(w, httptest.NewRequest(http.MethodGet, "/api/repo/find?cwd=/srv/proj&q=mod&path=pkg", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	req := <-agent.got
+	if req.Repo == nil || req.Repo.Op != "find" || req.Repo.Query != "mod" || req.Repo.Path != "pkg" {
+		t.Fatalf("unexpected collector find request: %+v", req.Repo)
+	}
+}
+
 func TestRepoFileForwardsTailAndPreservesMode(t *testing.T) {
 	reply := map[string]any{
 		"ok": true, "op": "blob",

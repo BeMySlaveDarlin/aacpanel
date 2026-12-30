@@ -12,6 +12,7 @@ type handedOver struct {
 }
 
 type repoNotesWideShot struct {
+	MenuClearsGutter  bool         `json:"menuClearsGutter"`
 	SendDisabledEmpty bool         `json:"sendDisabledEmpty"`
 	EmptyHint         string       `json:"emptyHint"`
 	TreeGoneOnNotes   bool         `json:"treeGoneOnNotes"`
@@ -36,6 +37,9 @@ type repoNotesWideShot struct {
 func TestRepoNotesStandBesideTheCode(t *testing.T) {
 	var got repoNotesWideShot
 	runWideFixture(t, "reponoteswide.html", &got)
+	if !got.MenuClearsGutter {
+		t.Error("the desktop line menu overlapped the gutter numbers")
+	}
 	if !got.TreeGoneOnNotes {
 		t.Error("the directory is still drawn under the notes")
 	}

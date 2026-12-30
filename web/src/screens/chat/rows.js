@@ -32,7 +32,7 @@ import { panelSaid } from "./panelsaid.js";
 import { GoalCard, PlanCard, ReviewCard, SpawnCard } from "./codexrows.js";
 import { pure } from "../../ui/pure.js";
 import { useTick } from "./now.js";
-import { PlaceCard, readPlace } from "./place.js";
+import { PlaceCards, readPlaces } from "./place.js";
 import { CutNotice, useFullText } from "./fulltext.js";
 import { SessionRef, LinkContext } from "../../links.js";
 
@@ -223,7 +223,7 @@ export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCom
     const brought = sent.length > 0 || handed.length > 0;
     const whole = full.ready ? full.ready.text : null;
     const said = brought ? withoutSentPaths(whole ?? item.text, [...sent, ...handed]) : (whole ?? item.text);
-    const placed = mine ? readPlace(said) : null;
+    const placed = mine ? readPlaces(said) : null;
     // A local row may show attachment names while its actual message is empty.
     // Transcript rows carry the harness's image chips and saved file paths.
     const copied = mine ? bare(item.sent ?? said) : "";
@@ -236,7 +236,7 @@ export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCom
                  onContextMenu=${menu && messageMenu(menu, writes, item, mine ? copied : String(said || ""), again)}>
                 ${copied !== "" && html`<button class="cmdcopy msgcopy" type="button" aria-label="copy the message"
                                         data-md=${copied}>${Icon.copy()}</button>`}
-                ${placed && html`<${PlaceCard} place=${placed.place} />`}
+                ${placed && html`<${PlaceCards} places=${placed.places} />`}
                 ${placed ? render(placed.text, { breaks: mine, onRun: writes.onRun, links })
                     : render(said, { breaks: mine, onRun: writes.onRun, links })}
                 ${!mine && html`<${FileAtts} files=${item.files} onOpen=${onFile} onSave=${save} />`}

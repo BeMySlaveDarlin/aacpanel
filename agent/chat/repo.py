@@ -466,27 +466,40 @@ def changes(cwd, base_named=""):
     }
 
 
-def find(cwd, query):
+def find(cwd, query, path=""):
     """Returns the paths of the working tree whose names carry what was typed.
 
     The whole tree by name, where the tree above is one directory at a time: a
     name is what a person has in their head when they know the file and not
     where it sits, and walking down to it by hand is the thing this answers
-    instead of.
+    instead of. When path names a subdirectory, results stay inside it.
     """
     top, kept = _root(cwd)
+    where = path.strip("/")
+    if where:
+        real = _file(top, where)
+        if not os.path.isdir(real):
+            raise RepoError("that path is not a directory")
+        rel_where = os.path.relpath(real, top)
+        where = "" if rel_where == "." else rel_where
     want = query.strip().lower()
     if not want:
-        return {"root": top, "query": "", "paths": [], "total": 0, "cut": False}
+        out = {"root": top, "query": "", "paths": [], "total": 0, "cut": False}
+        if where:
+            out["path"] = where
+        return out
 
     partial = False
     if kept:
-        out, _ = _run(top, "ls-files", "-z", limit=8 * 1024 * 1024)
-        paths = [p for p in _text(out).split("\0") if p]
-        out, _ = _run(top, "ls-files", "--others", "--exclude-standard", "-z")
-        paths += [p for p in _text(out).split("\0") if p]
+        out_b, _ = _run(top, "ls-files", "-z", limit=8 * 1024 * 1024)
+        paths = [p for p in _text(out_b).split("\0") if p]
+        out_b, _ = _run(top, "ls-files", "--others", "--exclude-standard", "-z")
+        paths += [p for p in _text(out_b).split("\0") if p]
+        if where:
+            prefix = where + "/"
+            paths = [p for p in paths if p.startswith(prefix)]
     else:
-        paths, partial = _walk(top)
+        paths, partial = _walk(top, start=where)
 
     hits = [p for p in dict.fromkeys(paths) if want in p.lower()]
     # What was typed is a name, so a file whose own name carries it comes
@@ -495,12 +508,14 @@ def find(cwd, query):
     hits.sort(key=lambda p: (want not in os.path.basename(p).lower(), len(p), p))
     out = {"root": top, "query": query, "paths": hits[:MAX_FOUND],
            "total": len(hits), "cut": len(hits) > MAX_FOUND or partial}
+    if where:
+        out["path"] = where
     if partial:
         out["partial"] = True
     return out
 
 
-def _walk(top):
+def _walk(top, start=""):
     """Returns the files under a directory git does not keep, and whether the walk stopped short.
 
     Breadth first: when a ceiling stops the walk, what is left out is the
@@ -510,7 +525,7 @@ def _walk(top):
     into itself, and the tree refuses the first one on its own.
     """
     paths = []
-    queue = deque([""])
+    queue = deque([start])
     seen = 0
     deadline = time.monotonic() + WALK_SECONDS
     secrets = os.path.realpath(secrets_dir())
@@ -1146,7 +1161,7 @@ def answer(request):
         elif op == "tree":
             out = tree(cwd, str(request.get("path") or ""))
         elif op == "find":
-            out = find(cwd, str(request.get("query") or ""))
+            out = find(cwd, str(request.get("query") or ""), str(request.get("path") or ""))
         elif op == "search":
             out = search(cwd, str(request.get("query") or ""), str(request.get("path") or ""))
         elif op == "blob":

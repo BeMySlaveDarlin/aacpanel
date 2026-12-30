@@ -33,12 +33,13 @@ type ReviewPut struct {
 
 // ReviewNote is one remark on one line, as the shelf keeps it.
 type ReviewNote struct {
-	ID    string `json:"id"`
-	Path  string `json:"path"`
-	Line  int    `json:"line"`
-	Quote string `json:"quote"`
-	Text  string `json:"text"`
-	At    string `json:"at,omitempty"`
+	ID      string `json:"id"`
+	Path    string `json:"path"`
+	Line    int    `json:"line"`
+	EndLine int    `json:"endLine,omitempty"`
+	Quote   string `json:"quote"`
+	Text    string `json:"text"`
+	At      string `json:"at,omitempty"`
 }
 
 // ErrNoShelf is the answer when the shelf socket is not there at all — the

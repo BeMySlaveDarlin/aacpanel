@@ -31,7 +31,7 @@ export function BlameLines({ cwd, first, lines, spans, blame, commits, head, hea
                     const commit = commits[sha];
                     return [
                         html`
-                            <div key=${i} class=${`cdln blln${run % 2 ? " odd" : ""}${top ? " top" : ""}${picked && picked.key === key ? " picked" : ""}`}>
+                            <div key=${i} data-line=${first + i} class=${`cdln blln${run % 2 ? " odd" : ""}${top ? " top" : ""}${picked && picked.key === key ? " picked" : ""}`}>
                                 <button class="blgut" type="button"
                                         aria-label=${`line ${first + i}: ${sha ? `commit ${sha.slice(0, 7)}` : "not committed"}`}
                                         onClick=${() => setPicked(at ? null : { index: i, key })}>

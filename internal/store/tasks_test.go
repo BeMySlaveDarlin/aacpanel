@@ -63,6 +63,9 @@ func TestTaskImportPreservesSourceAndIsIdempotentPG(t *testing.T) {
 	if len(before.Events) != 2 || before.Events[0].Actor != "creator" || before.Events[1].Actor != "editor" || before.Events[0].Precision != "date" {
 		t.Fatalf("source events: %+v", before.Events)
 	}
+	if before.Task.ProjectPath != p.Path {
+		t.Fatalf("task projectPath = %q, want %q", before.Task.ProjectPath, p.Path)
+	}
 	if before.Task.CreatedBy != "creator" || before.Task.Session != "editor" || len(before.Task.TouchedBy) != 2 || len(before.Handoffs) != 1 || !sameJSON(t, before.Task.External, `{"session":"native-session","id":"16"}`) {
 		t.Fatalf("lost metadata: %+v", before)
 	}

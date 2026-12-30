@@ -117,7 +117,7 @@ EXEC_MAGIC = (b"\x7fELF", b"MZ")
 
 TICKED = re.compile(r"`([^`\n]{1,200})`")
 
-LINE_SUFFIX = re.compile(r":\d+(?::\d+)?$")
+LINE_SUFFIX = re.compile(r":\d+(?:-\d+|:\d+)?$")
 
 PATHISH = re.compile(r"\.[A-Za-z0-9]{1,10}$")
 

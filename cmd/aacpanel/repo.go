@@ -99,7 +99,8 @@ func (s *Server) apiRepoFind(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out, ok := s.repoAsk(w, r, chat.RepoReq{Op: "find", Cwd: cwd, Query: r.URL.Query().Get("q")})
+	q := r.URL.Query()
+	out, ok := s.repoAsk(w, r, chat.RepoReq{Op: "find", Cwd: cwd, Query: q.Get("q"), Path: q.Get("path")})
 	if !ok {
 		return
 	}

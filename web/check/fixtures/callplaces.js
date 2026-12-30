@@ -208,13 +208,19 @@ export async function callPlaces(root) {
     await choose("Ask about this");
     await until(chip, "the successful call");
     out.successHead = words(chip().querySelector(".placehead"));
-    // A second place replaces the first while the words stay in the field.
+    // A second place stacks beside the first in the row while words stay in the field.
     await openMenu(file);
     await choose("Ask about this");
-    await until(() => chip()?.textContent.includes("notes.txt"), "the replacement place");
-    out.replaced = all(".placedraft").length === 1 && words(chip().querySelector(".placehead")) === "notes.txt";
-    chip().querySelector(".clipoff").click();
-    await until(() => !chip(), "the removed place");
+    await until(() => all(".placedraft").length === 2, "both places stacked");
+    // Asking about the same place twice creates no duplicate card.
+    await openMenu(file);
+    await choose("Ask about this");
+    await quiet();
+    out.stacked = all(".placedraft").length === 2
+        && all(".placedraft .placehead").map(words).join("|").includes("notes.txt");
+    all(".placedraft .clipoff")[1].click();
+    all(".placedraft .clipoff")[0].click();
+    await until(() => !chip(), "the removed places");
     out.removed = !chip();
 
     await openCalls();

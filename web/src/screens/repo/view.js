@@ -7,11 +7,13 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
-import { render } from "../../md.js";
+import { headingSlug, PathRoot, render, safeDecode } from "../../md.js";
 import { bytes } from "../../format.js";
 import { isRemote } from "../../nodes.js";
+import { LinkContext, resolveProjectPath } from "../../links.js";
 import { useBackClose } from "../../ui/back.js";
 import { Icon } from "../../ui/icons.js";
+import { useHoldMenu, useMenu, useOpenMenu } from "../../ui/menu.js";
 import { Popover } from "../../ui/popover.js";
 import { useColumnWidth } from "../../ui/resize.js";
 import { Sheet } from "../../ui/sheet.js";
@@ -24,8 +26,10 @@ import { filePlace, PlaceContext } from "../chat/place.js";
 import { blameOf, changesOf, diffOf, fileOf, treeOf, useAsk } from "./data.js";
 import { BlameLines } from "./blame.js";
 import { FileLines, Hunk, SplitHunk } from "./lines.js";
+import { RepoFileMenu, RepoLineMenu, RepoSelectMenu, RepoTabMenu } from "./menus.js";
 import { NoteBox, NotesPane, noteAt, place, useReview } from "./notes.js";
 import { FileFinder } from "./search.js";
+import { readFileSelection, SelectionBar } from "./select.js";
 import {
     absPath, baseName, BIG_LOG, chatBase, chatFileURL, convKey, defaultMode,
     dirOfPath, fileKind, hasBlameMenu, isLogPath, loadConvTabs, modesFor,
@@ -54,8 +58,9 @@ export function useRepo({ cwd, name, id = "", onFile }) {
     const key = convKey(id, name, cwd);
     const [open, setOpen] = useState(false);
     const [tabState, setTabState] = useState(() => ({ key, file: "", ...loadConvTabs(key) }));
-    const [searchState, setSearchState] = useState(() => ({ key, q: "", expanded: {} }));
+    const [searchState, setSearchState] = useState(() => ({ key, q: "", scope: "", expanded: {} }));
     const [side, setSide] = useState("files");
+    const [listTabId, setListTabId] = useState("files");
     const [base, setBase] = useState("");
     const [wrap, setWrap] = useState(true);
     const [focus, setFocus] = useState(0);
@@ -74,11 +79,12 @@ export function useRepo({ cwd, name, id = "", onFile }) {
     const file = sameKey ? tabState.file : "";
     const sameSearch = searchState.key === key;
     const searchQ = sameSearch ? searchState.q : "";
+    const searchScope = sameSearch ? searchState.scope : "";
     const searchExpanded = sameSearch ? searchState.expanded : {};
 
     useEffect(() => {
         setTabState((was) => (was.key === key ? was : { key, file: "", ...loadConvTabs(key) }));
-        setSearchState((was) => (was.key === key ? was : { key, q: "", expanded: {} }));
+        setSearchState((was) => (was.key === key ? was : { key, q: "", scope: "", expanded: {} }));
         setPicked(null);
         setJump(null);
     }, [key]);
@@ -98,9 +104,16 @@ export function useRepo({ cwd, name, id = "", onFile }) {
 
     const setSearchQ = useCallback((q) => {
         setSearchState((was) => {
-            if (was.key !== key) return { key, q, expanded: {} };
+            if (was.key !== key) return { key, q, scope: "", expanded: {} };
             const changed = was.q.trim() !== q.trim();
-            return { key, q, expanded: changed ? {} : was.expanded };
+            return { ...was, key, q, expanded: changed ? {} : was.expanded };
+        });
+    }, [key]);
+
+    const setSearchScope = useCallback((scope) => {
+        setSearchState((was) => {
+            if (was.key !== key) return { key, q: "", scope, expanded: {} };
+            return { ...was, key, scope, expanded: {} };
         });
     }, [key]);
 
@@ -108,7 +121,7 @@ export function useRepo({ cwd, name, id = "", onFile }) {
         setSearchState((was) => {
             const baseExp = was.key === key ? was.expanded : {};
             const resolved = typeof next === "function" ? next(baseExp) : next;
-            return { key, q: was.key === key ? was.q : "", expanded: resolved };
+            return { key, q: was.key === key ? was.q : "", scope: was.key === key ? was.scope : "", expanded: resolved };
         });
     }, [key]);
 
@@ -184,15 +197,17 @@ export function useRepo({ cwd, name, id = "", onFile }) {
             };
         });
         setPicked(null);
-        setJump(opts && opts.line ? { path, line: opts.line, quote: opts.quote, on: Date.now() } : null);
+        setJump(opts && (opts.line || opts.anchor)
+            ? { path, line: opts.line || 0, endLine: opts.endLine || 0, quote: opts.quote, anchor: opts.anchor || "", on: Date.now() }
+            : null);
         setSide("files");
         if (!wide || !pinned) setOpen(false);
         if (onFile) onFile();
     }, [key, wide, pinned, onFile]);
 
-    const openAt = useCallback((path, line, quote) => {
-        openFile(path, { line, quote, mode: "file" });
-        setPicked({ path, line, quote });
+    const openAt = useCallback((path, line, quote, endLine = 0) => {
+        openFile(path, { line, endLine, quote, mode: "file" });
+        setPicked({ path, line, endLine: endLine > line ? endLine : 0, quote });
     }, [openFile]);
 
     const closeTab = useCallback((path) => {
@@ -209,6 +224,47 @@ export function useRepo({ cwd, name, id = "", onFile }) {
         setPicked((was) => (was && was.path === path ? null : was));
     }, [key]);
 
+    const closeOtherTabs = useCallback((keepPath) => {
+        setTabState((was) => {
+            if (was.key !== key) return was;
+            const kept = was.tabs.filter((t) => t.path === keepPath);
+            if (!kept.length) return was;
+            return { key, file: keepPath, tabs: kept, last: keepPath };
+        });
+        setPicked((was) => (was && was.path !== keepPath ? null : was));
+    }, [key]);
+
+    const searchInFolder = useCallback((dirPath) => {
+        setSearchState({ key, q: "", scope: dirPath, expanded: {} });
+        setSide("files");
+        setOpen(true);
+        setFocus((n) => n + 1);
+    }, [key]);
+
+    const findInProject = useCallback((text) => {
+        setSearchState({ key, q: String(text || "").trim(), scope: "", expanded: {} });
+        setSide("files");
+        setOpen(true);
+        setFocus((n) => n + 1);
+    }, [key]);
+
+    const showInTree = useCallback((path) => {
+        setSearchState({ key, q: "", scope: "", expanded: {} });
+        setSide("files");
+        setListTabId("files");
+        setOpen(true);
+        if (path && path.includes("/")) {
+            const parts = path.split("/").slice(0, -1);
+            const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+            ancestors.forEach((p) => loadDir(p));
+            setExpanded((was) => {
+                const next = new Set(was);
+                ancestors.forEach((p) => next.add(p));
+                return next;
+            });
+        }
+    }, [key, loadDir]);
+
     const updateTab = useCallback((path, patch) => {
         setTabState((was) => {
             if (was.key !== key) return was;
@@ -217,17 +273,18 @@ export function useRepo({ cwd, name, id = "", onFile }) {
         });
     }, [key]);
 
-    const held = picked && !review.sentAt ? noteAt(review.notes, picked.path, picked.line, picked.quote) : null;
+    const held = picked && !review.sentAt ? noteAt(review.notes, picked.path, picked.line, picked.quote, picked.endLine || 0) : null;
     const composer = picked && html`
-        <${NoteBox} key=${`${picked.path}:${picked.line}`} note=${held} quote=${picked.quote}
-            onSave=${(text) => { review.add(picked.path, picked.line, picked.quote, text); setPicked(null); }}
+        <${NoteBox} key=${`${picked.path}:${picked.line}:${picked.endLine || 0}`} note=${held} quote=${picked.quote}
+            line=${picked.line} endLine=${picked.endLine || 0}
+            onSave=${(text) => { review.add(picked.path, picked.line, picked.quote, text, picked.endLine || 0); setPicked(null); }}
             onRemove=${() => { if (held) review.remove(held.id); setPicked(null); }}
             onClose=${() => setPicked(null)} />
     `;
     const noting = plain ? NO_NOTES : {
         notes: review.notes, picked, composer,
-        onPick: (path, line, quote) => setPicked((was) => was && was.path === path && was.line === line && was.quote === quote
-            ? null : { path, line, quote }),
+        onPick: (path, line, quote, kind = "ctx", endLine = 0) => setPicked((was) => was && was.path === path && was.line === line && (was.endLine || 0) === (endLine || 0) && String(was.quote || "").split("\n")[0] === String(quote || "").split("\n")[0]
+            ? null : { path, line, endLine: endLine > line ? endLine : 0, quote, kind }),
     };
 
     // Browser back on desktop leaves the file for the feed while keeping tabs.
@@ -266,11 +323,12 @@ export function useRepo({ cwd, name, id = "", onFile }) {
 
     return {
         key, cwd, name, id, wide, open, setOpen, toggleFiles,
-        tabs, last, file, setFile, side, setSide, base, setBase,
+        tabs, last, file, setFile, side, setSide, listTabId, setListTabId, base, setBase,
         wrap, setWrap, focus, pinned, setPinned, dirs, loadDir, expanded, setExpanded,
-        searchQ, setSearchQ, searchExpanded, setSearchExpanded,
+        searchQ, setSearchQ, searchScope, setSearchScope, searchExpanded, setSearchExpanded,
         mainRef, changes, reloadChanges, data, plain, rev, revReady,
-        review, noting, jump, stale, onStale, openFile, openAt, closeTab, updateTab,
+        review, noting, jump, stale, onStale, openFile, openAt, closeTab, closeOtherTabs,
+        searchInFolder, findInProject, showInTree, updateTab,
     };
 }
 
@@ -357,11 +415,13 @@ export function RepoView({ repo, label = "", feed, children, onSend, onConversat
                         ${fileShown && activeTab && html`
                             <div class=${`cdfileview fv${repo.wrap ? " wrap" : ""}`}>
                                 ${wide && tabs.length > 0 && html`
-                                    <${TabBar} tabs=${tabs} active=${file} onPick=${repo.openFile} onClose=${repo.closeTab} />
+                                    <${TabBar} tabs=${tabs} active=${file} root=${root} session=${repo.name} id=${repo.id}
+                                        onPick=${repo.openFile} onClose=${repo.closeTab} onCloseOthers=${repo.closeOtherTabs}
+                                        onShowInTree=${repo.showInTree} />
                                 `}
                                 <${FileBody} key=${`${key}:${file}`} cwd=${cwd} root=${root} session=${repo.name} id=${repo.id} label=${label || repo.name}
                                     path=${file} tab=${activeTab} onTabPatch=${(patch) => repo.updateTab(file, patch)}
-                                    onMissing=${repo.closeTab}
+                                    onMissing=${repo.closeTab} onOpenFile=${repo.openFile} onFindInProject=${repo.findInProject}
                                     base=${repo.base} rev=${repo.rev} revReady=${repo.revReady} changesGen=${repo.changes.gen}
                                     wide=${wide} branch=${Boolean(data) && !plain} changed=${changed} totalChanged=${!plain && data ? data.total : 0}
                                     noting=${noting} notes=${noting.notes} onStale=${repo.onStale} onStaleRev=${repo.reloadChanges}
@@ -406,7 +466,34 @@ function shortBase(comparison) {
         ? comparison.slice(0, 7) : comparison.replace(/^refs\/(?:heads|remotes|tags)\//, "");
 }
 
-function TabBar({ tabs, active, onPick, onClose }) {
+function TabItem({ tab, active, canCloseOthers, root, onPick, onClose, onCloseOthers, onShowInTree, onKeyDown }) {
+    const placeActions = useContext(PlaceContext);
+    const ref = useRef(null);
+    const nm = baseName(tab.path);
+    const abs = absPath(root, tab.path);
+    const canAsk = Boolean(placeActions && placeActions.ask);
+    const menu = useHoldMenu(ref, RepoTabMenu, {
+        path: tab.path, abs, canAsk, canCloseOthers,
+        onAsk: () => canAsk && placeActions.ask(filePlace({ path: abs })),
+        onShowInTree: () => onShowInTree(tab.path),
+        onClose: () => onClose(tab.path),
+        onCloseOthers: () => onCloseOthers(tab.path),
+    }, `tab ${nm}`);
+    return html`<div class=${`fvb-tab${active ? " on" : ""}`} ref=${ref} ...${menu} role="presentation"
+                     onMouseDown=${(e) => { if (e.button === 1) e.preventDefault(); }}
+                     onAuxClick=${(e) => { if (e.button === 1) { e.preventDefault(); onClose(tab.path); } }}>
+        <button class="fvb-tabbtn" type="button" role="tab"
+                aria-selected=${active ? "true" : "false"}
+                tabIndex=${active ? 0 : -1}
+                title=${tab.path}
+                onKeyDown=${onKeyDown}
+                onClick=${() => onPick(tab.path)}>${nm}</button>
+        <button class="fvb-tabx" type="button" aria-label=${`close ${nm}`}
+                onClick=${(e) => { e.stopPropagation(); onClose(tab.path); }}>${Icon.close()}</button>
+    </div>`;
+}
+
+function TabBar({ tabs, active, root, onPick, onClose, onCloseOthers, onShowInTree }) {
     const move = (e, idx) => {
         let next = -1;
         if (e.key === "ArrowRight") next = (idx + 1) % tabs.length;
@@ -422,33 +509,69 @@ function TabBar({ tabs, active, onPick, onClose }) {
     };
     return html`
         <div class="fvb-tabs" role="tablist" aria-label="open files">
-            ${tabs.map((t, i) => {
-                const nm = baseName(t.path);
-                const on = t.path === active;
-                return html`
-                    <div class=${`fvb-tab${on ? " on" : ""}`} key=${t.path} role="presentation"
-                         onMouseDown=${(e) => { if (e.button === 1) e.preventDefault(); }}
-                         onAuxClick=${(e) => { if (e.button === 1) { e.preventDefault(); onClose(t.path); } }}>
-                        <button class="fvb-tabbtn" type="button" role="tab"
-                                aria-selected=${on ? "true" : "false"}
-                                tabIndex=${on ? 0 : -1}
-                                title=${t.path}
-                                onKeyDown=${(e) => move(e, i)}
-                                onClick=${() => onPick(t.path)}>${nm}</button>
-                        <button class="fvb-tabx" type="button" aria-label=${`close ${nm}`}
-                                onClick=${(e) => { e.stopPropagation(); onClose(t.path); }}>${Icon.close()}</button>
-                    </div>
-                `;
-            })}
+            ${tabs.map((t, i) => html`<${TabItem} key=${t.path} tab=${t} active=${t.path === active}
+                canCloseOthers=${tabs.length > 1} root=${root} onPick=${onPick} onClose=${onClose}
+                onCloseOthers=${onCloseOthers} onShowInTree=${onShowInTree} onKeyDown=${(e) => move(e, i)} />`)}
         </div>
     `;
 }
 
+function ChangedFileRow({ file, active, menuProps, onPick }) {
+    const ref = useRef(null);
+    const menu = useHoldMenu(ref, RepoFileMenu, menuProps, `file ${baseName(file.path)}`);
+    return html`<button ref=${ref} ...${menu} class=${`cdchangedfile${active ? " on" : ""}`} type="button"
+            data-path=${file.path} aria-current=${active ? "true" : undefined} onClick=${() => onPick(file.path)}>
+        <span class="cdchangedname"><b>${baseName(file.path)}</b><small>${dirOfPath(file.path) || "/"}</small></span>
+        <${FileMarks} file=${file} />
+    </button>`;
+}
+
+function OpenTabRow({ tab, active, canCloseOthers, root, onPick, onClose, onCloseOthers, onShowInTree }) {
+    const placeActions = useContext(PlaceContext);
+    const ref = useRef(null);
+    const abs = absPath(root, tab.path);
+    const canAsk = Boolean(placeActions && placeActions.ask);
+    const menu = useHoldMenu(ref, RepoTabMenu, {
+        path: tab.path, abs, canAsk, canCloseOthers,
+        onAsk: () => canAsk && placeActions.ask(filePlace({ path: abs })),
+        onShowInTree: () => onShowInTree(tab.path),
+        onClose: () => onClose(tab.path),
+        onCloseOthers: () => onCloseOthers(tab.path),
+    }, `tab ${baseName(tab.path)}`);
+    return html`<div ref=${ref} ...${menu} class=${`fvb-openrow${active ? " on" : ""}`}>
+        <button type="button" class="fv-name" onClick=${() => onPick(tab.path)}>
+            <b>${baseName(tab.path)}</b>
+            <span class="fv-dir"><bdi>${dirOfPath(tab.path) || "/"}</bdi></span>
+        </button>
+        <button class="clipoff" type="button" aria-label=${`close ${baseName(tab.path)}`}
+                onClick=${() => onClose(tab.path)}>${Icon.close()}</button>
+    </div>`;
+}
+
 function FilesPane({ repo }) {
-    const { data, plain, changes, tabs, file, wide } = repo;
+    const placeActions = useContext(PlaceContext);
+    const canAsk = Boolean(placeActions && placeActions.ask);
+    const { data, plain, changes, tabs, file, wide, listTabId, setListTabId } = repo;
     const files = data && !plain ? data.files || [] : [];
-    const [listTabId, setListTabId] = useState("files");
     const total = (data && data.total) || 0;
+    const root = (data && data.root) || repo.cwd;
+    const cbase = chatBase(repo.name, repo.id);
+    const fileMenuProps = (p) => {
+        const abs = absPath(root, p);
+        return {
+            path: p, abs, saveHref: saveFileURL(cbase, abs), canAsk,
+            onAsk: () => canAsk && placeActions.ask(filePlace({ path: abs })),
+            onOpen: () => repo.openFile(p),
+        };
+    };
+    const folderMenuProps = (p) => {
+        const abs = absPath(root, p);
+        return {
+            path: p, abs, canAsk,
+            onAsk: () => canAsk && placeActions.ask(filePlace({ path: abs })),
+            onSearchInside: () => repo.searchInFolder(p),
+        };
+    };
     const listTab = (id, label) => html`
         <button class="cdcontrol cdlisttab" type="button" role="tab" data-tab=${id}
                 aria-selected=${listTabId === id ? "true" : "false"} onClick=${() => setListTabId(id)}>${label}</button>
@@ -458,22 +581,16 @@ function FilesPane({ repo }) {
     return html`
         <${FileFinder} cwd=${repo.cwd} plain=${plain} focus=${repo.focus} active=${repo.open && repo.side === "files"} wide=${wide}
                        q=${repo.searchQ} setQ=${repo.setSearchQ}
+                       scope=${repo.searchScope} onClearScope=${() => repo.setSearchScope("")}
                        expanded=${repo.searchExpanded} setExpanded=${repo.setSearchExpanded}
                        onPick=${(p) => repo.openFile(p)}
                        onPickLine=${(p, line) => repo.openFile(p, { line, mode: "file" })} />
         ${showOpen && html`
             <div class="fvb-open">
                 <h4 class="fv-foundh">Open <span>${tabs.length}</span></h4>
-                ${tabs.map((t) => html`
-                    <div class=${`fvb-openrow${t.path === file ? " on" : ""}`} key=${t.path}>
-                        <button type="button" class="fv-name" onClick=${() => repo.openFile(t.path)}>
-                            <b>${baseName(t.path)}</b>
-                            <span class="fv-dir"><bdi>${dirOfPath(t.path) || "/"}</bdi></span>
-                        </button>
-                        <button class="clipoff" type="button" aria-label=${`close ${baseName(t.path)}`}
-                                onClick=${() => repo.closeTab(t.path)}>${Icon.close()}</button>
-                    </div>
-                `)}
+                ${tabs.map((t) => html`<${OpenTabRow} key=${t.path} tab=${t} active=${t.path === file}
+                    canCloseOthers=${tabs.length > 1} root=${root} onPick=${repo.openFile}
+                    onClose=${repo.closeTab} onCloseOthers=${repo.closeOtherTabs} onShowInTree=${repo.showInTree} />`)}
             </div>
         `}
         ${!searching && changes.kind === "loading" && html`<p class="hint fv-hint">Reading the project…</p>`}
@@ -486,13 +603,8 @@ function FilesPane({ repo }) {
         `}
         ${!searching && data && !plain && listTabId === "changed" && html`
             <div class="cdchanged" role="tabpanel">
-                ${files.map((f) => html`
-                    <button class=${`cdchangedfile${repo.file === f.path ? " on" : ""}`} type="button" key=${f.path}
-                            data-path=${f.path} aria-current=${repo.file === f.path ? "true" : undefined} onClick=${() => repo.openFile(f.path)}>
-                        <span class="cdchangedname"><b>${baseName(f.path)}</b><small>${dirOfPath(f.path) || "/"}</small></span>
-                        <${FileMarks} file=${f} />
-                    </button>
-                `)}
+                ${files.map((f) => html`<${ChangedFileRow} key=${f.path} file=${f} active=${repo.file === f.path}
+                    menuProps=${fileMenuProps(f.path)} onPick=${repo.openFile} />`)}
                 ${!files.length && html`<p class="hint fv-hint">Nothing has changed against <b>${data.base || "the base"}</b>.</p>`}
                 ${data.cut && html`<p class="cdcut">Showing <b>${files.length}</b> of <b>${data.total}</b> changed files. Other files remain in All files.</p>`}
             </div>
@@ -501,6 +613,7 @@ function FilesPane({ repo }) {
             <div role="tabpanel" hidden=${searching || (!plain && listTabId !== "files")}>
                 <${TreePane} repo=${repo} dirs=${repo.dirs} loadDir=${repo.loadDir}
                              expanded=${repo.expanded} setExpanded=${repo.setExpanded}
+                             fileMenuProps=${fileMenuProps} folderMenuProps=${folderMenuProps}
                              onPick=${(p) => repo.openFile(p)} />
             </div>
         `}
@@ -524,13 +637,16 @@ function BinPlate({ name, size, mode, saveHref, canAsk, onAsk }) {
 }
 
 function FileBody({
-    cwd, root, session, id, label, path, tab, onTabPatch, onMissing,
+    cwd, root, session, id, label, path, tab, onTabPatch, onMissing, onOpenFile, onFindInProject,
     base, rev, revReady, changesGen, wide, branch, changed, totalChanged,
     noting, jump, notes, onStale, onStaleRev, onConversation,
     onFeed, onOpenFiles, onSay, onNotes, wrap, onWrap,
 }) {
     const toast = useToast();
     const placeActions = useContext(PlaceContext);
+    const links = useContext(LinkContext);
+    const menuOf = useMenu();
+    const openMenu = useOpenMenu();
     const canAsk = Boolean(placeActions && placeActions.ask);
     const name = baseName(path);
     const dir = dirOfPath(path);
@@ -545,6 +661,7 @@ function FileBody({
     const modes = modesFor(kind, branch);
 
     const initialMode = () => {
+        if (jump && jump.anchor && kind === "md") return "preview";
         if (jump) return kind === "md" || kind === "svg" || kind === "html" || kind === "csv" || kind === "code" ? "file" : "start";
         if (tab.mode) {
             if (tab.mode === "diff" && !branch) return defaultMode(kind);
@@ -555,12 +672,15 @@ function FileBody({
     };
 
     const [mode, setMode] = useState(initialMode);
-    const [first, setFirst] = useState(() => (jump ? windowFor(jump.line) : tab.first || 1));
+    const [first, setFirst] = useState(() => (jump && jump.line ? windowFor(jump.line) : tab.first || 1));
     const [tail, setTail] = useState(() => (!jump && (tab.tail || tab.mode === "end")));
     const [split, setSplit] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
     const [goOpen, setGoOpen] = useState(false);
     const [goVal, setGoVal] = useState("");
+    const [focusLines, setFocusLines] = useState(() => (jump && jump.line > 0 ? { start: jump.line, end: jump.endLine || jump.line } : null));
+    const [lineSel, setLineSel] = useState(null);
+    const [domSel, setDomSel] = useState(null);
     const [retryTick, setRetryTick] = useState(0);
     const retries = useRef(0);
     const waiting = useRef(null);
@@ -570,7 +690,7 @@ function FileBody({
     const bodyRef = useRef(null);
     const goRef = useRef(null);
     const scrollRef = useRef(tab.scroll || 0);
-    const pendingScroll = useRef(jump ? { kind: "line", line: jump.line } : null);
+    const pendingScroll = useRef(jump ? (jump.anchor ? { kind: "anchor", anchor: jump.anchor } : (jump.line ? { kind: "line", line: jump.line } : null)) : null);
     const restoredScroll = useRef(false);
     const [staleExhausted, setStaleExhausted] = useState(false);
 
@@ -658,12 +778,61 @@ function FileBody({
 
     useEffect(() => {
         if (!jump || jump.path !== path) return;
-        setFirst(windowFor(jump.line));
-        setTail(false);
-        setMode(kind === "log" ? "start" : "file");
-        pendingScroll.current = { kind: "line", line: jump.line };
-        onTabPatch({ first: windowFor(jump.line), tail: false, mode: kind === "log" ? "start" : "file" });
+        if (jump.anchor && kind === "md") {
+            setMode("preview");
+            pendingScroll.current = { kind: "anchor", anchor: jump.anchor };
+            setFocusLines(null);
+            return;
+        }
+        if (jump.line > 0) {
+            setFirst(windowFor(jump.line));
+            setTail(false);
+            setMode(kind === "log" ? "start" : "file");
+            setFocusLines({ start: jump.line, end: jump.endLine || jump.line });
+            pendingScroll.current = { kind: "line", line: jump.line };
+            onTabPatch({ first: windowFor(jump.line), tail: false, mode: kind === "log" ? "start" : "file" });
+        }
     }, [jump]);
+
+    // Track browser text selection inside the open file body.
+    useEffect(() => {
+        const update = () => {
+            if (!bodyRef.current) return;
+            setDomSel(readFileSelection(bodyRef.current, {
+                path, abs,
+                lines: data && data.lines ? data.lines : null,
+                first: data ? (data.first || 1) : first,
+                mode: activeMode,
+            }));
+        };
+        document.addEventListener("selectionchange", update);
+        window.addEventListener("scroll", update, true);
+        window.addEventListener("resize", update);
+        return () => {
+            document.removeEventListener("selectionchange", update);
+            window.removeEventListener("scroll", update, true);
+            window.removeEventListener("resize", update);
+        };
+    }, [path, abs, data, first, activeMode]);
+
+    // Clear selection when the displayed file, mode or line window changes.
+    useEffect(() => {
+        setLineSel(null);
+        setDomSel(null);
+    }, [first, tail, activeMode, path]);
+
+    // Escape clears an active line/range selection when no menu or dialog is open.
+    useEffect(() => {
+        if (!lineSel) return undefined;
+        const onKey = (e) => {
+            if (e.key !== "Escape") return;
+            if (document.querySelector(".ctxmenu, .fvb-pop, dialog[open]")) return;
+            e.preventDefault();
+            setLineSel(null);
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, [lineSel]);
 
     // Save scroll position on unmount / tab switch.
     useEffect(() => () => {
@@ -692,6 +861,17 @@ function FileBody({
                     const box = el.getBoundingClientRect();
                     const rr = row.getBoundingClientRect();
                     el.scrollTop += rr.top - box.top - el.clientHeight / 3;
+                    scrollRef.current = el.scrollTop;
+                    pendingScroll.current = null;
+                }
+            } else if (req.kind === "anchor") {
+                const slug = safeDecode(req.anchor);
+                const target = el.querySelector(`[id="${CSS.escape(slug)}"]`)
+                    || el.querySelector(`[id="${CSS.escape(slug.toLowerCase())}"]`);
+                if (target) {
+                    const box = el.getBoundingClientRect();
+                    const rr = target.getBoundingClientRect();
+                    el.scrollTop += rr.top - box.top - 12;
                     scrollRef.current = el.scrollTop;
                     pendingScroll.current = null;
                 }
@@ -760,6 +940,9 @@ function FileBody({
 
     const switchMode = (next) => {
         setMoreOpen(false);
+        setFocusLines(null);
+        setLineSel(null);
+        setDomSel(null);
         if (next === "end") {
             pendingScroll.current = { kind: "bottom" };
             setTail(true);
@@ -787,6 +970,229 @@ function FileBody({
         if (!wide) onFeed();
     };
 
+    const clearSel = () => {
+        const s = document.getSelection();
+        if (s) s.removeAllRanges();
+        setDomSel(null);
+        setLineSel(null);
+    };
+
+    const resolveRefText = (line, endLine) => `${abs}:${line}${endLine > line ? `-${endLine}` : ""}`;
+
+    const askFromSel = (sel) => {
+        if (!sel || !canAsk) return;
+        placeActions.ask(filePlace({
+            path: abs,
+            line: sel.deleted ? 0 : sel.line,
+            endLine: sel.deleted ? 0 : sel.endLine,
+            deleted: Boolean(sel.deleted),
+            word: sel.word || "",
+            excerpt: sel.excerpt || [],
+        }));
+        clearSel();
+        if (!wide) onFeed();
+    };
+
+    const noteFromSel = (sel) => {
+        if (!sel || !marks.onPick) return;
+        const line = sel.deleted ? sel.oldLine : sel.line;
+        if (!(line > 0)) return;
+        const endLine = sel.deleted ? 0 : (sel.endLine > line ? sel.endLine : 0);
+        const quote = (sel.excerpt || []).join("\n");
+        marks.onPick(path, line, quote, sel.deleted ? "del" : "ctx", endLine);
+        clearSel();
+    };
+
+    const copyFromSel = (sel) => {
+        if (!sel) return;
+        const text = sel.rawText || (sel.excerpt || []).join("\n");
+        copyText(text, toast, "Copied", name);
+        clearSel();
+    };
+
+    const excerptForRange = (start, end, deleted) => {
+        if (!deleted && data && data.lines && activeMode !== "diff") {
+            const out = [];
+            for (let ln = start; ln <= end; ln += 1) {
+                const idx = ln - (data.first || 1);
+                if (idx >= 0 && idx < data.lines.length) out.push(data.lines[idx]);
+            }
+            if (out.length) return out;
+        }
+        const el = bodyRef.current;
+        if (!el) return [];
+        const rows = [...el.querySelectorAll(".cdln:not(.void)")];
+        const out = [];
+        for (const row of rows) {
+            const ln = Number(row.dataset.line || 0);
+            if (Boolean(row.classList.contains("del")) !== Boolean(deleted)) continue;
+            if (ln >= start && ln <= end) {
+                const src = row.querySelector(".cdsrc");
+                if (src) {
+                    const clone = src.cloneNode(true);
+                    for (const b of clone.querySelectorAll(".cdtrunc")) b.remove();
+                    out.push(clone.textContent.replace(/\s+$/, ""));
+                }
+            }
+        }
+        return out;
+    };
+
+    const buildLineSelObj = (range) => {
+        const excerpt = excerptForRange(range.start, range.end, range.deleted);
+        if (!excerpt.length && range.text != null) excerpt.push(range.text);
+        return {
+            path, abs,
+            line: range.deleted ? 0 : range.start,
+            endLine: range.deleted ? 0 : (range.end > range.start ? range.end : 0),
+            deleted: Boolean(range.deleted),
+            oldLine: range.deleted ? range.start : 0,
+            word: "",
+            excerpt,
+            rawText: excerpt.join("\n"),
+        };
+    };
+
+    const lineMenuProps = (range) => {
+        const selObj = buildLineSelObj(range);
+        const hasNote = Boolean(marks && marks.onPick);
+        return {
+            path: abs, line: range.start, endLine: range.end > range.start ? range.end : 0, deleted: Boolean(range.deleted),
+            canAsk, branch: hasNote,
+            onAsk: () => askFromSel(selObj),
+            onNote: hasNote ? () => noteFromSel(selObj) : null,
+            onCopyRef: () => {
+                copyText(resolveRefText(range.start, range.end), toast, "Copied", name);
+                setLineSel(null);
+            },
+        };
+    };
+
+    const onGutterClick = (targetPath, line, text, kindName, e) => {
+        if (!(line > 0)) return;
+        setFocusLines(null);
+        const deleted = kindName === "del";
+        // A phone has no Escape: the same number pressed again lets its line go.
+        if (!wide && lineSel && lineSel.path === targetPath && lineSel.deleted === deleted
+            && lineSel.start === line && lineSel.end === line) {
+            setLineSel(null);
+            return;
+        }
+        let nextRange;
+        if (lineSel && lineSel.path === targetPath && lineSel.deleted === deleted) {
+            const anchor = lineSel.anchor;
+            nextRange = { path: targetPath, anchor, start: Math.min(anchor, line), end: Math.max(anchor, line), deleted, text };
+        } else {
+            nextRange = { path: targetPath, anchor: line, start: line, end: line, deleted, text };
+        }
+        setLineSel(nextRange);
+        // Desktop places the line menu right of the gutter so numbers remain clickable;
+        // phone already shows Ask/Note/Copy in the bottom bar without a popup menu.
+        if (wide && openMenu && e && e.currentTarget) {
+            const box = e.currentTarget.getBoundingClientRect();
+            openMenu(
+                RepoLineMenu,
+                lineMenuProps(nextRange),
+                `line ${nextRange.start}`,
+                e.currentTarget,
+                null,
+                { at: { left: box.right + 8, right: box.right + 8, top: box.top, bottom: box.bottom } },
+            );
+        }
+    };
+
+    const onCodeContextMenu = (e, targetPath, line, text, kindName) => {
+        if (!menuOf || !bodyRef.current) return;
+        const curSel = readFileSelection(bodyRef.current, {
+            path, abs,
+            lines: data && data.lines ? data.lines : null,
+            first: data ? (data.first || 1) : first,
+            mode: activeMode,
+        });
+        if (curSel) {
+            menuOf(RepoSelectMenu, {
+                sel: curSel, canAsk, branch,
+                onAsk: () => askFromSel(curSel),
+                onFindInProject: onFindInProject ? () => { const q = curSel.rawText.trim(); clearSel(); onFindInProject(q); } : null,
+                onCopy: () => copyFromSel(curSel),
+                onNote: branch ? () => noteFromSel(curSel) : null,
+                onCopyRef: () => {
+                    copyText(resolveRefText(curSel.line, curSel.endLine), toast, "Copied", name);
+                    clearSel();
+                },
+            }, "selection", { allowSelection: true })(e, e.currentTarget);
+            return;
+        }
+        if (!(line > 0)) return;
+        const deleted = kindName === "del";
+        const inside = lineSel && lineSel.path === targetPath && lineSel.deleted === deleted && line >= lineSel.start && line <= lineSel.end;
+        const range = inside ? lineSel : { path: targetPath, anchor: line, start: line, end: line, deleted, text };
+        setLineSel(range);
+        menuOf(RepoLineMenu, lineMenuProps(range), `line ${range.start}`, { allowSelection: true })(e, e.currentTarget);
+    };
+
+    const resolveDocPath = (href) => {
+        const raw = String(href || "").trim();
+        if (!raw || /^(?:https?:|mailto:|data:|javascript:|#)/i.test(raw)) return null;
+        const hashAt = raw.indexOf("#");
+        const rawPathPart = hashAt >= 0 ? raw.slice(0, hashAt) : raw;
+        const rawHashPart = hashAt >= 0 ? raw.slice(hashAt + 1) : "";
+        if (/%2f/i.test(rawPathPart)) return null;
+        const pathPart = safeDecode(rawPathPart);
+        const baseDir = dirOfPath(path);
+        const combined = pathPart.startsWith("/") ? pathPart : (baseDir ? `${baseDir}/${pathPart}` : pathPart);
+        const resolved = resolveProjectPath(combined, root);
+        if (!resolved.inside) return null;
+        let line = resolved.line;
+        let endLine = resolved.endLine;
+        let anchor = "";
+        if (rawHashPart) {
+            const lm = /^L(\d+)(?:-L?(\d+))?$/i.exec(rawHashPart);
+            if (lm) {
+                line = Number(lm[1]);
+                endLine = lm[2] ? Number(lm[2]) : 0;
+            } else {
+                anchor = safeDecode(rawHashPart);
+            }
+        }
+        return { path: resolved.rel, line, endLine, anchor };
+    };
+
+    const resolveDocImage = (src) => {
+        const resolved = resolveDocPath(src);
+        if (!resolved || !resolved.path) return "";
+        return openFileURL(cbase, absPath(root, resolved.path));
+    };
+
+    const onDocClick = (e) => {
+        const anchorEl = e.target.closest && e.target.closest("a.mdanchor");
+        if (anchorEl) {
+            e.preventDefault();
+            const slug = safeDecode(anchorEl.dataset.anchor || headingSlug(anchorEl.textContent));
+            const target = bodyRef.current && (
+                bodyRef.current.querySelector(`[id="${CSS.escape(slug)}"]`)
+                || bodyRef.current.querySelector(`[id="${CSS.escape(slug.toLowerCase())}"]`)
+            );
+            if (target && bodyRef.current) {
+                const box = bodyRef.current.getBoundingClientRect();
+                const rr = target.getBoundingClientRect();
+                bodyRef.current.scrollTop += rr.top - box.top - 12;
+            }
+            return;
+        }
+        const relEl = e.target.closest && e.target.closest("button.mdrelpath");
+        if (relEl && onOpenFile) {
+            e.preventDefault();
+            const resolved = resolveProjectPath(relEl.dataset.path, root);
+            const anchor = relEl.dataset.anchor || "";
+            if (resolved.inside) {
+                onOpenFile(resolved.rel, resolved.line > 0
+                    ? { line: resolved.line, endLine: resolved.endLine, mode: "file" }
+                    : anchor ? { anchor, mode: "preview" } : null);
+            }
+        }
+    };
+
     const submitGo = (e) => {
         e.preventDefault();
         const num = parseInt(goVal || (goRef.current && goRef.current.value) || "", 10);
@@ -794,6 +1200,9 @@ function FileBody({
         const winStart = windowFor(num);
         setGoOpen(false);
         setGoVal("");
+        setLineSel(null);
+        setDomSel(null);
+        setFocusLines({ start: num, end: num });
         pendingScroll.current = { kind: "line", line: num };
         setTail(false);
         setFirst(winStart);
@@ -807,12 +1216,16 @@ function FileBody({
 
     const copyContents = async () => {
         setMoreOpen(false);
+        if (data && data.cutLines && data.cutLines.length) {
+            toast("A line was truncated at 64 KB — use Download", name, true);
+            return;
+        }
         const curSize = (data && data.size) || knownSize;
         if (curSize > BIG_LOG) {
             toast("File is over 2 MB — use Download", name, true);
             return;
         }
-        if (data && data.lines && data.first === 1 && !data.more && !(data.cutLines && data.cutLines.length)) {
+        if (data && data.lines && data.first === 1 && !data.more) {
             copyText(data.lines.join("\n"), toast, "Copied", name);
             return;
         }
@@ -827,7 +1240,11 @@ function FileBody({
                     toast("File changed while copying — try again", name, true);
                     return;
                 }
-                if (chunk.binary || chunk.tooBig || (chunk.size && chunk.size > BIG_LOG) || (chunk.cutLines && chunk.cutLines.length)) {
+                if (chunk.cutLines && chunk.cutLines.length) {
+                    toast("A line was truncated at 64 KB — use Download", name, true);
+                    return;
+                }
+                if (chunk.binary || chunk.tooBig || (chunk.size && chunk.size > BIG_LOG)) {
                     toast("File is over 2 MB — use Download", name, true);
                     return;
                 }
@@ -914,6 +1331,8 @@ function FileBody({
         if (!data || !data.lines) return;
         const target = data.first + data.lines.length;
         pendingScroll.current = { kind: "top" };
+        setLineSel(null);
+        setDomSel(null);
         setTail(false);
         setFirst(target);
         if (kind === "log") setMode("start");
@@ -923,6 +1342,8 @@ function FileBody({
         if (!data) return;
         const target = Math.max(1, data.first - WINDOW);
         pendingScroll.current = { kind: "top" };
+        setLineSel(null);
+        setDomSel(null);
         setTail(false);
         setFirst(target);
         if (kind === "log") setMode("start");
@@ -991,7 +1412,18 @@ function FileBody({
             </form>
         `}
 
-        <div class="fv-body" ref=${bodyRef} onScroll=${(e) => { scrollRef.current = e.currentTarget.scrollTop; }}>
+        <div class="fv-body" ref=${bodyRef}
+             onScroll=${(e) => { scrollRef.current = e.currentTarget.scrollTop; }}
+             onClick=${(e) => {
+                 // On a phone a tap beside the numbers lets the picked lines go and
+                 // gives the footer with the files and the composer back.
+                 if (!wide && lineSel && e.target.closest && !e.target.closest(".cdgut, .cdnote")) setLineSel(null);
+                 if (!focusLines) return;
+                 const row = e.target.closest && e.target.closest(".cdln");
+                 if (!row) return;
+                 const ln = Number(row.dataset.line || 0);
+                 if (ln > 0 && (ln < focusLines.start || ln > focusLines.end)) setFocusLines(null);
+             }}>
             ${isHtmlPreview && html`
                 <div class="fv-pad fv-fill">
                     <${Page} bare name=${name} open=${openHref} />
@@ -1025,8 +1457,12 @@ function FileBody({
                     <${BinPlate} name=${name} size=${data.size} mode=${data.mode} saveHref=${saveHref} canAsk=${canAsk} onAsk=${askFile} />
                 `}
                 ${data && !fileStale && data.lines && kind === "md" && html`
-                    <div class="fv-pad">
-                        <div class="mmbody doc">${render(data.lines.join("\n") || "the file is empty")}</div>
+                    <div class="fv-pad" onClick=${onDocClick}>
+                        <div class="mmbody doc">${render(data.lines.join("\n") || "the file is empty", {
+                            lines: true, doc: true, links,
+                            resolveImage: resolveDocImage,
+                            resolveFile: resolveDocPath,
+                        })}</div>
                         ${data.more && html`<p class="fv-cap">Showing the first ${data.lines.length} of ${data.total} lines — open Source for the rest.</p>`}
                     </div>
                 `}
@@ -1048,9 +1484,9 @@ function FileBody({
                     ${prevBtn}
                     <div class=${data.total >= 10000 ? "fv-log" : undefined}>
                         <${FileLines} path=${path} first=${data.first} lines=${data.lines} spans=${data.spans}
-                                      cutLines=${data.cutLines}
+                                      cutLines=${data.cutLines} highlight=${focusLines} lineRange=${lineSel}
                                       notes=${marks.notes} picked=${marks.picked}
-                                      onPick=${marks.onPick} composer=${marks.composer}
+                                      onPick=${onGutterClick} onMenu=${onCodeContextMenu} composer=${marks.composer}
                                       head=${textLinesHead} headAction=${goBtn} />
                     </div>
                     ${nextBtn}
@@ -1083,26 +1519,35 @@ function FileBody({
                     f.hunks.map((h, i) => (wide && split
                         ? html`
                             <${SplitHunk} key=${`${f.path}-${i}`} hunk=${h} path=${f.path}
-                                          notes=${marks.notes} picked=${marks.picked}
-                                          onPick=${marks.onPick} composer=${marks.composer} />
+                                          notes=${marks.notes} picked=${marks.picked} lineRange=${lineSel}
+                                          onPick=${onGutterClick} onMenu=${onCodeContextMenu} composer=${marks.composer} />
                         `
                         : html`
                             <${Hunk} key=${`${f.path}-${i}`} hunk=${h} path=${f.path}
-                                     notes=${marks.notes} picked=${marks.picked}
-                                     onPick=${marks.onPick} composer=${marks.composer} />
+                                     notes=${marks.notes} picked=${marks.picked} lineRange=${lineSel}
+                                     onPick=${onGutterClick} onMenu=${onCodeContextMenu} composer=${marks.composer} />
                         `)))}
             `}
         </div>
 
-        ${!wide && html`
-            <div class="fvb-foot">
+        ${(() => {
+            const activeSel = domSel || (lineSel ? buildLineSelObj(lineSel) : null);
+            if (wide) {
+                return activeSel && domSel ? html`<${SelectionBar} sel=${domSel} wide branch=${branch} canAsk=${canAsk}
+                    onAsk=${() => askFromSel(domSel)} onNote=${branch ? () => noteFromSel(domSel) : null} onCopy=${() => copyFromSel(domSel)} />` : null;
+            }
+            if (activeSel) {
+                return html`<${SelectionBar} sel=${activeSel} wide=${false} branch=${branch} canAsk=${canAsk}
+                    onAsk=${() => askFromSel(activeSel)} onNote=${branch ? () => noteFromSel(activeSel) : null} onCopy=${() => copyFromSel(activeSel)} />`;
+            }
+            return html`<div class="fvb-foot">
                 <button class="iconbtn fvb-files" type="button" aria-label="open files" onClick=${onOpenFiles}>
                     ${Icon.files()}${totalChanged > 0 && html`<span class="cdfilescount">${totalChanged}</span>`}
                 </button>
                 <button class="fvb-say" type="button" onClick=${onSay}>
                     <span>Write to ${label}</span>
                 </button>
-            </div>
-        `}
+            </div>`;
+        })()}
     `;
 }

@@ -95,14 +95,15 @@ type TaskSummary struct {
 }
 
 type TaskSummaryItem struct {
-	ID        int64                 `json:"id"`
-	Position  int                   `json:"position"`
-	ProjectID int                   `json:"projectId"`
-	Project   string                `json:"project"`
-	Status    string                `json:"status"`
-	Text      string                `json:"text"`
-	VoicedAt  *time.Time            `json:"voicedAt"`
-	Tasks     []TaskSummaryItemTask `json:"tasks"`
+	ID          int64                 `json:"id"`
+	Position    int                   `json:"position"`
+	ProjectID   int                   `json:"projectId"`
+	Project     string                `json:"project"`
+	ProjectPath string                `json:"projectPath,omitempty"`
+	Status      string                `json:"status"`
+	Text        string                `json:"text"`
+	VoicedAt    *time.Time            `json:"voicedAt"`
+	Tasks       []TaskSummaryItemTask `json:"tasks"`
 }
 
 type TaskSummaryItemTask struct {
@@ -933,10 +934,11 @@ func (s *Store) loadTaskSummaryItems(ctx context.Context, summaryID int64) ([]Ta
 	if err != nil {
 		return nil, err
 	}
-	rows, err := pool.Query(ctx, `SELECT id, position, COALESCE(project_id, 0), project_name, status, text, voiced_at
-		FROM task_summary_items
-		WHERE summary_id = $1
-		ORDER BY position, id`, summaryID)
+	rows, err := pool.Query(ctx, `SELECT i.id, i.position, COALESCE(i.project_id, 0), i.project_name, COALESCE(p.path, ''), i.status, i.text, i.voiced_at
+		FROM task_summary_items i
+		LEFT JOIN profile_projects p ON p.id = i.project_id
+		WHERE i.summary_id = $1
+		ORDER BY i.position, i.id`, summaryID)
 	if err != nil {
 		return nil, err
 	}
@@ -945,7 +947,7 @@ func (s *Store) loadTaskSummaryItems(ctx context.Context, summaryID int64) ([]Ta
 	byID := map[int64]int{}
 	for rows.Next() {
 		var it TaskSummaryItem
-		if err := rows.Scan(&it.ID, &it.Position, &it.ProjectID, &it.Project, &it.Status, &it.Text, &it.VoicedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.Position, &it.ProjectID, &it.Project, &it.ProjectPath, &it.Status, &it.Text, &it.VoicedAt); err != nil {
 			return nil, err
 		}
 		if it.VoicedAt != nil {

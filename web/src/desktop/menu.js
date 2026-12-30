@@ -29,11 +29,12 @@ const NATIVE = "input, textarea, select, [contenteditable], .termwrap, .xterm";
 const KEYBOARD = -1;
 
 // native says whether a right click on the object el stays the browser's.
-function native(event, el) {
+function native(event, el, opts = null) {
     if (event.shiftKey) return true;
     if (!window.matchMedia(WIDE).matches) return true;
     const target = event.target instanceof Element ? event.target : null;
     if (target && target.closest(NATIVE)) return true;
+    if (opts && opts.allowSelection) return false;
     const sel = document.getSelection();
     return Boolean(sel && !sel.isCollapsed && sel.rangeCount > 0 && sel.getRangeAt(0).intersectsNode(el));
 }
@@ -215,7 +216,7 @@ export function MenuHost({ children }) {
     // handler names: a feed finds the path under the click among the words
     // of a message it draws.
     const open = useCallback((event, Body, props, label, el = event.currentTarget, opts = null, cutout = el) => {
-        if (event.defaultPrevented || native(event, el)) return;
+        if (event.defaultPrevented || native(event, el, opts)) return;
         event.preventDefault();
         if (disarm.current) disarm.current();
         from.current = el;
@@ -226,6 +227,23 @@ export function MenuHost({ children }) {
         const box = el.getBoundingClientRect();
         const modal = Boolean(opts && opts.modal);
         setMenu({ Body, props, label, modal, target, at: anchorOf(event, el), was: { left: box.left, top: box.top }, key: seq.current });
+    }, []);
+
+    const openAt = useCallback((Body, props, label, el, event, opts = null) => {
+        if (!el) return;
+        if (disarm.current) disarm.current();
+        from.current = el;
+        openRef.current = true;
+        seq.current += 1;
+        setSpot(null);
+        const box = el.getBoundingClientRect();
+        const modal = Boolean(opts && opts.modal);
+        const at = opts && opts.at
+            ? opts.at
+            : event && (event.clientX || event.clientY)
+            ? anchorOf(event, el)
+            : { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
+        setMenu({ Body, props, label, modal, target: el, at, was: { left: box.left, top: box.top }, key: seq.current });
     }, []);
 
     const menuOf = useCallback((Body, props, label, opts = null) => (Body
@@ -259,7 +277,7 @@ export function MenuHost({ children }) {
         setLayer({ draw, spot: { x: box.right, y: box.top + box.height / 2 } });
     }, []);
     const closeLayer = useCallback(() => { setLayer(null); back(); }, [back]);
-    const host = useMemo(() => ({ menuOf, holdOf, done: close, sheet: showSheet, layer: showLayer }), [menuOf, holdOf, close, showSheet, showLayer]);
+    const host = useMemo(() => ({ menuOf, holdOf, openAt, done: close, sheet: showSheet, layer: showLayer }), [menuOf, holdOf, openAt, close, showSheet, showLayer]);
 
     // The menu is measured and placed before it is first painted, and again
     // when what it holds changes size — an item that waited on the host goes

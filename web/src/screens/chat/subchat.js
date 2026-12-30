@@ -1,6 +1,6 @@
 // The feed of a subagent, a teammate or a background agent — as a conversation.
 
-import { useCallback, useMemo, useState } from "preact/hooks";
+import { useCallback, useContext, useMemo, useState } from "preact/hooks";
 
 import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
@@ -18,6 +18,8 @@ import { Marquee } from "./head.js";
 import { contextSay } from "./work.js";
 import { useToast } from "../../ui/toasts.js";
 import * as codecopy from "./copy.js";
+import { parsePathRef } from "../../md.js";
+import { LinkContext } from "../../links.js";
 import { agentKey, agentName, isAgy, isCodex } from "../../agent.js";
 
 const KIND_NAMES = {
@@ -55,8 +57,13 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
     const [look, setLook] = useState(null);
     const wide = useWide();
 
+    const parentLinks = useContext(LinkContext);
     useBackClose(true, onBack);
-    const openPath = (path) => setLook({ kind: "file", path });
+    const openPath = useCallback((raw) => setLook({ kind: "file", path: parsePathRef(raw).path }), []);
+    const subLinks = useMemo(
+        () => (parentLinks ? { ...parentLinks, openPath } : { openPath }),
+        [parentLinks, openPath],
+    );
     const pieceMenu = usePieceMenu(openPath);
     // What the rows are handed keeps one identity across renders: a handler
     // made anew would draw every row again (see FeedRow).
@@ -75,6 +82,7 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
     const kind = KIND_NAMES[agent.kind] || "agent";
 
     return html`
+        <${LinkContext.Provider} value=${subLinks}>
         <${BackHead} onBack=${onBack} label="to the conversation">
             <div class="chathead">
                 <h2>
@@ -147,5 +155,6 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
         <//>
         ${look && look.kind === "file" && html`<${Look} session=${session} id=${id} look=${look}
             onClose=${() => setLook(null)} onFile=${openFile} />`}
+        <//>
     `;
 }

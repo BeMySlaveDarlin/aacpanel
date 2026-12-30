@@ -74,8 +74,8 @@ import { useWide } from "../../ui/wide.js";
 import { useAsOf } from "../../ui/asof.js";
 import { agentKey, agentName, isAgy, isCodex, shownName, spoke } from "../../agent.js";
 import { isRemote, nodeIdOf, prefixKey, stripKey, adaptArchive } from "../../nodes.js";
-import { PathRoot } from "../../md.js";
-import { LinkContext, useSessionLinks } from "../../links.js";
+import { PathRoot, parsePathRef } from "../../md.js";
+import { LinkContext, resolveProjectPath, useSessionLinks } from "../../links.js";
 import { PlaceContext } from "./place.js";
 import { useHeld } from "./hold.js";
 import { formatShareForComposer } from "../../share/store.js";
@@ -303,6 +303,24 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         setCardOpen(false);
         setTaskSheet(task);
     }, []);
+    const repo = useRepo({ cwd: here, name, id, onFile: () => pickView("feed") });
+    const repoRoot = (repo.data && repo.data.root) || "";
+    const repoAvailable = Boolean(here && !remote && repoRoot);
+    const openPath = useCallback((raw) => {
+        const resolved = resolveProjectPath(raw, here, repoRoot || here);
+        if (!resolved.path) return;
+        if (repoAvailable && resolved.inside) {
+            setCalls(null);
+            setLook(null);
+            setTaskSheet(null);
+            setCardOpen(false);
+            repo.openFile(resolved.rel, resolved.line > 0
+                ? { line: resolved.line, endLine: resolved.endLine, mode: "file" }
+                : null);
+            return;
+        }
+        setLook({ kind: "file", path: resolved.path });
+    }, [here, repoRoot, repoAvailable, repo.openFile]);
     const links = useSessionLinks({
         snapshot,
         selfName: name,
@@ -312,8 +330,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         projectId,
         onOpenChat: onOpenChat ? openLinkedChat : null,
         onOpenTask: openLinkedTask,
+        onOpenPath: openPath,
     });
-    const repo = useRepo({ cwd: here, name, id, onFile: () => pickView("feed") });
     // Without a directory there is nothing to match on, and showing everything
     // would put the documents of other projects into this conversation.
     const mine = useCallback((cards) => (here
@@ -471,7 +489,6 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         const queue = queueOf(row);
         return queue && html`<${TakeBack} row=${row} ...${queue} />`;
     };
-    const openPath = (path) => setLook({ kind: "file", path });
     const pieceMenu = usePieceMenu(openPath);
 
     // A row just sent grows the feed the way a new item does, and a feed at
@@ -545,13 +562,24 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         } : null,
         open: (place) => {
             if (place.kind === "file") {
-                setLook({ kind: "file", path: place.path, name: place.path.split("/").pop() });
+                const resolved = resolveProjectPath(place.path, here, repoRoot || here);
+                if (repoAvailable && resolved.inside) {
+                    setCalls(null);
+                    setLook(null);
+                    setTaskSheet(null);
+                    repo.openFile(resolved.rel, place.line > 0
+                        ? { line: place.line, endLine: place.endLine, mode: "file" }
+                        : null);
+                    return;
+                }
+                const parsed = parsePathRef(place.path);
+                setLook({ kind: "file", path: parsed.path, name: parsed.path.split("/").pop() });
                 return;
             }
             const call = { ...place, name: place.tool };
             setCalls({ list: [call], first: call });
         },
-    }), [writable, exec]);
+    }), [writable, exec, here, repoRoot, repoAvailable, repo.openFile]);
     const runs = writable && canRunShell(exec, live.transport === "stream" || isCodex(live), composer.shell || isCodex(live));
     const takes = Boolean(live && parts.takesBack);
     const lent = useMemo(() => (writable
@@ -1335,7 +1363,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         <//>
 
         ${look && look.kind === "file" && html`<${Look} session=${name} id=${id} look=${look}
-            onClose=${() => setLook(null)} onFile=${onFile} />`}
+            onClose=${() => setLook(null)} onFile=${onFile} onQuote=${writable ? takeQuote : null} />`}
 
         ${taskSheet && html`<${TaskSheet} task=${taskSheet} onClose=${() => setTaskSheet(null)} />`}
 

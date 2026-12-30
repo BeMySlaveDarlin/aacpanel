@@ -20,6 +20,8 @@ func TestANoteWithoutItsPlaceIsRefused(t *testing.T) {
 		"no name of its own": {Path: good.Path, Line: good.Line, Quote: good.Quote, Text: good.Text},
 		"no file":            {ID: "n1", Line: good.Line, Quote: good.Quote, Text: good.Text},
 		"no line":            {ID: "n1", Path: good.Path, Quote: good.Quote, Text: good.Text},
+		"range ends early":   {ID: "n1", Path: good.Path, Line: 74, EndLine: 70, Quote: good.Quote, Text: good.Text},
+		"negative range end": {ID: "n1", Path: good.Path, Line: 74, EndLine: -2, Quote: good.Quote, Text: good.Text},
 		"nothing written":    {ID: "n1", Path: good.Path, Line: good.Line, Quote: good.Quote},
 	}
 	for name, note := range cases {
@@ -30,8 +32,17 @@ func TestANoteWithoutItsPlaceIsRefused(t *testing.T) {
 		})
 	}
 
-	if _, err := cleanNotes([]store.ReviewNote{good}); err != nil {
-		t.Errorf("a whole note was refused: %v", err)
+	ranged := good
+	ranged.EndLine = 80
+	same := good
+	same.ID = "n2"
+	same.EndLine = 74
+	cleaned, err := cleanNotes([]store.ReviewNote{ranged, same})
+	if err != nil {
+		t.Fatalf("a whole note was refused: %v", err)
+	}
+	if cleaned[0].EndLine != 80 || cleaned[1].EndLine != 0 {
+		t.Errorf("range end normalized as %d and %d, want 80 and 0", cleaned[0].EndLine, cleaned[1].EndLine)
 	}
 }
 

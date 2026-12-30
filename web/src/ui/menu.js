@@ -54,6 +54,11 @@ export function useMenuDone() {
     return host ? host.done : null;
 }
 
+export function useOpenMenu() {
+    const host = useContext(MenuContext);
+    return host ? host.openAt : null;
+}
+
 // MenuItem is one thing the menu does. One that cannot be done now stays in
 // its place, dimmed, and says why on its tip, as the buttons of the panel
 // do: aria-disabled rather than disabled, since a disabled button takes

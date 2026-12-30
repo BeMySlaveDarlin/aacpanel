@@ -114,6 +114,8 @@
 .cdln.del { background: var(--crit-bg); border-left-color: var(--crit); }
 .cdln.del .cdgut { color: var(--crit); }
 .cdln.picked { background: var(--accent-bg); }
+.cdln.jumped { background: color-mix(in srgb, var(--accent) 18%, transparent); border-left-color: var(--accent); }
+.cdln.inrange { background: color-mix(in srgb, var(--accent) 14%, transparent); border-left-color: var(--accent); }
 .cdln.noted .cdgut::after { content: "\25cf"; color: var(--accent); font-size: .6em; }
 
 .cdcut {
@@ -692,3 +694,105 @@
     .sheet .cdfind { padding: 2px var(--phone-gutter) 6px; margin-right: 2.6rem; }
     .sheet .cdsidebody { overflow: visible; }
 }
+
+/* Selection action bar: floating over code at a desk, docked at foot on phone. */
+.fv-selbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 45;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: var(--hair) solid var(--edge);
+    border-radius: var(--r-card);
+    background: var(--sheet-bg);
+    backdrop-filter: var(--blur);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+    opacity: 0;
+    pointer-events: none;
+}
+.fv-selbar.on { opacity: 1; pointer-events: auto; }
+.fv-selbar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--r-small);
+    background: none;
+    color: var(--ink);
+    font: 500 var(--t-xs) var(--sans);
+    white-space: nowrap;
+    cursor: pointer;
+}
+.fv-selbar button svg { width: var(--i-xs); height: var(--i-xs); flex: none; }
+.fv-selbar button:hover { background: var(--surface-2); }
+.fv-selbar .fv-selask { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.fv-selbar .fv-selask:hover { filter: brightness(1.06); background: var(--accent); }
+.fv-selbar .fv-selask:disabled { opacity: .45; cursor: default; }
+.fv-selbar.phone {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    flex: none;
+    gap: 6px;
+    padding: 7px var(--phone-gutter) 12px;
+    border: 0;
+    border-top: var(--hair) solid var(--line);
+    border-radius: 0;
+    background: var(--bg);
+    box-shadow: none;
+}
+.fv-selbar.phone button { height: 44px; padding-inline: 12px; font-size: var(--t-sm); background: var(--glass); border: var(--hair) solid var(--edge); border-radius: var(--r-card); }
+.fv-selbar.phone .fv-selask { flex: 1 1 auto; border-color: transparent; background: var(--accent); color: var(--on-accent); }
+
+/* Folder scope chip inside search. */
+.fv-scope {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+    padding: 2px 4px 2px 8px;
+    border-radius: var(--r-pill);
+    background: var(--surface-2);
+    color: var(--ink-dim);
+    font: var(--t-xs) var(--mono);
+    max-width: 100%;
+}
+.fv-scope span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.fv-scope .clipoff { flex: none; }
+
+/* Rendered markdown extras: checkboxes, local images, anchors and sibling links. */
+.mdtask { display: flex; align-items: flex-start; gap: .5rem; list-style: none; margin-left: -1.1rem; }
+.mdcheck {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1em;
+    height: 1em;
+    margin-top: .28em;
+    border: 1.5px solid var(--edge);
+    border-radius: 3px;
+    color: var(--on-accent);
+}
+.mdcheck.on { background: var(--accent); border-color: var(--accent); }
+.mdcheck svg { width: var(--i-xs); height: var(--i-xs); }
+.mdtasktext { flex: 1 1 auto; min-width: 0; }
+.mdimg { max-width: 100%; height: auto; border-radius: var(--r-card); border: var(--hair) solid var(--line); }
+.mdimg-off { display: inline-block; padding: 1px 6px; border-radius: var(--r-small); background: var(--surface-2); color: var(--ink-faint); font-size: var(--t-xs); }
+a.mdimg-off { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.mdanchor { color: var(--accent); text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+.mdrelpath {
+    padding: 0;
+    border: 0;
+    border-bottom: 1px dotted var(--accent);
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    cursor: pointer;
+}
+.docfile { flex: 1 1 auto; min-height: 0; overflow-y: auto; }

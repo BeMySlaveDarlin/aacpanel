@@ -92,6 +92,10 @@ window.done = (async () => {
     if (wide) {
         sel(".cdfilesbutton").click();
     } else {
+        // On a phone, clicking a line number replaces the footer with the selection bar;
+        // a tap on the code dismisses it and gives the Files footer button back.
+        sel(".cdln .cdsrc").click();
+        await until(".fvb-files", "phone files button after clearing line selection");
         sel(".fvb-files").click();
     }
     await until(panelOpen, "reopened plain panel");

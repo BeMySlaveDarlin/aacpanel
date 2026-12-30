@@ -15,24 +15,29 @@ import { clipName, FILES_MAX, intake, mb, pickedAttachments, PickFile } from "./
 import { withQuote } from "./quote.js";
 import { canRunShell, sendShell, shellOf } from "./shell.js";
 import { watchKeyboard } from "../../ui/keyboard.js";
-import { PlaceCard, placeText, readPlace } from "./place.js";
+import { mergePlaces, PlaceCard, placeKey, PLACES_MAX, placesText, readPlaces } from "./place.js";
 import { completionAt, useCompletions } from "./autocomplete.js";
 
 const MAX_COMPOSER = 112;
 
 const DRAFTS_KEY = "aacpanel.drafts";
+const DRAFT_PLACES_KEY = "aacpanel.draft.places";
 
 const DRAFT_TTL = 7 * 24 * 60 * 60 * 1000;
 
 const DRAFT_MAX = 20;
 
-function drafts() {
+function readJSONMap(storageKey) {
     try {
-        const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) || "{}");
+        const all = JSON.parse(localStorage.getItem(storageKey) || "{}");
         return all && typeof all === "object" ? all : {};
     } catch {
         return {};
     }
+}
+
+function drafts() {
+    return readJSONMap(DRAFTS_KEY);
 }
 
 function keep(all) {
@@ -41,6 +46,53 @@ function keep(all) {
         .filter(([, one]) => one && typeof one.text === "string" && (one.at || 0) > edge)
         .sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
     return Object.fromEntries(live.slice(0, DRAFT_MAX));
+}
+
+function keepPlaces(all) {
+    const edge = Date.now() - DRAFT_TTL;
+    const live = Object.entries(all)
+        .filter(([, one]) => one && Array.isArray(one.places) && one.places.length > 0 && (one.at || 0) > edge)
+        .sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+    return Object.fromEntries(live.slice(0, DRAFT_MAX));
+}
+
+function savedPlaces(key) {
+    const one = key ? readJSONMap(DRAFT_PLACES_KEY)[key] : null;
+    if (!one || !Array.isArray(one.places)) return [];
+    return one.places.filter((p) => p && (p.kind === "file" || p.kind === "call")).slice(0, PLACES_MAX);
+}
+
+function writeSavedPlaces(key, list) {
+    if (!key) return;
+    const all = keepPlaces(readJSONMap(DRAFT_PLACES_KEY));
+    if (list && list.length > 0) all[key] = { places: list.slice(0, PLACES_MAX), at: Date.now() };
+    else delete all[key];
+    try {
+        localStorage.setItem(DRAFT_PLACES_KEY, JSON.stringify(all));
+    } catch {
+    }
+}
+
+// State keeps its conversation key so switching sessions never draws or saves
+// the previous conversation's cards under the new key.
+function useDraftPlaces(key) {
+    const [state, setState] = useState(() => ({ key, list: savedPlaces(key) }));
+    const keyRef = useRef(key);
+    keyRef.current = key;
+    useEffect(() => {
+        setState((was) => (was.key === key ? was : { key, list: savedPlaces(key) }));
+    }, [key]);
+    const list = state.key === key ? state.list : [];
+    const setPlaces = useCallback((next) => {
+        setState((was) => {
+            const base = was.key === key ? was.list : savedPlaces(key);
+            const raw = typeof next === "function" ? next(base) : next;
+            const resolved = Array.isArray(raw) ? raw.slice(0, PLACES_MAX) : [];
+            if (keyRef.current === key) writeSavedPlaces(key, resolved);
+            return { key, list: resolved };
+        });
+    }, [key]);
+    return [list, setPlaces];
 }
 
 const DRAFT_FILES = new Map();
@@ -324,29 +376,37 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
         area.current.setSelectionRange(caret.current, caret.current);
         caret.current = null;
     }, [text]);
-    const [place, setPlace] = useState(null);
-    const placeRef = useRef(place);
-    const placeKey = `${name}|${id || ""}`;
-    const placeKeyRef = useRef(placeKey);
-    if (placeKeyRef.current !== placeKey) {
-        placeKeyRef.current = placeKey;
-        placeRef.current = null;
-    } else {
-        placeRef.current = place;
-    }
-    useEffect(() => { setPlace(null); }, [name, id]);
+    const placeKeyId = id || name;
+    const [places, setPlaces] = useDraftPlaces(placeKeyId);
+    const placesRef = useRef({ key: placeKeyId, list: places });
+    placesRef.current = { key: placeKeyId, list: places };
     const [sending, setSending] = useState(false);
+    const addPlace = useCallback((incoming) => {
+        if (!incoming) return false;
+        const k = placeKey(incoming);
+        const cur = placesRef.current.key === placeKeyId ? placesRef.current.list : savedPlaces(placeKeyId);
+        if (cur.some((p) => placeKey(p) === k)) return true;
+        if (cur.length >= PLACES_MAX) {
+            toast(`At most ${PLACES_MAX} references per message`, "", true);
+            return false;
+        }
+        const next = [...cur, incoming];
+        placesRef.current = { key: placeKeyId, list: next };
+        setPlaces(next);
+        return true;
+    }, [placeKeyId, setPlaces, toast]);
     useEffect(() => {
-        if (!insert || (!insert.text && !insert.place)) return;
+        if (!insert || (!insert.text && !insert.place && !(insert.places && insert.places.length))) return;
         // A message taken back comes as it was written, ahead of whatever the
         // composer already holds; a command goes in front of it, so what is
         // typed becomes what the command is about; a quote comes as a quote;
-        // a shared payload appends without overwriting an existing draft or place.
+        // a shared payload appends without overwriting an existing draft or cards.
         if (insert.append) {
             let appended = insert.text || "";
             if (insert.place) {
-                if (!placeRef.current) setPlace(insert.place);
-                else appended = appended ? `${insert.place.path}\n\n${appended}` : insert.place.path;
+                if (!addPlace(insert.place)) {
+                    appended = appended ? `${insert.place.path}\n\n${appended}` : insert.place.path;
+                }
             }
             if (appended) {
                 setText((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${appended}` : appended));
@@ -361,20 +421,30 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
             }
             return;
         }
-        if (insert.place) setPlace(insert.place);
-        else if (insert.message) {
-            const quoted = readPlace(insert.text);
-            setPlace(quoted ? quoted.place : null);
+        if (insert.place) {
+            addPlace(insert.place);
+        } else if (insert.places && insert.places.length) {
+            for (const p of insert.places) addPlace(p);
+        } else if (insert.message) {
+            const quoted = readPlaces(insert.text);
+            if (quoted && quoted.places.length) {
+                const cur = placesRef.current.key === placeKeyId ? placesRef.current.list : savedPlaces(placeKeyId);
+                const merged = mergePlaces(quoted.places, cur);
+                placesRef.current = { key: placeKeyId, list: merged };
+                setPlaces(merged);
+            }
             const words = quoted ? quoted.text : insert.text;
-            setText(text.trim() && words ? `${words}\n\n${text}` : words || text);
+            setText((cur) => (cur.trim() && words ? `${words}\n\n${cur}` : words || cur));
         } else if (insert.command) setText(`${insert.text}${text.trimStart()}`);
         else setText(withQuote(insert.text, text));
-        requestAnimationFrame(() => {
-            const el = area.current;
-            if (!el) return;
-            el.focus();
-            el.setSelectionRange(el.value.length, el.value.length);
-        });
+        if (insert.focus !== false) {
+            requestAnimationFrame(() => {
+                const el = area.current;
+                if (!el) return;
+                el.focus();
+                el.setSelectionRange(el.value.length, el.value.length);
+            });
+        }
     }, [insert && insert.key]);
     useEffect(() => {
         if (!mayFocus()) return;
@@ -405,8 +475,9 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const canCmd = commands && knows(exec, "session.command");
     const canShell = canRunShell(exec, stream, shell);
     const pack = files || [];
-    useEffect(() => { taken.current = false; }, [text, place, pack.length, sending]);
-    const cmd = canCmd && !pack.length && !place ? parseCommand(text, stream, agy) : null;
+    const hasPlaces = places.length > 0;
+    useEffect(() => { taken.current = false; }, [text, places, pack.length, sending]);
+    const cmd = canCmd && !pack.length && !hasPlaces ? parseCommand(text, stream, agy) : null;
     // /model and /effort with nothing after them are a request for the list,
     // as they are in a terminal: sending them opens it instead.
     const lists = cmd && !cmd.arg && onPicker && (cmd.command === "model" || cmd.command === "effort")
@@ -416,12 +487,12 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     const opens = cmd && cmd.screen && onScreen && (!remote || cmd.command === "rename") ? cmd.command : "";
     // A question aside on the stream is the panel's to ask: it goes to the side
     // chat and never into the conversation.
-    const side = !remote && stream && onSide && !pack.length && !place ? parseSide(text) : null;
+    const side = !remote && stream && onSide && !pack.length && !hasPlaces ? parseSide(text) : null;
     // A leading "!" on the stream is a command for the shell of the session,
     // as it is in the composer of a terminal; a session in tmux takes it as
     // typed.
-    const bang = !remote && stream && canShell && !pack.length && !place ? shellOf(text) : null;
-    const listing = canCmd && !pack.length && !place && !(cmd && cmd.ready) && !lists && !opens && !(side && side.question);
+    const bang = !remote && stream && canShell && !pack.length && !hasPlaces ? shellOf(text) : null;
+    const listing = canCmd && !pack.length && !hasPlaces && !(cmd && cmd.ready) && !lists && !opens && !(side && side.question);
     // On the stream the list is the session's own, every command and skill it
     // takes; until it has come, and in tmux, the panel's own list stands.
     const theirs = useSessionCommands(name, id, stream && listing && text.startsWith("/"));
@@ -441,10 +512,10 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     // emptiness is folded into cantSend rather than kept beside it, so the
     // button and the key that sends keep asking one question.
     const canTalk = hear.on && !cmd && !pack.length;
-    const asMic = canTalk && !text.trim() && !place;
+    const asMic = canTalk && !text.trim() && !hasPlaces;
     const cantSend = !ready || sending
-        || (side ? false : bang ? !bang.command : cmd ? !(cmd.ready || lists || opens) : (pack.length ? !canFile : (!text.trim() && !place && !canTalk)));
-    const stopping = busy && !text.trim() && !pack.length && !place;
+        || (side ? false : bang ? !bang.command : cmd ? !(cmd.ready || lists || opens) : (pack.length ? !canFile : (!text.trim() && !hasPlaces && !canTalk)));
+    const stopping = busy && !text.trim() && !pack.length && !hasPlaces;
     const shown = stripKey(name);
     const hint = askedHint || placeholder(ready, why, shown, pack, busy ? waits : "");
 
@@ -518,7 +589,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
     };
 
     const send = async () => {
-        const body = place ? placeText(place, text.trim()) : text.trim();
+        const body = hasPlaces ? placesText(places, text.trim()) : text.trim();
         if (!body && !pack.length) return;
         if (sending || taken.current) return;
         if (lists) {
@@ -566,7 +637,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
             done: (patch) => { if (onLocalDone) onLocalDone(key, patch); },
         };
         setText("");
-        setPlace(null);
+        setPlaces([]);
         if (pack.length && onDropFiles) onDropFiles();
         if (hold || busy || behind) {
             if (onLocal) onLocal({ ...row, state: hold ? "held" : "waiting", hold: { text: body, files: pack, messageId } });
@@ -596,7 +667,7 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
         // Up in an empty field brings back the last message still on its
         // way, to be edited; with words in the field it moves the caret.
         if (e.key === "ArrowUp" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
-            && text === "" && !place && onRecall && onRecall()) {
+            && text === "" && !hasPlaces && onRecall && onRecall()) {
             e.preventDefault();
             return;
         }
@@ -611,10 +682,10 @@ export function Composer({ name, id, exec, busy, stream, commands = false, shell
             ${hints.length > 0 && html`<${SlashList} hints=${hints} hot=${Math.min(hot, hints.length - 1)}
                                                    theirs=${Boolean(!at && stream && theirs)} references=${Boolean(at)} wide=${wideNow}
                                                    onHot=${setHot} onPick=${pick} />`}
-            ${place && html`<div class="placedraft">
-                <${PlaceCard} place=${place} draft />
-                <button class="clipoff" type="button" aria-label="remove the place" disabled=${sending}
-                        onClick=${() => setPlace(null)}>${Icon.close()}</button>
+            ${hasPlaces && html`<div class="placedrafts" role="list" aria-label="Attached references">
+                ${places.map((one, idx) => html`<div class="placedraft" key=${`${placeKey(one)}:${idx}`} role="listitem">
+                    <${PlaceCard} place=${one} draft onRemove=${sending ? null : () => setPlaces((was) => was.filter((_, n) => n !== idx))} />
+                </div>`)}
             </div>`}
             ${pack.length > 0 && html`
                 <div class="clippack">

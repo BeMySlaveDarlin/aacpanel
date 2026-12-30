@@ -71,7 +71,7 @@ type placesShot struct {
 	EmptyCard     string       `json:"emptyCard"`
 	EmptyRequest  placeRequest `json:"emptyRequest"`
 	NoUseDisabled bool         `json:"noUseDisabled"`
-	Replaced      bool         `json:"replaced"`
+	Stacked       bool         `json:"stacked"`
 	Removed       bool         `json:"removed"`
 	Refused       bool         `json:"refused"`
 }
@@ -130,8 +130,8 @@ func TestACallOrFileCanBeAskedAboutFromItsPlace(t *testing.T) {
 			if strings.Contains(got.SuccessHead, "failed") || got.SuccessSend.Kind != "session.send" || got.SuccessSend.Params.Text != wantSuccess {
 				t.Errorf("a successful call gained a failure or lost its capped argument: %q, %+v", got.SuccessHead, got.SuccessSend)
 			}
-			if !got.Replaced || !got.Removed || !got.Refused {
-				t.Errorf("replace %v, remove %v, refused fetch %v", got.Replaced, got.Removed, got.Refused)
+			if !got.Stacked || !got.Removed || !got.Refused {
+				t.Errorf("stacked %v, remove %v, refused fetch %v", got.Stacked, got.Removed, got.Refused)
 			}
 			if !got.EmptyEnabled || got.EmptyDraft != "Read" || got.EmptyCard != "Read" || got.EmptySend.Kind != "session.send" || got.EmptySend.Target != "lab" || got.EmptySend.Params.Text != "> [Read · — · use u42 · pos 42.0]" || got.EmptyRequest != (placeRequest{Session: "lab", ID: "s1", Pos: "42", Index: "0"}) || !got.NoUseDisabled {
 				t.Errorf("the call without an argument lost its placeholder, card or address, or an unaddressed call became quotable: %+v", got)

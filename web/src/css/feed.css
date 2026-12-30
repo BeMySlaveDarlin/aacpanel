@@ -1007,7 +1007,7 @@ div.mtask { cursor: default; }
     display: block;
     width: 100%;
     min-width: 0;
-    padding: .6rem .7rem;
+    padding: .5rem .65rem;
     border: var(--hair) solid var(--edge);
     border-radius: var(--r-card);
     background: var(--glass);
@@ -1016,16 +1016,30 @@ div.mtask { cursor: default; }
     font: inherit;
     overflow-wrap: anywhere;
 }
-button.placecard { cursor: pointer; }
+button.placecard, .placecard[role="button"] { cursor: pointer; }
 .placecard.failed { border-left: 2px solid var(--crit); }
-.placehead { display: flex; align-items: baseline; gap: .45rem; font-size: var(--t-sm); }
-.placeico { flex: none; align-self: flex-start; }
+.placehead { display: flex; align-items: center; gap: .38rem; min-width: 0; font-size: var(--t-sm); font-weight: 500; }
+.placelabel { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.placeico { flex: none; display: inline-flex; align-items: center; color: var(--ink-faint); }
 .placeico svg { width: var(--i-sm); height: var(--i-sm); }
-.placeexcerpt { margin: .4rem 0 0; white-space: pre-wrap; font: var(--t-xs)/1.5 var(--mono); color: var(--ink-dim); }
-.msg > .placecard { margin-bottom: .5rem; }
-.msg > .placecard:last-child { margin-bottom: 0; }
-/* The place stands apart from the files' row: that row is capped in height
-   and scrolls, and a place with its three lines of output is taller than it. */
-.placedraft { display: flex; flex: 1 0 100%; align-items: flex-start; gap: .3rem; min-width: 0; padding: .3rem 0;
-    box-shadow: inset 0 calc(-1 * var(--hair)) 0 var(--edge); }
-.placedraft .placecard { flex: 1; }
+.placex { flex: none; }
+.placeexcerpt { margin: .3rem 0 0; white-space: pre-wrap; font: var(--t-xs)/1.45 var(--mono); color: var(--ink-dim); overflow: hidden; }
+.placecard.draft .placeexcerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre; text-overflow: ellipsis; overflow-x: hidden; text-align: left; }
+.placeword { background: color-mix(in srgb, var(--accent) 32%, transparent); color: var(--ink); border-radius: 2px; padding: 0 2px; }
+.placecards { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .5rem; }
+.msg > .placecards:last-child { margin-bottom: 0; }
+/* Reference cards sit in one horizontal scrolling row so adding more never grows the composer height. */
+.placedrafts {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: nowrap;
+    gap: .45rem;
+    min-width: 0;
+    padding: .3rem 0 .45rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    box-shadow: inset 0 calc(-1 * var(--hair)) 0 var(--edge);
+}
+.placedraft { display: flex; flex: 0 0 auto; width: 15.5rem; max-width: 78%; min-width: 0; }
+.placedraft .placecard { width: 100%; }
