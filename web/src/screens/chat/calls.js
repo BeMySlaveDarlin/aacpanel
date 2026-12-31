@@ -24,8 +24,9 @@ import { LinkContext, SessionRef } from "../../links.js";
 //
 // With first — a call of the list, the one the bar above the composer names —
 // the page opens on that call, and its way back leads to the list, as if the
-// call had been picked from it. A page given another list or another first
-// call starts over from them.
+// call had been picked from it. A list of that one call alone is no place to
+// go back to: a back then closes the page. A page given another list or
+// another first call starts over from them.
 export function Calls({ session, id, parent = "", calls, turn, onFile, to, first }) {
     const firstAt = () => {
         if (!first) return null;
@@ -41,13 +42,14 @@ export function Calls({ session, id, parent = "", calls, turn, onFile, to, first
     const place = (n) => real.indexOf(calls[n]) + 1;
 
     if (pick != null) {
+        const alone = Boolean(first) && calls.length === 1;
         return html`<${CallView}
             session=${session}
             id=${id}
             parent=${parent}
             call=${calls[pick]}
-            place=${`${place(pick)} of ${real.length}`}
-            onBack=${() => setPick(null)}
+            place=${alone ? "" : `${place(pick)} of ${real.length}`}
+            onBack=${alone ? null : () => setPick(null)}
             onFile=${onFile}
             to=${to}
         />`;
@@ -186,6 +188,51 @@ function CallMenu({ call, session, id, onOpen, onAsk }) {
     ]]} />`;
 }
 
+// The longest value of an argument that stands on the line of its name.
+const ARG_LINE = 60;
+
+// argFields reads what a call was called with by its fields: a text the way it
+// was written, its lines apart, anything else as JSON. Null for what is no
+// object — or was cut, and no longer reads as one. A whole number JavaScript
+// cannot hold keeps the digits it was written with.
+export function argFields(args) {
+    let data;
+    try {
+        data = JSON.parse(args, (_, value, source) => (Number.isInteger(value) && !Number.isSafeInteger(value)
+            && source && source.source ? source.source : value));
+    } catch {
+        return null;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    return Object.entries(data).map(([name, value]) => {
+        const text = typeof value === "string" && value ? value : JSON.stringify(value, null, 2);
+        return { name, text, block: text.length > ARG_LINE || text.includes("\n") };
+    });
+}
+
+// CallArgs is what a call was called with, a field after a field: a short one
+// on the line of its name, a long one in a box under it.
+function CallArgs({ args }) {
+    const fields = argFields(args);
+    if (!fields || fields.length === 0) {
+        return html`<pre class="callpre">${fields ? "no arguments" : args || "no arguments"}</pre>`;
+    }
+    return html`
+        <div class="callargs">
+            ${fields.map((field) => html`
+                <div class=${`callarg${field.block ? " block" : ""}`} key=${field.name}>
+                    <span class="callargname">${field.name}</span>
+                    ${field.block
+                        ? html`<pre class="callpre code">${field.text}</pre>`
+                        : html`<code class="callargval">${field.text}</code>`}
+                </div>
+            `)}
+        </div>
+    `;
+}
+
+// CallView is one call in full; without onBack it has no list to lead back to,
+// and the page it stands on closes it.
 function CallView({ session, id, parent = "", call, place, onBack, onFile, to }) {
     const links = useContext(LinkContext);
     const [state, setState] = useState({ kind: "loading" });
@@ -196,7 +243,7 @@ function CallView({ session, id, parent = "", call, place, onBack, onFile, to })
     // lead to the list of the calls.
     const [drawn, setDrawn] = useState(false);
     useEffect(() => setDrawn(true), []);
-    useBackClose(drawn, onBack);
+    useBackClose(drawn && Boolean(onBack), onBack);
 
     useEffect(() => {
         let alive = true;
@@ -213,17 +260,21 @@ function CallView({ session, id, parent = "", call, place, onBack, onFile, to })
     const callSession = call.session || "";
     const sessionTarget = callSession && links && links.openSession ? links.session(callSession) : null;
 
-    return html`
-        <${BackHead} back onBack=${onBack} label="to the calls">
-            <div class="chatwho">
-                <h2>${call.name}</h2>
-                <div class="chatsub">
-                    <span>${place}</span>
-                    ${state.tool && state.tool !== call.name && html`<span class="sep">·</span><span>${state.tool}</span>`}
-                    ${took && html`<span class="sep">·</span><span>${took}</span>`}
-                </div>
+    const who = html`
+        <div class="chatwho">
+            <h2>${call.name}</h2>
+            <div class="chatsub">
+                ${[place, state.tool !== call.name && state.tool, took].filter(Boolean).map((word, n) => html`
+                    ${n > 0 && html`<span class="sep">·</span>`}<span>${word}</span>
+                `)}
             </div>
-        <//>
+        </div>
+    `;
+
+    return html`
+        ${onBack
+            ? html`<${BackHead} back onBack=${onBack} label="to the calls">${who}<//>`
+            : html`<div class="sheethead">${who}</div>`}
 
         <div class="callbody">
             ${aims(to) && inForeground(call) && html`
@@ -250,7 +301,7 @@ function CallView({ session, id, parent = "", call, place, onBack, onFile, to })
                         </button>
                     </div>
                 `}
-                <pre class="callpre">${state.args || "no arguments"}</pre>
+                <${CallArgs} args=${state.args} />
                 ${state.argsCut && html`<p class="hint warn">The arguments are longer than shown — cut.</p>`}
 
                 <h3 class="callcap">${state.failed ? "returned an error" : "what came out"}</h3>

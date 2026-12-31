@@ -231,12 +231,16 @@ def permit_row(answer, call):
 
     The call is what the transcript said about it, and None when the call lies
     before the piece being read: the line then names the tool the holder kept.
+    The subject is one capped line, so the row says where its call stands, for
+    the reader to open the whole of it.
     """
     call = call or {}
     row = {"tool": call.get("tool") or str(answer.get("tool") or "?"),
            "decision": answer["decision"]}
     if call.get("subject"):
         row["subject"] = call["subject"]
+    if call.get("pos") is not None:
+        row.update(pos=call["pos"], index=call["index"])
     if answer["decision"] == "allow" and answer.get("lasting") is True:
         row["lasting"] = True
     return row

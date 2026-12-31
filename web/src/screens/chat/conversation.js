@@ -25,7 +25,7 @@ import { Ask, StaleAsk } from "../ask.js";
 import { Permit } from "./permit.js";
 import { ago, tokens } from "../../format.js";
 import { Icon } from "../../ui/icons.js";
-import { closed, landed, lastPos, outboxRows, queuedLocal, queuedRows, rows, runCalls, turnCalls, unarrived, weld } from "./feed.js";
+import { closed, landed, lastPos, outboxRows, queuedLocal, queuedRows, rows, runCalls, callAt, turnCalls, unarrived, weld } from "./feed.js";
 import { JumpToEnd, JumpToPrevious, useFeedWindow } from "./feedwindow.js";
 import { FindBar, useFeedFind } from "./find.js";
 import { agentFeedId, SubChat } from "./subchat.js";
@@ -542,6 +542,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const onTask = useSteady((task) => (task.agent
         ? openAgent({ id: task.id, name: task.name, kind: "background" })
         : setLook({ kind: "task", id: task.id, text: task.name })));
+    const onCall = useSteady((row) => {
+        const call = callAt(drawn, row);
+        setCalls({ list: [call], first: call });
+    });
     const steadyAnswerRequest = useSteady(answerRequest);
     const steadyQuote = useSteady(takeQuote);
     const steadyEdit = useSteady(putBack);
@@ -1205,6 +1209,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                         onShell=${onShell}
                         onTask=${onTask}
                         onAgent=${onAgent}
+                        onCall=${onCall}
                     />${queueTools(item)}`}
                     tail=${away ? [] : waiting.map((row) => ({ key: `local-${row.key}`, role: row.role, node: html`
                         <${FeedRow} item=${row} />

@@ -158,6 +158,19 @@
     line-height: 1.5;
 }
 .callpre.code { font-family: var(--code); }
+/* What a call was called with, a field after a field: the name of a long one
+   stands over its box, a short one shares the line with its name. */
+.callargs { display: grid; gap: .5rem; }
+.callarg { display: flex; flex-wrap: wrap; align-items: baseline; gap: .15rem .6rem; min-width: 0; }
+.callarg.block { display: grid; gap: .25rem; }
+.callargname { font-family: var(--mono); font-size: var(--t-xs); color: var(--ink-faint); }
+.callargval {
+    min-width: 0;
+    font-family: var(--code);
+    font-size: var(--t-xs);
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
 .lookcmd {
     margin: 0 0 .5rem;
     padding: .45rem .65rem;

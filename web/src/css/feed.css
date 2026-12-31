@@ -804,7 +804,8 @@ div.mtask { cursor: default; }
 
 /* Permissions answered and the notes of a reading: a row each, the tool asked
    about or the place of the note as the tag over the words, and the answer
-   under it, the brightest words of the row. The rows say, they do not open. */
+   under it, the brightest words of the row. A row says and does not open,
+   but for a permission whose call can be read whole. */
 .askedrow {
     display: flex;
     flex-direction: column;
@@ -814,6 +815,9 @@ div.mtask { cursor: default; }
     cursor: default;
 }
 .askedrow:active { background: var(--glass); }
+.askedrow.opens { position: relative; width: 100%; padding-right: 1.7rem; cursor: pointer; }
+.askedrow.opens:active { background: var(--glass-2); }
+.askedrow.opens .crgo { position: absolute; top: calc(50% - 6px); right: .5rem; width: 12px; height: 12px; }
 .askedrow .mftag { text-transform: uppercase; }
 .askedq { font-size: var(--t-sm); line-height: 1.4; color: var(--ink-dim); }
 .askedsubj {

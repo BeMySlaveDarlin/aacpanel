@@ -6,10 +6,23 @@
 <script type="module">
 // Permissions answered on the stream: one call allowed once, then two calls
 // answered together — one allowed for good, one refused — and a call whose
-// words lay before the piece the collector read.
+// words lay before the piece the collector read. A press on a row whose call
+// has a place opens the whole of the call.
 import { render } from "preact";
+import { useState } from "preact/hooks";
 import { html } from "/src/html.js";
 import { Row } from "/src/screens/chat/rows.js";
+import { Calls } from "/src/screens/chat/calls.js";
+import { callAt } from "/src/screens/chat/feed.js";
+import { Sheet } from "/src/ui/sheet.js";
+
+const script = "python3 - <<'PY'\nfrom pathlib import Path\nPath('run.sh').write_text('<b>ok</b>')\nPY";
+const asked = [];
+window.fetch = async (url) => {
+    asked.push(new URL(url, location.href).search);
+    return new Response(`{"tool": "Bash", "result": "done", "args": ${JSON.stringify(
+        `{"command": ${JSON.stringify(script)}, "chat": 1234567890123456789, "timeout": 5000}`)}}`);
+};
 
 const once = {
     role: "permitted", pos: 100, at: "2026-09-26T10:00:05Z",
@@ -18,8 +31,8 @@ const once = {
 const together = {
     role: "permitted", pos: 200, at: "2026-09-26T10:01:05Z",
     rows: [
-        { tool: "Edit", subject: "/srv/proj/main.go", decision: "allow", lasting: true },
-        { tool: "Bash", subject: "rm -rf build", decision: "deny" },
+        { tool: "Edit", subject: "/srv/proj/main.go", decision: "allow", lasting: true, pos: 150, index: 0 },
+        { tool: "Bash", subject: "rm -rf build", decision: "deny", pos: 150, index: 1 },
     ],
 };
 const bare = {
@@ -27,13 +40,20 @@ const bare = {
     rows: [{ tool: "WebFetch", decision: "allow" }],
 };
 
-render(html`
-    <div class="chatfeed">
-        <${Row} item=${once} session="lab" id="1" />
-        <${Row} item=${together} session="lab" id="1" />
-        <${Row} item=${bare} session="lab" id="1" />
-    </div>
-`, document.getElementById("root"));
+function Feed() {
+    const [call, setCall] = useState(null);
+    const onCall = (row) => setCall(callAt([], row));
+    return html`
+        <div class="chatfeed">
+            ${[once, together, bare].map((item) => html`
+                <${Row} key=${item.pos} item=${item} session="lab" id="1" onCall=${onCall} />`)}
+        </div>
+        <${Sheet} open=${Boolean(call)} onClose=${() => setCall(null)} label="tool calls" inner>
+            ${call && html`<${Calls} session="lab" id="1" calls=${[call]} first=${call} />`}
+        <//>
+    `;
+}
+render(html`<${Feed} />`, document.getElementById("root"));
 
 const until = async (ok, ms = 3000) => {
     const end = performance.now() + ms;
@@ -56,6 +76,16 @@ const until = async (ok, ms = 3000) => {
             tone: Array.from(row.classList).filter((c) => c.startsWith("s-")).join(" "),
         })),
     }));
-    window.done = { cards };
+    const buttons = [...root.querySelectorAll(".permitted button")];
+    buttons[1].click();
+    await until(() => document.querySelector(".callarg"));
+    const args = Object.fromEntries([...document.querySelectorAll(".callarg")]
+        .map((arg) => [arg.children[0].textContent, arg.children[1].textContent]));
+    const crosses = document.querySelectorAll(".sheet.on :is(.sheetclose, .pclose)").length;
+    const opened = { asked, crosses, whole: args.command === script, chat: args.chat, timeout: args.timeout };
+    history.back();
+    const gone = () => !document.querySelector(".callarg, .calltime") && !(history.state && history.state.overlay);
+    await until(gone);
+    window.done = { cards, buttons: buttons.length, opened, closed: gone() };
 })();
 </script>

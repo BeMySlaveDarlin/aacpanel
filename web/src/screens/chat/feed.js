@@ -416,6 +416,16 @@ export function runCalls(items, run) {
     return callsOf(items, (item) => item.run === run);
 }
 
+// callAt returns the call a row of a card names by its place. A call that is
+// out of the feed, or gave its place to a card of its own, is what the row
+// says of it: its place is enough to read the whole of it.
+export function callAt(items, row) {
+    const index = row.index || 0;
+    return callsOf(items, (item) => item.role === "tools")
+        .find((call) => call.pos === row.pos && (call.index || 0) === index)
+        || { pos: row.pos, index, name: row.tool, arg: row.subject };
+}
+
 // turnCalls returns every call of the turn that ended at this position: the
 // runs between the end of the turn before it and this one.
 export function turnCalls(items, pos) {

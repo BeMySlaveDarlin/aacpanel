@@ -392,9 +392,9 @@ class FeedParsing(AgyChatBase):
         items = chat.answer({"session": SID, "limit": 50})["items"]
         permitted = [i for i in items if i["role"] == "permitted"]
         self.assertEqual(len(permitted), 1)
-        self.assertEqual(permitted[0]["rows"], [
-            {"tool": "Bash", "decision": "deny", "subject": "rm -rf /tmp/nope"},
-        ], "a deny permit must match the denied error step, never the earlier succeeded run_command")
+        row = {k: v for k, v in permitted[0]["rows"][0].items() if k not in ("pos", "index")}
+        self.assertEqual(row, {"tool": "Bash", "decision": "deny", "subject": "rm -rf /tmp/nope"},
+                         "a deny permit must match the denied error step, never the earlier succeeded run_command")
 
     def test_permits_allow_and_deny_both_attach_in_order(self):
         self.write_transcript()
@@ -411,6 +411,9 @@ class FeedParsing(AgyChatBase):
             ("allow", "echo ok"),
             ("deny", "rm -rf /tmp/nope"),
         ])
+        for row in (p["rows"][0] for p in permitted):
+            whole = chat.answer({"session": SID, "call": {"pos": row["pos"], "index": row["index"]}})
+            self.assertIn(row["subject"], json.loads(whole["args"]).values(), "a row opens its own call")
 
     def test_state_reply_returns_holder_ask_checklist_and_queue(self):
         self.write_transcript()

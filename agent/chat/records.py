@@ -604,7 +604,8 @@ def rows_of(record, pos, pending=None, asks=None, sidechain=False, sent=None,
                 if calls is not None:
                     use = block.get("id") or ""
                     calls[use] = {"tool": tool_label(name, block.get("input")),
-                                  "subject": tool_arg(block.get("input"), name)}
+                                  "subject": tool_arg(block.get("input"), name),
+                                  "pos": pos, "index": i}
                     if name == "EnterWorktree":
                         calls[use]["worktree"] = "enter"
                     elif name == "ExitWorktree":

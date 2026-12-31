@@ -1,6 +1,9 @@
 package check
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 type permittedRow struct {
 	Tool       string `json:"tool"`
@@ -17,6 +20,15 @@ type permittedShot struct {
 		Stamped bool           `json:"stamped"`
 		Rows    []permittedRow `json:"rows"`
 	} `json:"cards"`
+	Buttons int `json:"buttons"`
+	Opened  struct {
+		Asked   []string `json:"asked"`
+		Crosses int      `json:"crosses"`
+		Whole   bool     `json:"whole"`
+		Chat    string   `json:"chat"`
+		Timeout string   `json:"timeout"`
+	} `json:"opened"`
+	Closed bool `json:"closed"`
 }
 
 // A permission answered on the stream leaves nothing in the transcript but the
@@ -67,5 +79,25 @@ func TestAnAnsweredPermissionReadsLikeAnAnsweredQuestion(t *testing.T) {
 	bare := got.Cards[2].Rows
 	if len(bare) != 1 || bare[0].Tool != "WebFetch" || bare[0].Subject != "" || bare[0].Answer != "Allowed" {
 		t.Errorf("a call known only by its tool reads %+v", bare)
+	}
+
+	if got.Buttons != 2 {
+		t.Errorf("rows that open their call: %d, want the two whose call has a place", got.Buttons)
+	}
+	open := got.Opened
+	if len(open.Asked) != 1 || !strings.Contains(open.Asked[0], "pos=150&i=1") {
+		t.Errorf("the second of two calls made together was read as %q", open.Asked)
+	}
+	if open.Crosses != 1 {
+		t.Errorf("a call opened alone has %d close buttons, want the one of its sheet", open.Crosses)
+	}
+	if !open.Whole {
+		t.Error("the command does not stand as it was written, line by line")
+	}
+	if open.Chat != "1234567890123456789" || open.Timeout != "5000" {
+		t.Errorf("numbers of the call read %q and %q", open.Chat, open.Timeout)
+	}
+	if !got.Closed {
+		t.Error("a back from a call opened alone leads to a list of that one call, or leaves the page open")
 	}
 }

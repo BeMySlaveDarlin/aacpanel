@@ -5,7 +5,7 @@ import { useCallback, useContext, useMemo, useState } from "preact/hooks";
 import { html } from "../../html.js";
 import { BackHead, useBackClose } from "../../ui/back.js";
 import { Sheet } from "../../ui/sheet.js";
-import { rows, runCalls, turnCalls, weld } from "./feed.js";
+import { callAt, rows, runCalls, turnCalls, weld } from "./feed.js";
 import { JumpToEnd, useFeedWindow } from "./feedwindow.js";
 import { FeedRow, FeedWrites } from "./rows.js";
 import { usePieceMenu } from "./feedmenu.js";
@@ -72,6 +72,10 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
         const feedId = agentFeedId(session, next);
         if (feedId) setSub({ ...next, feedId });
     });
+    const openCall = useSteady((row) => {
+        const call = callAt(feed, row);
+        setCalls({ list: [call], first: call });
+    });
 
     if (sub) {
         return html`<${SubChat} session=${session} id=${sub.feedId} parent=${isAgy(sub) ? id : ""} agent=${sub} live=${live}
@@ -136,6 +140,7 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
                         id=${id}
                         onFile=${openFile}
                         onAgent=${openAgent}
+                        onCall=${openCall}
                     />`}
                 />
             <//>
@@ -144,7 +149,7 @@ export function SubChat({ session, id, parent = "", agent, live, onBack }) {
 
         <${Sheet} open=${Boolean(calls)} onClose=${() => setCalls(null)} label="tool calls" inner>
             <${Calls} session=${session} id=${id} parent=${parentId} calls=${calls ? calls.list : []} turn=${calls && calls.turn}
-                      onFile=${openFile} />
+                      first=${calls && calls.first} onFile=${openFile} />
         <//>
 
         <${Sheet} open=${Boolean(look) && look.kind !== "file"} onClose=${() => setLook(null)}

@@ -661,7 +661,7 @@ def _planner_rows(record, pos, at, state, text_limit=MAX_TEXT):
             norm, label, kind, arg, edited, eff_args = normalize_tool(raw_name, raw_args)
             entry = {
                 "use": use, "raw_name": raw_name, "norm": norm,
-                "label": label, "subject": arg,
+                "label": label, "subject": arg, "pos": pos, "index": index,
             }
 
             if raw_name == "ask_question":
@@ -786,7 +786,7 @@ def _generic_rows(record, pos, at, state, shelf, permits):
     out = []
     answer = _take_permit(entry, failed, error_text, body, permits, state)
     if answer is not None:
-        out.append(permit_card([permit_row(answer, {"tool": entry["label"], "subject": entry["subject"]})], at, pos))
+        out.append(permit_card([permit_row(answer, dict(entry, tool=entry["label"]))], at, pos))
 
     use = entry["use"]
     if entry.get("ask"):

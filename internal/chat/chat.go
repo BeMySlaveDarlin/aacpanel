@@ -175,6 +175,10 @@ type Permitted struct {
 	Subject  string `json:"subject,omitempty"`
 	Decision string `json:"decision"`
 	Lasting  bool   `json:"lasting,omitempty"`
+	// Where the call stands in the transcript; nil for a call outside the
+	// piece read, which cannot be opened.
+	Pos   *int64 `json:"pos,omitempty"`
+	Index int    `json:"index,omitempty"`
 }
 
 // ArchiveRow is one archived session: a conversation of claude, or a thread of

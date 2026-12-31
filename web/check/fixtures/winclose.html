@@ -141,9 +141,11 @@ window.done = (async () => {
     out.profileBackClosed = closedProfile;
     await unmount();
 
-    // 3. In-window step inside a Sheet: CallView keeps its left chevron while the
-    //    Sheet provides the sole close cross — never two crosses.
-    const calls = [{ name: "Read", arg: "a.go", pos: 1, index: 0, use: "u1" }];
+    // 3. In-window step inside a Sheet: CallView keeps its left chevron to the
+    //    list it came from while the Sheet provides the sole close cross —
+    //    never two crosses.
+    const calls = [{ name: "Read", arg: "a.go", pos: 1, index: 0, use: "u1" },
+        { name: "Read", arg: "b.go", pos: 2, index: 0, use: "u2" }];
     mount(html`<${Sheet} open=${true} onClose=${() => {}} label="tool calls" inner>
         <${Calls} session="lab" id="1" calls=${calls} first=${calls[0]} />
     <//>`);

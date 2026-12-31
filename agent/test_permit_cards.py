@@ -62,7 +62,7 @@ class Permits(unittest.TestCase):
         items = chat.feed(self.path)["items"]
         self.assertEqual([i["role"] for i in items], ["tools", "permitted"])
         self.assertEqual(items[1]["rows"], [{"tool": "Bash", "subject": "git push origin main",
-                                              "decision": "allow"}])
+                                              "decision": "allow", "pos": 0, "index": 0}])
         self.assertEqual(items[1]["at"], "2026-09-26T10:00:05Z")
 
     def test_a_call_nobody_was_asked_about_has_no_card(self):
@@ -79,7 +79,8 @@ class Permits(unittest.TestCase):
                   {"use": "t2", "tool": "Bash", "decision": "deny", "lasting": True})
         self.write(call(("t1", "Edit", {"file_path": "/srv/proj/a.go"})), result("t1"),
                    call(("t2", "Bash", {"command": "rm -rf build"})), result("t2", text="refused"))
-        rows = [card["rows"] for card in self.cards()]
+        rows = [[{k: v for k, v in row.items() if k not in ("pos", "index")} for row in card["rows"]]
+                for card in self.cards()]
         self.assertEqual(rows, [[{"tool": "Edit", "subject": "/srv/proj/a.go", "decision": "allow",
                                   "lasting": True}],
                                 [{"tool": "Bash", "subject": "rm -rf build", "decision": "deny"}]])
@@ -95,6 +96,20 @@ class Permits(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertEqual([(r["tool"], r["decision"]) for r in cards[0]["rows"]],
                          [("Bash", "allow"), ("WebFetch", "deny")])
+
+    def test_a_row_opens_the_whole_of_its_own_call(self):
+        # The row has one capped line, and the calls of one answer of the model
+        # share its place: only the index tells the second from the first.
+        script = "cat > run.sh <<'SH'\n" + "echo step\n" * 3000 + "SH"
+        self.keep({"use": "t2", "tool": "Bash", "decision": "allow"})
+        self.write(call(("t0", "Read", {"file_path": "/srv/proj/b.go"})), result("t0"),
+                   call(("t1", "Read", {"file_path": "/srv/proj/a.go"}), ("t2", "Bash", {"command": script})),
+                   result("t1", "t2"))
+        row = self.cards()[0]["rows"][0]
+        self.assertLess(len(row["subject"]), len(script))
+        whole = chat.spots.call(self.path, row["pos"], row["index"])
+        self.assertEqual(json.loads(whole["args"]), {"command": script})
+        self.assertFalse(whole["argsCut"])
 
     def test_the_answer_stands_before_what_the_result_brought(self):
         self.keep({"use": "t1", "tool": "Artifact", "decision": "allow"})

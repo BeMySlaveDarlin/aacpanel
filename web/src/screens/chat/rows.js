@@ -52,7 +52,7 @@ export const FeedWrites = createContext(null);
 // onAct leads to an act from
 // its marker; onDock puts an open request into the
 // form at the end of the feed, and is absent where no form stands.
-export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCommand, onShell, copies, onPage, onTask, onAgent, secrets, onSecret, act, onAct, onDock, onClaimWithdraw, chain }) {
+export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCommand, onShell, copies, onPage, onTask, onAgent, secrets, onSecret, act, onAct, onDock, onClaimWithdraw, chain, onCall }) {
     const menu = useMenu();
     const writes = useContext(FeedWrites) || {};
     const links = useContext(LinkContext);
@@ -158,7 +158,7 @@ export function Row({ item, session, id, onFile, onBrief, briefs, shelved, onCom
     }
 
     if (item.role === "permitted") {
-        return html`<${PermittedCard} item=${item} />`;
+        return html`<${PermittedCard} item=${item} onCall=${onCall} />`;
     }
 
     if (item.role === "sent") {
@@ -816,8 +816,9 @@ function permitAnswer(row) {
 // above it: the transcript has the calls and nothing of the question. It is
 // drawn as a round of questions is, the tool as the tag of its row, and the
 // tag takes the tone of the answer, as the tag of a task done takes the tone
-// of its end.
-function PermittedCard({ item }) {
+// of its end. The row has one capped line of the call, so a press on it opens
+// the whole call; a row whose call was not read says no place and opens nothing.
+function PermittedCard({ item, onCall }) {
     const rows = item.rows || [];
     return html`
         <div class="sent asked permitted">
@@ -829,12 +830,17 @@ function PermittedCard({ item }) {
             <div class="mflist">
                 ${rows.map((row, n) => {
                     const denied = row.decision === "deny";
+                    const cls = `mfile askedrow s-${denied ? "crit" : "ok"}`;
+                    const body = html`
+                        <span class="mftag">${row.tool}</span>
+                        ${row.subject && html`<code class="askedsubj">${row.subject}</code>`}
+                        <span class=${`askeda${denied ? " denied" : ""}`}>${permitAnswer(row)}</span>
+                    `;
+                    if (!onCall || row.pos == null) return html`<div class=${cls} key=${n}>${body}</div>`;
                     return html`
-                        <div class=${`mfile askedrow s-${denied ? "crit" : "ok"}`} key=${n}>
-                            <span class="mftag">${row.tool}</span>
-                            ${row.subject && html`<code class="askedsubj">${row.subject}</code>`}
-                            <span class=${`askeda${denied ? " denied" : ""}`}>${permitAnswer(row)}</span>
-                        </div>
+                        <button class=${`${cls} opens`} type="button" key=${n} onClick=${() => onCall(row)}>
+                            ${body}<span class="crgo">${Icon.chevron()}</span>
+                        </button>
                     `;
                 })}
             </div>
