@@ -625,7 +625,9 @@ function useKept(rows) {
 // tapped; checklist is the checklist of the work, drawn at the top of the desk
 // column. A row carries the position of its item and its number among the
 // rows of one role its record gave: the search names a match by them, and
-// finds its row on screen by them.
+// finds its row on screen by them. of names the earlier conversation the rows
+// belong to: their positions are places in another transcript, where the same
+// numbers stand for other rows, so they carry none.
 // jumpBand is the height the jump buttons take at the end of the feed: their
 // size and the gap above them, as the stylesheet gives them.
 function jumpBand(el) {
@@ -635,7 +637,7 @@ function jumpBand(el) {
     return size + gap;
 }
 
-export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope }) {
+export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope, of }) {
     const kept = useKept(rows);
     const { prose, marks } = useMemo(() => book(kept), [kept]);
     const [expanded, setExpanded] = useState(() => new Set());
@@ -668,9 +670,9 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope
     // a stack reaching into its band asks for room under the feed instead, so
     // a feed without work at its end keeps no gap above the composer.
     const end = geo && geo.bottoms.length ? geo.bottoms[geo.bottoms.length - 1] : 0;
-    const endBadge = !wide && Boolean(last) && floor > end - jumpBand(col.current);
+    const endBadge = !wide && !of && Boolean(last) && floor > end - jumpBand(col.current);
     return html`
-        <div class=${`feedgrid${wide ? " desk" : ""}${endBadge ? " endbadge" : ""}`}>
+        <div class=${`feedgrid${wide ? " desk" : ""}${endBadge ? " endbadge" : ""}`} data-of=${of}>
             <div class="feedcol" ref=${col}>
                 ${prose.map((item, n) => {
                     const isMind = item.role === "mind";
@@ -683,7 +685,7 @@ export function FeedGrid({ rows, wide, busy, row, tail, checklist, onOpen, scope
                         : item;
                     return html`
                         <div class=${`feedrow r-${item.role}${folded ? " mindfold" : ""}`} key=${`${item.pos}-${item.role}-${n}`}
-                             data-pos=${item.pos} data-nth=${item.nth || undefined}
+                             data-pos=${of ? undefined : item.pos} data-nth=${item.nth || undefined}
                              aria-hidden=${folded ? "true" : undefined}>
                             ${!folded && row(shown, n)}
                             ${showMore && html`

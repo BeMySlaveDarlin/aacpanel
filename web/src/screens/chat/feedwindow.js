@@ -52,6 +52,8 @@ function positions() {
     return left;
 }
 
+// The rows of the conversation on screen: a position is a place in one
+// transcript, and the rows of an earlier conversation carry none (see FeedGrid).
 const feedRows = (box) => [...box.querySelectorAll(".feedrow[data-pos]")];
 const edgeOf = (box) => box.getBoundingClientRect().top + box.clientTop;
 const roleOf = (row) => row.className.match(/\br-(\S+)/)?.[1] || "";
@@ -144,6 +146,28 @@ export function JumpToPrevious({ onJump, above }) {
                        aria-label="to your previous message" onClick=${onJump}>${Icon.chevron()}</button>`;
 }
 
+// What stands above the start of the conversation: the ones the session ran
+// before it, each a run of its own, the oldest first. Two conversations hold the
+// same positions, so their items are never one list. next is the conversation
+// found above the top run and not read yet; end says there is none.
+const NO_PAST = { runs: [], next: null, end: false };
+
+// The pair of a restart is written down when the restart answers, and the new
+// conversation is on screen before that: one that began this lately, or has
+// nothing in it yet, is asked about again when nothing was found above it.
+const YOUNG_MS = 60000;
+
+// beforeThat asks which conversation the one at this address took over from.
+// A refusal is no answer: the chain ends there, and the feed stays as it was read.
+async function beforeThat(address) {
+    try {
+        const r = await fetch(`/api/chat/previous?${address}`);
+        return r.ok ? await r.json() : {};
+    } catch {
+        return {};
+    }
+}
+
 // useFeedWindow returns the feed and everything needed to show it.
 //
 // The feed shows one of two lists. The tail is the end of the conversation: the
@@ -154,7 +178,12 @@ export function JumpToPrevious({ onJump, above }) {
 // stream out of sight — the rows the reader is looking at do not move under new
 // messages — and toEnd puts the tail back, at its end, with everything that
 // arrived in between.
-export function useFeedWindow({ name, id, parent = "", live }) {
+//
+// With earlier, the list on screen that has reached its start goes on with the
+// conversations the session ran before this one, by the same pages and the same
+// sentinel. They are kept apart from both lists: a window in the middle of the
+// conversation hides them and does not lose them.
+export function useFeedWindow({ name, id, parent = "", live, earlier = false }) {
     const [state, setState] = useState({ kind: "loading", items: [] });
     const [more, setMore] = useState(false);
     const feedRef = useRef(null);
@@ -163,6 +192,8 @@ export function useFeedWindow({ name, id, parent = "", live }) {
     const busyRef = useRef(false);
     const upReadRef = useRef(null);
     const upMoreRef = useRef(false);
+    const ownMoreRef = useRef(false);
+    const unaskedRef = useRef(false);
     const previousJumpRef = useRef(null);
     const previousAtRef = useRef(null);
     const [hasPrevious, setHasPrevious] = useState(false);
@@ -194,6 +225,17 @@ export function useFeedWindow({ name, id, parent = "", live }) {
     const base = `session=${encodeURIComponent(name)}${idParam(id)}${parentParam(parent)}`;
     const baseRef = useRef(base);
     baseRef.current = base;
+
+    // What was read for another address is not the past of this one.
+    const [kept, setKept] = useState(NO_PAST);
+    const past = kept.of === base ? kept : NO_PAST;
+    const pastRef = useRef(past);
+    pastRef.current = past;
+    const askedRef = useRef(null);
+    const keepPast = (next) => {
+        pastRef.current = { ...pastRef.current, ...next, of: base };
+        setKept(pastRef.current);
+    };
 
     // The key of the feed is read out of a ref: an observer or a listener made for one
     // box outlives the render that made it, and would go on writing the position of a
@@ -251,6 +293,10 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         keepAt(keyRef.current, box, near);
     };
 
+    // A conversation with nothing in it yet is open as one that was read is: what
+    // stands above it scrolls, and is followed to its end.
+    const opened = state.kind === "ready" || state.kind === "fresh";
+
     // leave puts a window on screen in place of the tail, or the tail back in
     // place of a window.
     const leave = (win) => {
@@ -266,10 +312,12 @@ export function useFeedWindow({ name, id, parent = "", live }) {
     // as being at its end, which is where a feed opens. A feed too short to scroll
     // is put as well: left unsaid, the box would still answer for the conversation
     // before it, and coming back there, empty until its rows are read, it would pass
-    // for that one left at its end and lose its place.
+    // for that one left at its end and lose its place. A place left in a
+    // conversation waits for its rows.
     const put = (box) => {
-        if (state.kind !== "ready" || restoringRef.current) return;
+        if (!opened || restoringRef.current) return;
         const at = leftAt(keyRef.current);
+        if (at && state.kind === "fresh") return;
         putRef.current = box;
         putKeyRef.current = keyRef.current;
         if (!at) {
@@ -464,7 +512,7 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         // growth is followed: a render that changed nothing in height — a
         // ticking timer under a finger dragging the feed up — leaves the
         // scroll to the reader.
-        if (box && state.kind === "ready" && stickRef.current && !restoringRef.current
+        if (box && opened && stickRef.current && !restoringRef.current
             && putKeyRef.current === keyRef.current && box.scrollHeight !== followedRef.current) {
             followedRef.current = box.scrollHeight;
             box.scrollTop = box.scrollHeight;
@@ -497,9 +545,10 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         settle(box);
     }, [away]);
 
-    // ask reads a piece of the conversation: what comes before a position or after it.
-    const ask = async (where, limit) => {
-        const r = await fetch(`/api/chat?${baseRef.current}&limit=${limit}&${where}`);
+    // ask reads a piece of a conversation, this one unless another is named:
+    // what comes before a position or after it, or its end.
+    const ask = async (where, limit, of = "") => {
+        const r = await fetch(`/api/chat?${of ? addressOf(of) : baseRef.current}&limit=${limit}${where && `&${where}`}`);
         if (!r.ok) throw new Error((await r.text()).trim() || `response ${r.status}`);
         return r.json();
     };
@@ -507,45 +556,99 @@ export function useFeedWindow({ name, id, parent = "", live }) {
     // trip names the list on screen: the tail, or one window away from the end.
     const tripOf = () => (awayRef.current ? awayRef.current.trip : 0);
 
+    const addressOf = (of) => `session=${encodeURIComponent(name)}${idParam(of)}`;
+
+    // askPast finds the conversation above the top run, asked once however many
+    // wait for the answer. One met in the chain already ends it.
+    const askPast = () => {
+        const top = pastRef.current.runs[0];
+        const address = top ? addressOf(top.id) : base;
+        if (askedRef.current && askedRef.current.address === address) return askedRef.current.going;
+        const asked = { address };
+        askedRef.current = asked;
+        asked.going = beforeThat(address).then((said) => {
+            if (askedRef.current === asked) askedRef.current = null;
+            if (baseRef.current !== base) return;
+            const found = said.conversation;
+            const met = found === id || pastRef.current.runs.some((run) => run.id === found);
+            keepPast(found && !met ? { next: { id: found, at: said.at, reason: said.reason } }
+                : { end: true, since: pastRef.current.since || Date.now() });
+        });
+        return asked.going;
+    };
+
+    // readPast reads the next piece of the past: the end of the conversation
+    // found above, which becomes the top run, or a page above in the top run.
+    const readPast = async (still) => {
+        if (unaskedRef.current) await askPast();
+        const { next, runs } = pastRef.current;
+        const [top, ...rest] = runs;
+        if (!still() || !(next || (top && top.more))) return false;
+        const data = next ? await ask("", PAGE, next.id) : await ask(`before=${top.first}`, PAGE, top.id);
+        if (!still()) return false;
+        const items = data.items || [];
+        if (next) {
+            keepPast({ next: null, runs: [
+                { ...next, items, first: data.first, more: Boolean(data.moreBefore) && data.first != null }, ...runs] });
+            return true;
+        }
+        const advanced = data.first != null && data.first < top.first;
+        keepPast({ runs: [{ ...top, items: merge(items, top.items), first: data.first ?? top.first,
+                            more: Boolean(data.moreBefore) && advanced }, ...rest] });
+        return advanced;
+    };
+
+    const readOwn = async (win, before, still) => {
+        const data = await ask(`before=${before}`, PAGE);
+        if (!still()) return false;
+        const advanced = data.first != null && data.first < before;
+        const moreBefore = Boolean(data.moreBefore) && advanced;
+        if (win) {
+            const now = awayRef.current;
+            leave({ ...now, items: merge(data.items || [], now.items),
+                    first: data.first ?? before, moreBefore });
+        } else {
+            firstRef.current = data.first ?? before;
+            setMore(moreBefore);
+            setState((prev) => ({ ...prev, items: merge(data.items || [], prev.items) }));
+        }
+        return advanced;
+    };
+
     const loadUp = () => {
         if (upReadRef.current) return upReadRef.current;
         const box = feedRef.current;
         const win = awayRef.current;
+        const own = ownMoreRef.current;
         const before = win ? win.first : firstRef.current;
-        if (before == null || !box || busyRef.current || restoringRef.current) return Promise.resolve(false);
+        if ((own && before == null) || !box || busyRef.current || restoringRef.current || baseRef.current !== base) {
+            return Promise.resolve(false);
+        }
         busyRef.current = true;
         const trip = tripOf();
-        const key = keyRef.current;
+        const still = () => baseRef.current === base && tripOf() === trip;
         const wasHeight = box.scrollHeight;
         const wasTop = box.scrollTop;
         const read = async () => {
             try {
-                const data = await ask(`before=${before}`, PAGE);
-                if (keyRef.current !== key || tripOf() !== trip) return false;
-                const advanced = data.first != null && data.first < before;
-                const moreBefore = Boolean(data.moreBefore) && advanced;
-                if (win) {
-                    const now = awayRef.current;
-                    leave({ ...now, items: merge(data.items || [], now.items),
-                            first: data.first ?? before, moreBefore });
-                } else {
-                    firstRef.current = data.first ?? before;
-                    setMore(moreBefore);
-                    setState((prev) => ({ ...prev, items: merge(data.items || [], prev.items) }));
-                }
+                const advanced = own ? await readOwn(win, before, still) : await readPast(still);
+                if (!own && !advanced) return false;
                 // The page grows over the rows the reader is on, and the box keeps them
                 // where they were — unless another list took the screen meanwhile.
                 await new Promise((resolve) => requestAnimationFrame(() => {
-                    if (keyRef.current === key && tripOf() === trip) {
-                        box.scrollTop = wasTop + (box.scrollHeight - wasHeight);
-                    }
+                    if (still()) box.scrollTop = wasTop + (box.scrollHeight - wasHeight);
                     resolve();
                 }));
                 return advanced;
             } catch (e) {
-                if (keyRef.current !== key || tripOf() !== trip) return false;
+                if (!still()) return false;
+                if (!own) {
+                    const [top, ...rest] = pastRef.current.runs;
+                    keepPast({ next: null, end: true, runs: top ? [{ ...top, more: false }, ...rest] : [] });
+                    return false;
+                }
                 if (win) {
-                    if (tripOf() === trip) leave({ ...awayRef.current, moreBefore: false });
+                    leave({ ...awayRef.current, moreBefore: false });
                 } else {
                     setMore(false);
                 }
@@ -613,12 +716,30 @@ export function useFeedWindow({ name, id, parent = "", live }) {
     };
 
     const shownItems = away ? away.items : state.items;
-    const upMore = away ? away.moreBefore : more;
-    upMoreRef.current = state.kind === "ready" && upMore;
+    const ownMore = state.kind === "ready" && (away ? away.moreBefore : more);
+    const atStart = opened && !ownMore;
+    const pastMore = Boolean(past.next || (past.runs.length && past.runs[0].more));
+    const upMore = ownMore || (atStart && pastMore);
+    const unasked = earlier && atStart && !pastMore && !past.end;
+    ownMoreRef.current = ownMore;
+    upMoreRef.current = upMore;
+    unaskedRef.current = unasked;
     const downMore = Boolean(away && away.moreAfter);
 
     useEffect(() => {
-        if (!upMore || state.kind !== "ready") return undefined;
+        if (unasked) askPast();
+    }, [unasked, base]);
+
+    const began = state.items.length ? state.items[0].at : null;
+    const alone = earlier && isLive && atStart && past.end && past.runs.length === 0;
+    useEffect(() => {
+        if (!alone || Math.abs(Date.now() - (began ? Date.parse(began) : past.since)) > YOUNG_MS) return undefined;
+        const timer = setTimeout(() => keepPast({ end: false }), FRESH_RETRY_MS);
+        return () => clearTimeout(timer);
+    }, [alone, began, past]);
+
+    useEffect(() => {
+        if (!upMore) return undefined;
         const box = feedRef.current;
         const sentinel = topRef.current;
         if (!box || !sentinel || typeof IntersectionObserver !== "function") return undefined;
@@ -628,7 +749,7 @@ export function useFeedWindow({ name, id, parent = "", live }) {
         }, { root: box, rootMargin: "300px 0px 0px 0px" });
         io.observe(sentinel);
         return () => io.disconnect();
-    }, [upMore, state.kind, shownItems.length, away]);
+    }, [upMore, state.kind, shownItems.length, away, past]);
 
     useEffect(() => {
         if (!downMore || state.kind !== "ready") return undefined;
@@ -669,7 +790,7 @@ export function useFeedWindow({ name, id, parent = "", live }) {
                     settle(box);
                     return;
                 }
-                if (!upMoreRef.current || !await loadUp()) break;
+                if (!(upMoreRef.current || unaskedRef.current) || !await loadUp()) break;
             }
         } finally {
             if (previousJumpRef.current === jump) {
@@ -705,6 +826,7 @@ export function useFeedWindow({ name, id, parent = "", live }) {
 
     return {
         state, shown: shownItems, away: Boolean(away), more: upMore, later: downMore,
+        past: atStart ? past.runs : NO_PAST.runs,
         feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay, flushFeed,
     };
 }

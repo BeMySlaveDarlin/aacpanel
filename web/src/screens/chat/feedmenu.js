@@ -81,7 +81,7 @@ function LinkMenu({ href }) {
 // so the feed finds it under the click, and does so on the way down, before
 // the message it stands in: the menu of the message would take the click
 // otherwise, and copy the whole message for the address under the pointer.
-// onOpen opens a path as a press on it does.
+// onOpen opens a path as a press on it does, and is told where it was pressed.
 export function usePieceMenu(onOpen) {
     const menu = useMenu();
     if (!menu) return undefined;
@@ -96,7 +96,7 @@ export function usePieceMenu(onOpen) {
         const hit = event.target.closest(".path");
         if (!hit) return;
         const path = hit.dataset.path;
-        menu(PathMenu, { path, onOpen: () => onOpen(path) }, `path ${path}`)(event, hit);
+        menu(PathMenu, { path, onOpen: () => onOpen(path, hit) }, `path ${path}`)(event, hit);
     };
 }
 

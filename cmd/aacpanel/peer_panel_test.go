@@ -775,6 +775,7 @@ func TestPeerRoutesClassified(t *testing.T) {
 		"GET /api/host":               "GET /peer/v1/host",
 		"GET /api/chat":               "GET /peer/v1/chat",
 		"GET /api/chat/stream":        "GET /peer/v1/chat/stream",
+		"GET /api/chat/previous":      "GET /peer/v1/chat/previous",
 		"GET /api/chat/search":        "GET /peer/v1/chat/search",
 		"GET /api/chat/image":         "GET /peer/v1/chat/image",
 		"GET /api/chat/call":          "GET /peer/v1/chat/call",

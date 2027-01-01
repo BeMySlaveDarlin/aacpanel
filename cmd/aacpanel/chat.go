@@ -144,6 +144,36 @@ func (s *Server) apiChat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, body)
 }
 
+// apiChatPrevious names the conversation the session ran before this one, so
+// the feed can go on above its start: {} where the conversation began by
+// itself. An agent has no such conversation, its feed is part of its parent's.
+func (s *Server) apiChatPrevious(w http.ResponseWriter, r *http.Request) {
+	target, err := s.chatTarget(r, r.URL.Query().Get("session"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	if target.Subagent != "" || s.db == nil {
+		writeJSON(w, map[string]any{})
+		return
+	}
+	host, err := s.db.HostID(r.Context(), s.hostName)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	previous, err := s.db.Previous(r.Context(), host, target.Session)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if previous == nil {
+		writeJSON(w, map[string]any{})
+		return
+	}
+	writeJSON(w, map[string]any{"conversation": previous.Conversation, "at": previous.At, "reason": previous.Reason})
+}
+
 // apiChatSearch finds a question in the whole of a conversation. The search
 // runs on the host, where the transcript lies: the screen holds only the
 // window it has loaded, and the service has no parser of transcripts.

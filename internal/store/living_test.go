@@ -959,7 +959,7 @@ func TestKeepLivingUpdateCountAndTransitionsPG(t *testing.T) {
 	// Conversation move retires old conversation; next census does not rewrite it or the 500 closed rows.
 	oldConv := live[0].Conversation
 	movedConv := "moved-conv"
-	if err := s.MoveConversation(t.Context(), host, oldConv, movedConv, "moved-sess", t3.Add(500*time.Millisecond)); err != nil {
+	if err := s.MoveConversation(t.Context(), host, oldConv, movedConv, "moved-sess", SwitchMove, t3.Add(500*time.Millisecond)); err != nil {
 		t.Fatal(err)
 	}
 	afterMove := livingVersions(t, pool, host, "boot-1")

@@ -2,8 +2,13 @@ package store
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"aacpanel/deploy/migrations"
 )
 
 func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
@@ -104,7 +109,7 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 	}
 
 	movedAt := now.Add(5 * time.Second)
-	if err := s.MoveConversation(t.Context(), hostID, oldID, newID, "lab-renamed", movedAt); err != nil {
+	if err := s.MoveConversation(t.Context(), hostID, oldID, newID, "lab-renamed", SwitchReset, movedAt); err != nil {
 		t.Fatal(err)
 	}
 
@@ -227,7 +232,7 @@ func TestMoveConversationMigratesLiveStateAndRetiresOldPG(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = pool.Exec(context.Background(), `DELETE FROM session_restarts WHERE conversation=$1`, childNewID)
 	})
-	if err := s.MoveConversation(t.Context(), hostID, childID, childNewID, "child", movedAt); err != nil {
+	if err := s.MoveConversation(t.Context(), hostID, childID, childNewID, "child", SwitchReset, movedAt); err != nil {
 		t.Fatal(err)
 	}
 	var closeFinish string
@@ -283,7 +288,7 @@ func TestMoveAndHealConversationMoveActiveConvertCyclePG(t *testing.T) {
 	if err := s.BeginConvert(t.Context(), convA, "shop", "codex", true, now); err != nil {
 		t.Fatalf("BeginConvert(A): %v", err)
 	}
-	if err := s.MoveConversation(t.Context(), hostID, convA, convB, "shop-renamed", movedAt); err != nil {
+	if err := s.MoveConversation(t.Context(), hostID, convA, convB, "shop-renamed", SwitchReset, movedAt); err != nil {
 		t.Fatalf("MoveConversation(A->B): %v", err)
 	}
 	var session, finish string
@@ -324,7 +329,7 @@ func TestMoveAndHealConversationMoveActiveConvertCyclePG(t *testing.T) {
 	if err := s.BeginConvert(t.Context(), convD, "shop", "agy", false, now); err != nil {
 		t.Fatalf("BeginConvert(D): %v", err)
 	}
-	if err := s.MoveConversation(t.Context(), hostID, convC, convD, "shop", movedAt); err != nil {
+	if err := s.MoveConversation(t.Context(), hostID, convC, convD, "shop", SwitchReset, movedAt); err != nil {
 		t.Fatalf("MoveConversation(C->D) on existing target convert failed: %v", err)
 	}
 	converts, err = s.ConvertTargets(t.Context())
@@ -444,7 +449,7 @@ func TestMoveActsAndHealTransferOpenRequestsChainsAndClaimsPG(t *testing.T) {
 
 	// 1. MoveActs (convert path with session rename).
 	convertedAt := now.Add(10 * time.Second)
-	if err := s.MoveActs(t.Context(), convFrom, convTo, "codex-beef0001", "convert", convertedAt); err != nil {
+	if err := s.MoveActs(t.Context(), hostID, convFrom, convTo, "codex-beef0001", SwitchConvert, convertedAt); err != nil {
 		t.Fatalf("MoveActs: %v", err)
 	}
 	for label, id := range map[string]string{
@@ -519,5 +524,181 @@ func TestMoveActsAndHealTransferOpenRequestsChainsAndClaimsPG(t *testing.T) {
 	}
 	if peer != "lead-healed" || peerConv != convHealed {
 		t.Errorf("after heal, peer claim = (%q, %q), want (lead-healed, %q)", peer, peerConv, convHealed)
+	}
+}
+
+// Every handover leaves its pair with what made it, and the conversation
+// before another is read from the pair.
+func TestPreviousConversationIsReadFromItsHandoverPG(t *testing.T) {
+	s := requestStore(t)
+	hostID, err := s.HostID(t.Context(), t.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherHost, err := s.HostID(t.Context(), t.Name()+"-other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	want := func(host int, conversation, from, reason string, at time.Time) {
+		t.Helper()
+		got, err := s.Previous(t.Context(), host, conversation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if from == "" {
+			if got != nil {
+				t.Errorf("before %s stands %+v, want nothing", conversation, got)
+			}
+			return
+		}
+		if got == nil || got.Conversation != from || got.Reason != reason || !got.At.Equal(at) {
+			t.Errorf("before %s stands %+v, want %s by %q at %v", conversation, got, from, reason, at)
+		}
+	}
+
+	if err := s.MoveActs(t.Context(), hostID, "prev-a", "prev-b", "lab", SwitchRestart, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveActs(t.Context(), hostID, "prev-b", "prev-c", "lab", SwitchConvert, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveConversation(t.Context(), hostID, "prev-c", "prev-d", "lab", SwitchMove, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	want(hostID, "prev-b", "prev-a", SwitchRestart, now)
+	want(hostID, "prev-c", "prev-b", SwitchConvert, now.Add(time.Minute))
+	want(hostID, "prev-d", "prev-c", SwitchMove, now.Add(2*time.Minute))
+	want(hostID, "prev-a", "", "", now)
+	want(otherHost, "prev-b", "", "", now)
+
+	// The census saw the switch before the reply of the reset came: the pair
+	// healed without a reason takes the reason of the action, and keeps it when
+	// the census comes round again.
+	switched := now.Add(3 * time.Minute)
+	if healed, err := s.HealConversationSwitch(t.Context(), hostID, "prev-d", "prev-e", "lab", switched, switched); err != nil || !healed {
+		t.Fatalf("heal = (%v, %v), want (true, nil)", healed, err)
+	}
+	want(hostID, "prev-e", "prev-d", "", switched)
+	if err := s.MoveConversation(t.Context(), hostID, "prev-d", "prev-e", "lab", SwitchReset, switched.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if healed, err := s.HealConversationSwitch(t.Context(), hostID, "prev-d", "prev-e", "lab", switched, switched.Add(5*time.Second)); err != nil || healed {
+		t.Fatalf("heal of a pair already moved = (%v, %v), want (false, nil)", healed, err)
+	}
+	want(hostID, "prev-e", "prev-d", SwitchReset, switched)
+}
+
+// The migration finds the pairs of restarts made before they were recorded,
+// and finds none where what followed a conversation is not known for its
+// replacement.
+func TestRestartsAlreadyDoneGetTheirPairPG(t *testing.T) {
+	s := requestStore(t)
+	pool, err := s.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	for _, table := range []string{"session_switches", "session_restarts", "session_living"} {
+		if _, err := tx.Exec(t.Context(), `CREATE TEMP TABLE `+table+` (LIKE `+table+` INCLUDING ALL) ON COMMIT DROP`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `ALTER TABLE session_switches DROP COLUMN reason`); err != nil {
+		t.Fatal(err)
+	}
+
+	day := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	hour := func(h float64) time.Time { return day.Add(time.Duration(h * float64(time.Hour))) }
+	for _, row := range []struct {
+		boot, conversation, session, cwd string
+		seen                             float64
+	}{
+		// Two restarts in a row, the first conversation seen over two boots:
+		// only where it was seen last says what followed it.
+		{"one", "chain-1", "lab", "/srv/lab", 1},
+		{"one", "chain-0", "lab", "/srv/lab", 2},
+		{"two", "chain-1", "lab", "/srv/lab", 3},
+		{"two", "chain-2", "lab", "/srv/lab", 5},
+		{"two", "chain-3", "lab", "/srv/lab", 9},
+		// The same name in another place, and another name in the same one.
+		{"two", "chain-elsewhere", "lab", "/srv/other", 3.5},
+		{"two", "chain-neighbour", "lab-2", "/srv/lab", 3.6},
+		// Nobody restarted it: the next one is a start of its own.
+		{"two", "plain-1", "plain", "/srv/plain", 3},
+		{"two", "plain-2", "plain", "/srv/plain", 4},
+		// Closed with its cycle open, and restarted no more.
+		{"two", "closed-1", "closed", "/srv/closed", 3},
+		{"two", "closed-2", "closed", "/srv/closed", 4},
+		// Called off by the person.
+		{"two", "off-1", "off", "/srv/off", 3},
+		{"two", "off-2", "off", "/srv/off", 4},
+		// Restarted, and resumed from the archive much later.
+		{"two", "resumed-1", "resumed", "/srv/resumed", 8},
+		{"two", "resumed-2", "resumed", "/srv/resumed", 9},
+		// Wrapped up rather than restarted.
+		{"two", "wrapped-1", "wrapped", "/srv/wrapped", 3},
+		{"two", "wrapped-2", "wrapped", "/srv/wrapped", 4},
+		// Its pair is known already.
+		{"two", "known-1", "known", "/srv/known", 3},
+		{"two", "known-2", "known", "/srv/known", 4},
+	} {
+		if _, err := tx.Exec(t.Context(), `
+			INSERT INTO session_living (host_id, boot_id, conversation, session, cwd, agent, outside, seen_at)
+			VALUES (1, $1, $2, $3, $4, 'claude', false, $5)`,
+			row.boot, row.conversation, row.session, row.cwd, hour(row.seen)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, row := range []struct {
+		conversation, finish string
+		commanded            float64
+		attempts             int
+		off                  bool
+	}{
+		{"chain-1", PrepareRestart, 2.9, 1, false},
+		{"chain-2", PrepareReset, 4.9, 2, false},
+		{"closed-1", PrepareRestart, 2.9, 0, false},
+		{"off-1", PrepareRestart, 2.9, 1, true},
+		{"resumed-1", PrepareRestart, 2.9, 1, false},
+		{"wrapped-1", PrepareFinalize, 2.9, 1, false},
+		{"known-1", PrepareReset, 2.9, 1, false},
+	} {
+		if _, err := tx.Exec(t.Context(), `
+			INSERT INTO session_restarts (conversation, session, commanded_at, done, finish, attempts, cancelled_at)
+			VALUES ($1, '', $2, true, $3, $4, CASE WHEN $5 THEN $2::timestamptz END)`,
+			row.conversation, hour(row.commanded), row.finish, row.attempts, row.off); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `
+		INSERT INTO session_switches (host_id, from_conversation, to_conversation, switched_at)
+		VALUES (1, 'known-1', 'known-0', $1)`, hour(3)); err != nil {
+		t.Fatal(err)
+	}
+
+	migration, err := migrations.FS.ReadFile("113_previous_conversation.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(t.Context(), string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := tx.Query(t.Context(), `
+		SELECT from_conversation || ' > ' || to_conversation || ' ' || reason FROM session_switches ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"chain-1 > chain-2 restart", "chain-2 > chain-3 reset", "known-1 > known-0 "}
+	if !slices.Equal(got, want) {
+		t.Errorf("the pairs are %q, want %q", got, want)
 	}
 }

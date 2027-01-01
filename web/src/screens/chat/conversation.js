@@ -32,6 +32,7 @@ import { agentFeedId, SubChat } from "./subchat.js";
 import { FilesButton, RepoView, useRepo } from "../repo/view.js";
 import { onShelf, sealed, signal } from "../repo/notes.js";
 import { FeedRow, FeedWrites } from "./rows.js";
+import { PastRun } from "./pastrun.js";
 import { useSteady } from "../../ui/pure.js";
 import { callsOf, FeedGrid } from "./timeline.js";
 import { CommandSheet } from "./command.js";
@@ -118,8 +119,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     useViewing(live ? name : "");
     const [sub, setSub] = useState(null);
     const {
-        state, shown, away, more, later, feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay, flushFeed,
-    } = useFeedWindow({ name, id, live: live && !sub });
+        state, shown, past, away, more, later, feedRef, bindFeed, topRef, bottomRef, onScroll, atEnd, toEnd, show, hasPrevious, toPrevious, stay, flushFeed,
+    } = useFeedWindow({ name, id, live: live && !sub, earlier: true });
     const [calls, setCalls] = useState(null);
     const [look, setLook] = useState(null);
     const [quick, setQuick] = useState(null);
@@ -321,6 +322,13 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         }
         setLook({ kind: "file", path: resolved.path });
     }, [here, repoRoot, repoAvailable, repo.openFile]);
+    // A path pressed in the words of an earlier conversation is a file of that
+    // conversation, whatever lies at it in the directory of this one.
+    const openPathAt = useCallback((raw, el) => {
+        const grid = el.closest(".feedgrid[data-of]");
+        if (grid) setLook({ kind: "file", path: parsePathRef(raw).path, of: grid.dataset.of });
+        else openPath(raw);
+    }, [openPath]);
     const links = useSessionLinks({
         snapshot,
         selfName: name,
@@ -377,7 +385,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         return () => { alive = false; };
     }, [id]);
 
-    const feedBriefs = state.items.filter((item) => item.role === "brief").map((item) => item.id).join("|");
+    const feedBriefs = [...past.flatMap((run) => run.items), ...state.items]
+        .filter((item) => item.role === "brief").map((item) => item.id).join("|");
     useEffect(() => {
         if (!id || remote) return undefined;
         let alive = true;
@@ -489,7 +498,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         const queue = queueOf(row);
         return queue && html`<${TakeBack} row=${row} ...${queue} />`;
     };
-    const pieceMenu = usePieceMenu(openPath);
+    const pieceMenu = usePieceMenu(openPathAt);
 
     // A row just sent grows the feed the way a new item does, and a feed at
     // its end follows it the same way — or the message stands under the edge
@@ -515,7 +524,8 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         return () => clearTimeout(timer);
     }, [answer]);
 
-    const openAgent = (agent) => {
+    // of names the earlier conversation an agent was started by.
+    const openAgent = (agent, of = "") => {
         if (agent.kind === "session") {
             if (!agent.session || !onOpenChat) return;
             const targetName = remoteNodeId ? prefixKey(remoteNodeId, stripKey(agent.session)) : agent.session;
@@ -523,10 +533,10 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             onOpenChat({ name: targetName, id: agent.id || null, live: true });
             return;
         }
-        const feedId = agentFeedId(id, agent);
+        const feedId = agentFeedId(of || id, agent);
         if (!feedId) return;
         setLook(null);
-        setSub({ ...agent, feedId });
+        setSub({ ...agent, feedId, of });
     };
 
     // What the rows of the feed are handed, and what the feed lends them,
@@ -536,6 +546,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
     const late = useRef({});
     const onPage = useCallback((card) => setLook({ kind: "artifact", card }), []);
     const onFile = useCallback((file, files) => setLook({ kind: "file", ...file, files }), []);
+    const fileOf = (of) => (of ? (file, files) => setLook({ kind: "file", ...file, files, of }) : onFile);
     const onCommand = useCallback((row) => setLook({ kind: "command", item: row }), []);
     const onShell = useCallback((row) => setLook({ kind: "shell", item: row }), []);
     const onAgent = useSteady(openAgent);
@@ -1027,13 +1038,13 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
             onOpen=${openBrief} onSession=${() => sentBrief(current.id)} onGone=${() => goneBrief(current.id)} />` : null;
 
     if (sub) {
-        const fresh = ((state.work && state.work.agents) || []).find((a) => a.id === sub.id);
+        const fresh = !sub.of && ((state.work && state.work.agents) || []).find((a) => a.id === sub.id);
         const shownSub = fresh ? { ...sub, ...fresh } : sub;
-        const subConvId = id || (live && live.sessionId) || (effectiveArchive && effectiveArchive.sessionId) || "";
+        const subConvId = sub.of || id || (live && live.sessionId) || (effectiveArchive && effectiveArchive.sessionId) || "";
         return html`<${PathRoot.Provider} value=${pathRoot}>
             <${LinkContext.Provider} value=${links}>
                 <${SubChat} session=${name} id=${sub.feedId} parent=${isAgy(shownSub) ? subConvId : ""} agent=${shownSub}
-                            live=${Boolean(live)} onBack=${() => setSub(null)} />
+                            live=${Boolean(live) && !sub.of} onBack=${() => setSub(null)} />
             <//>
         <//>`;
     }
@@ -1157,7 +1168,7 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 if (codecopy.fromClick(event, toast)) return;
                 if (codecopy.fromInline(event)) return;
                 const hit = event.target.closest && event.target.closest(".path");
-                if (hit) openPath(hit.dataset.path);
+                if (hit) openPathAt(hit.dataset.path, hit);
             }}
             onContextMenuCapture=${pieceMenu}
             onScroll=${onScroll}
@@ -1168,14 +1179,18 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                 ${!remote && html`<p class="hint">The feed is parsed by aacpanel-agent on the host: without it the chat is
                 unavailable, while the other screens work.</p>`}
             `}
+            ${more && html`
+                <div class="mearlier" ref=${topRef}>there is more above</div>
+            `}
+            ${past.map((run) => html`<${PastRun} key=${run.id} run=${run} session=${name} wide=${wide}
+                acts=${acts} copies=${copies} briefs=${briefs} shelved=${shelved} secrets=${secrets}
+                onLook=${setLook} onCalls=${setCalls} onAgent=${onAgent}
+                onBrief=${remote ? null : openBrief} onStay=${stay} />`)}
             ${state.kind === "fresh" && html`
                 <p class="empty">The conversation has not started yet — the feed appears with the first message.</p>
             `}
             ${state.kind === "ready" && state.items.length === 0 && waiting.length === 0 && html`
                 <p class="empty">Nothing has been said in this conversation yet.</p>
-            `}
-            ${more && html`
-                <div class="mearlier" ref=${topRef}>there is more above</div>
             `}
             ${state.note && html`<p class="hint warn">${state.note}</p>`}
             <${FeedWrites.Provider} value=${lent}>
@@ -1314,9 +1329,11 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
         />`}
 
         <${Sheet} open=${Boolean(calls)} onClose=${() => setCalls(null)} label="tool calls" inner>
-            <${Calls} session=${name} id=${id} calls=${calls ? calls.list : []} turn=${calls && calls.turn}
-                      first=${calls && calls.first}
-                      onFile=${onFile} to=${parts.toBackground} />
+            <${PlaceContext.Provider} value=${calls && calls.of ? null : placeActions}>
+                <${Calls} session=${name} id=${(calls && calls.of) || id} calls=${calls ? calls.list : []} turn=${calls && calls.turn}
+                          first=${calls && calls.first}
+                          onFile=${fileOf(calls && calls.of)} to=${calls && calls.of ? null : parts.toBackground} />
+            <//>
         <//>
 
         <${Sheet} open=${Boolean(look) && look.kind !== "file"} onClose=${() => setLook(null)}
@@ -1363,12 +1380,12 @@ export function Conversation({ name, id, live, archive, exec, snapshot, wait = n
                                     exec=${exec} onAgent=${openAgent} agy=${isAgy(live || effectiveArchive)}
                                     pages=${myPages} briefs=${myBriefs} onBrief=${openBrief}
                                     onPage=${(card) => setLook({ kind: "artifact", card })} />`
-                : html`<${Look} session=${name} id=${id} look=${look}
+                : html`<${Look} session=${name} id=${look.of || id} look=${look}
                                  onBack=${pageLook(look) ? () => setLook(null) : undefined} />`)}
         <//>
 
-        ${look && look.kind === "file" && html`<${Look} session=${name} id=${id} look=${look}
-            onClose=${() => setLook(null)} onFile=${onFile} onQuote=${writable ? takeQuote : null} />`}
+        ${look && look.kind === "file" && html`<${Look} session=${name} id=${look.of || id} look=${look}
+            onClose=${() => setLook(null)} onFile=${fileOf(look.of)} onQuote=${writable ? takeQuote : null} />`}
 
         ${taskSheet && html`<${TaskSheet} task=${taskSheet} onClose=${() => setTaskSheet(null)} />`}
 

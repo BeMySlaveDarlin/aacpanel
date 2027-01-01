@@ -124,6 +124,7 @@ var peerScopePolicies = map[string]peerScopePolicy{
 			"GET /peer/v1/events",
 			"GET /peer/v1/chat",
 			"GET /peer/v1/chat/stream",
+			"GET /peer/v1/chat/previous",
 			"GET /peer/v1/chat/search",
 			"GET /peer/v1/chat/image",
 			"GET /peer/v1/chat/call",
@@ -286,6 +287,7 @@ func (s *Server) peerRoutes() *http.ServeMux {
 	add("GET /peer/v1/events", s.trackPeerStream(s.apiPeerEvents))
 	add("GET /peer/v1/chat", s.apiChat)
 	add("GET /peer/v1/chat/stream", s.trackPeerStream(s.apiChatStream))
+	add("GET /peer/v1/chat/previous", s.apiChatPrevious)
 	add("GET /peer/v1/chat/search", s.apiChatSearch)
 	add("GET /peer/v1/chat/image", s.apiChatImage)
 	add("GET /peer/v1/chat/call", s.apiChatCall)

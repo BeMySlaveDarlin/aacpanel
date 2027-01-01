@@ -2,11 +2,68 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// The reasons a session goes on in another conversation, as session_switches
+// keeps them and the feed names them.
+const (
+	SwitchRestart = "restart"
+	SwitchReset   = "reset"
+	SwitchConvert = "convert"
+	SwitchMove    = "move"
+	SwitchClear   = "clear"
+)
+
+// PreviousConversation is the conversation another one took over from: when it
+// was replaced and by what, the reason empty where nobody recorded it.
+type PreviousConversation struct {
+	Conversation string
+	At           time.Time
+	Reason       string
+}
+
+// Previous finds the conversation this one took over from, nil where it began
+// by itself.
+func (s *Store) Previous(ctx context.Context, host int, conversation string) (*PreviousConversation, error) {
+	pool, err := s.Pool()
+	if err != nil {
+		return nil, err
+	}
+	var p PreviousConversation
+	err = pool.QueryRow(ctx, `
+		SELECT from_conversation, switched_at, reason FROM session_switches
+		WHERE host_id = $1 AND to_conversation = $2
+		ORDER BY switched_at DESC LIMIT 1`, host, conversation).Scan(&p.Conversation, &p.At, &p.Reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the conversation before %s: %w", conversation, Unavailable(err))
+	}
+	return &p, nil
+}
+
+// recordSwitch keeps the pair of a handover and reports whether it changed
+// anything. A healed pair knows no reason, and the census can heal a switch
+// while the reply of its action is still on the way: the action then adds the
+// reason to the pair it finds.
+func recordSwitch(ctx context.Context, tx pgx.Tx, host int, from, to, reason string, at time.Time) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO session_switches (host_id, from_conversation, to_conversation, switched_at, reason)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (host_id, from_conversation, to_conversation) DO UPDATE SET reason = excluded.reason
+		WHERE session_switches.reason = '' AND excluded.reason <> ''`,
+		host, from, to, at, reason)
+	if err != nil {
+		return false, fmt.Errorf("recording switch %s -> %s: %w", from, to, err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
 
 // MoveConversation transfers live, conversation-keyed service state from an old
 // conversation to its in-process replacement after a context reset or /clear:
@@ -25,9 +82,9 @@ import (
 //     active restart/reset cycle on the old conversation is marked done so it
 //     does not re-trigger on the fresh context;
 //   - seen marks (session_seen) carry over when the new conversation has none;
-//   - the switch is recorded persistently in session_switches so census healing
-//     does not replay the transfer after a service restart.
-func (s *Store) MoveConversation(ctx context.Context, host int, from, to, session string, at time.Time) error {
+//   - the switch is recorded persistently in session_switches with its reason,
+//     so census healing does not replay the transfer after a service restart.
+func (s *Store) MoveConversation(ctx context.Context, host int, from, to, session, reason string, at time.Time) error {
 	if from == "" || to == "" || from == to {
 		return nil
 	}
@@ -44,27 +101,22 @@ func (s *Store) MoveConversation(ctx context.Context, host int, from, to, sessio
 	if err := moveConversationTx(ctx, tx, host, from, to, session, at); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO session_switches (host_id, from_conversation, to_conversation, switched_at)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (host_id, from_conversation, to_conversation) DO NOTHING`,
-		host, from, to, at); err != nil {
-		return fmt.Errorf("recording switch %s -> %s: %w", from, to, err)
+	if _, err := recordSwitch(ctx, tx, host, from, to, reason, at); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
 
 // MoveActs transfers live act state from a replaced conversation to its
 // replacement after a restart or conversion: open ask acts are withdrawn under
-// askReason, while open or failed requests (do, secret), chains with an
+// reason, while open or failed requests (do, secret), chains with an
 // undelivered summary notice, unseen calls, and open claims follow to the new
-// conversation and session name.
-func (s *Store) MoveActs(ctx context.Context, from, to, session, askReason string, at time.Time) error {
+// conversation and session name. The pair is recorded with them. Healing never
+// waits for such a pair: it repairs a switch inside one process, and the
+// conversation a restart or a conversion ends in was started by a new one.
+func (s *Store) MoveActs(ctx context.Context, host int, from, to, session, reason string, at time.Time) error {
 	if from == "" || to == "" || from == to {
 		return nil
-	}
-	if askReason == "" {
-		askReason = "reset"
 	}
 	pool, err := s.Pool()
 	if err != nil {
@@ -76,7 +128,10 @@ func (s *Store) MoveActs(ctx context.Context, from, to, session, askReason strin
 	}
 	defer tx.Rollback(context.Background())
 
-	if err := moveActsTx(ctx, tx, from, to, session, askReason, at); err != nil {
+	if err := moveActsTx(ctx, tx, from, to, session, reason, at); err != nil {
+		return err
+	}
+	if _, err := recordSwitch(ctx, tx, host, from, to, reason, at); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -136,15 +191,11 @@ func (s *Store) HealConversationSwitch(ctx context.Context, host int, from, to, 
 	if !switchedAt.IsZero() {
 		recordedAt = switchedAt
 	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO session_switches (host_id, from_conversation, to_conversation, switched_at)
-		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (host_id, from_conversation, to_conversation) DO NOTHING`,
-		host, from, to, recordedAt)
+	fresh, err := recordSwitch(ctx, tx, host, from, to, "", recordedAt)
 	if err != nil {
-		return false, fmt.Errorf("checking switch %s -> %s: %w", from, to, err)
+		return false, err
 	}
-	if tag.RowsAffected() == 0 {
+	if !fresh {
 		return false, tx.Commit(ctx)
 	}
 

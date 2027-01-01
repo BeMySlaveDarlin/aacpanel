@@ -16,6 +16,7 @@ const ALLOWED_ROUTES = new Set([
     "host",
     "chat",
     "chat/stream",
+    "chat/previous",
     "chat/search",
     "chat/image",
     "chat/call",

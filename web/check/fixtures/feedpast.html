@@ -1,0 +1,272 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/dist/bundle.css">
+<style>html,body{height:100%;margin:0}.shell{height:100%;--nav-clear:0px}.body{height:100%;display:flex;flex-direction:column;box-sizing:border-box}</style>
+<script type="importmap">{"imports":{"preact":"/vendor/preact.mjs","preact/hooks":"/vendor/preact-hooks.mjs","htm":"/vendor/htm.mjs"}}</script>
+<div class="shell no-nav"><main class="body" id="root"></main></div>
+<script type="module">
+// A session restarted twice: the conversation it is in, and the two it ran
+// before, one under another agent. The three hold the same positions, since a
+// position is a place in a file of its own. The fixture reads up through both
+// switches, opens things from both sides of one, leaves and comes back, opens a
+// session with nothing said in it yet, and one whose past cannot be read. The
+// oldest conversation is said to follow the present one: a chain that comes
+// round is read once.
+import { h, options, render } from "preact";
+import { Chat } from "/src/screens/chat.js";
+import { MenuHost } from "/src/desktop/menu.js";
+import { GateHost } from "/src/actions/gate.js";
+import { ToastHost } from "/src/ui/toasts.js";
+import { counted, quiet } from "/check/fixtures/quiet.js";
+
+const id = (n) => `0b6c1a2e-3d4f-4a5b-8c6d-00000000000${n}`;
+const NOW = id(1), MID = id(2), OLD = id(3), FRESH = id(4), DENIED = id(5), LOST = id(6), GONE = id(7), LONG = id(8), YOUNG = id(9);
+const long = "Read the output and check the build result. ".repeat(120);
+const at = "2027-01-02T01:40:00Z";
+const person = (who, pos) => ({ role: "me", pos, at, text: `${who} question ${pos}` });
+const answer = (who, pos) => ({ role: "ai", pos, at, text: `${who} answer ${pos}. ${long}` });
+const work = (who) => [person(who, 10), answer(who, 11),
+    { role: "tools", pos: 30, run: 30, kind: "bash", at, calls: [{ name: "Bash", arg: `${who} build`, pos: 30, index: 0, at }] },
+    answer(who, 31),
+    { role: "sent", pos: 40, at, files: [{ path: `/srv/out/${who}.md`, name: `${who}.md` }] }];
+const step = { who: "you", text: "Press the button" };
+const talk = {
+    [NOW]: work("now"),
+    [MID]: [...work("mid"),
+        { role: "ai", pos: 50, at, text: "The plan is in `docs/plan.md`." },
+        { role: "permitted", pos: 51, at, rows: [{ tool: "Bash", subject: "mid build", decision: "allow", pos: 30, index: 0 }] },
+        { role: "taskdone", pos: 52, at, use: "u1", task: "a1b2c3", status: "completed", tokens: 1200, summary: 'Agent "Sweep" finished' },
+        { role: "request", pos: 53, at, id: "moved", title: "Still open", steps: [step] },
+        { role: "request", pos: 54, at, id: "closed", title: "Done before", steps: [step] }],
+    [OLD]: work("old"),
+    [LOST]: work("lost"),
+    [LONG]: [answer("long", 20), person("long", 21), answer("long", 22)],
+    [DENIED]: work("denied"),
+};
+const above = { [MID]: [answer("mid", 1), answer("mid", 2)], [LONG]: [answer("long", 1)] };
+const switches = {
+    [NOW]: { conversation: MID, at: "2027-01-02T01:48:00Z", reason: "restart" },
+    [MID]: { conversation: OLD, at: "2027-01-01T22:10:00Z", reason: "convert" },
+    [OLD]: { conversation: NOW, at: "2027-01-01T20:00:00Z", reason: "move" },
+    [LONG]: { conversation: MID, at: "2027-01-02T01:48:00Z", reason: "" },
+    [FRESH]: { conversation: MID, at: "2027-01-02T01:48:00Z", reason: "reset" },
+    [LOST]: { conversation: GONE, at: "2027-01-02T01:48:00Z", reason: "restart" },
+};
+const chain = (act, state) => ({ id: act, kind: "do", state, title: act, step: 1, created: at, closed: state === "open" ? null : at,
+    body: { steps: [step] }, outputs: [state === "open" ? null : { state: "done" }], answer: state === "open" ? null : { outcome: "done" } });
+const acts = { [NOW]: [chain("moved", "open")], [MID]: [chain("closed", "answered")] };
+
+const reads = [], asked = [], opened = [];
+let stream = null, drawn = 0, gate = null, held = false;
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+window.fetch = counted(async (url) => {
+    const u = new URL(String(url), location.href), p = u.searchParams, of = p.get("id");
+    if (u.pathname === "/api/chat/previous") {
+        asked.push(of);
+        // The walk reaches the start of this one before it is known what was
+        // before it.
+        if (of === LONG) await new Promise((resolve) => setTimeout(resolve, 50));
+        if (of === YOUNG && asked.filter((was) => was === YOUNG).length > 1) return json({ conversation: OLD, at, reason: "restart" });
+        return of === DENIED ? new Response("the database is down", { status: 503 }) : json(switches[of] || {});
+    }
+    if (u.pathname === "/api/chat") {
+        if (of.includes(":")) { opened.push(`agent ${of}`); return json({ items: [], moreBefore: false }); }
+        if (of === MID && gate) { held = true; await gate; }
+        reads.push(`${of}${p.has("before") ? ` before ${p.get("before")}` : ""}`);
+        if (!talk[of]) return new Response("no such conversation", { status: 404 });
+        const items = p.has("before") ? above[of] || [] : talk[of];
+        return json({ items, first: items[0]?.pos ?? null, last: items.at(-1)?.pos ?? null, total: items.length,
+                      moreBefore: !p.has("before") && Boolean(above[of]) });
+    }
+    if (u.pathname === "/api/chat/call") { opened.push(`call ${of} ${p.get("pos")}`); return json({ tool: "Bash", args: "{}", result: "ok" }); }
+    if (u.pathname === "/api/chat/file") {
+        opened.push(`file ${of} ${p.get("path")}`);
+        return json({ kind: "text", name: "a.md", path: p.get("path"), text: "text", size: 4 });
+    }
+    if (u.pathname === "/api/acts") return json({ acts: acts[p.get("session")] || [] });
+    if (u.pathname.startsWith("/api/acts/")) { opened.push(`act ${u.pathname.split("/").pop()}`); return json({ act: chain("moved", "open") }); }
+    if (u.pathname === "/api/term") return json({ available: false });
+    return json({});
+});
+window.EventSource = class {
+    constructor() { this.readyState = 1; this.on = {}; stream = this; }
+    addEventListener(type, fn) { (this.on[type] ||= []).push(fn); }
+    close() { this.readyState = 2; }
+    emit(items) { for (const fn of this.on.chat || []) fn({ data: JSON.stringify({ items }) }); }
+};
+const drawing = options.__r;
+options.__r = (vnode) => {
+    if (vnode.props && vnode.props.run && vnode.props.onCalls) drawn += 1;
+    if (drawing) drawing(vnode);
+};
+
+const root = document.getElementById("root");
+const box = () => root.querySelector(".chatfeed");
+const grids = () => [...box().querySelectorAll(".feedgrid")];
+const grid = (of) => box().querySelector(of === NOW ? ".feedgrid:not([data-of])" : `.feedgrid[data-of="${of}"]`);
+const words = (el) => el.textContent.trim().split(/[.·]/)[0].trim();
+const edge = () => box().getBoundingClientRect().top + box().clientTop;
+const until = async (ok, what) => {
+    const end = performance.now() + 5000;
+    while (!ok() && performance.now() < end) await new Promise((r) => setTimeout(r, 4));
+    if (!ok()) throw new Error(`${what} never came`);
+};
+const wide = innerWidth >= 1100;
+const show = (of) => render(h(ToastHost, null, h(GateHost, null, h(wide ? MenuHost : "main", wide ? null : { class: "body" }, h(Chat, {
+        name: "lab", id: of, live: { session: "lab", sessionId: of, status: "idle", transport: "stream", cwd: "/srv" },
+        exec: { available: true, kinds: ["session.send", "act.run"] }, onBack: () => {},
+    })))), root);
+const mount = async (of) => {
+    render(null, root); await quiet(); reads.length = 0; asked.length = 0; opened.length = 0;
+    show(of);
+    await until(() => box()?.querySelector(".feedrow, .empty"), "the feed"); await quiet();
+};
+const scrollTo = async (top) => { box().scrollTop = top; box().dispatchEvent(new Event("scroll")); await quiet(); };
+// climb goes to the top of what is loaded and says how far the message that
+// stood there moved while the piece above it was read. A piece numbers the rows
+// of its grid anew and draws them again, so the message is found by its words.
+const said = () => [...box().querySelectorAll(".msg")];
+const climb = async () => {
+    await quiet();
+    const first = said()[0], is = first && words(first);
+    box().scrollTop = 0;
+    const was = first ? first.getBoundingClientRect().top : 0;
+    box().dispatchEvent(new Event("scroll")); await quiet();
+    return first ? Math.round(Math.abs(said().find((el) => words(el) === is).getBoundingClientRect().top - was)) : 0;
+};
+// The switch between two conversations is the last row of the one above it.
+const lines = () => [...box().querySelectorAll(".feedgrid[data-of] > .feedcol > .feedrow:last-child")].map(words);
+const order = () => [...box().querySelectorAll(".msg, .feedgrid[data-of] > .feedcol > .feedrow:last-child")].map(words)
+    .filter((line) => / (question|answer) \d|switched|restarted/.test(line));
+const press = async (el, what) => {
+    if (!el) throw new Error(`nothing to press: ${what}`);
+    const was = opened.length;
+    el.click(); await until(() => opened.length > was, what); await quiet();
+};
+const out = {};
+window.preview = { mount, climb, scrollTo, box };
+(async () => {
+    try {
+        await mount(NOW);
+        if (new URLSearchParams(location.search).has("preview")) { window.done = { ready: true }; return; }
+        out.opened = { reads: [...reads], asked: [...asked] };
+        out.moved = [await climb(), await climb(), await climb()];
+        out.reads = [...reads];
+        out.asked = [...asked];
+        await climb();
+        out.order = order();
+        out.stamped = [...box().querySelectorAll(".mnote")].every((el) => /\d\d:\d\d/.test(el.textContent));
+        out.ended = !box().querySelector(".mearlier") && reads.length === out.reads.length;
+        out.places = box().querySelectorAll('.feedrow[data-pos="11"]').length;
+
+        drawn = 0;
+        stream.emit([{ role: "ai", pos: 60, at, text: "One more line." }]);
+        await until(() => box().querySelector('.feedrow[data-pos="60"]'), "the new row"); await quiet();
+        out.redrawn = drawn;
+
+        // The moved request leads to its sheet and has nothing to press in its
+        // row; the one closed before the switch says how it ended.
+        const mid = grid(MID);
+        out.buttons = mid.querySelectorAll(".btn, .skfill, .claimwithdraw").length;
+        out.closed = Boolean(mid.querySelector(".mchain") && /1 of 1 done/.test(mid.querySelector(".mchain").textContent));
+        await press(mid.querySelector(".actmarker"), "the sheet of the request");
+
+        const openCall = async (of) => {
+            grid(of).querySelector(".railbadge.k-bash, .tlentry").click();
+            await until(() => document.querySelector(".calltime .callnode"), "the calls"); await quiet();
+            await press(document.querySelector(".calltime .callnode"), "the call");
+        };
+        await openCall(MID);
+        await openCall(NOW);
+        await press(grid(MID).querySelector(".sent .mfile"), "the file sent");
+        await press(grid(MID).querySelector(".path"), "the path in the words");
+        await press(grid(NOW).querySelector(".sent .mfile"), "the file sent");
+        // At a desk a path has a menu, and its Open is the press.
+        if (wide) {
+            await press({ click: () => {
+                grid(MID).querySelector(".path").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+                until(() => document.querySelector('[role="menuitem"]'), "the menu")
+                    .then(() => document.querySelector('[role="menuitem"]').click());
+            } }, "the path from its menu");
+        }
+        await press(grid(MID).querySelector(".permitted .opens"), "the call allowed");
+        await press(grid(MID).querySelector(".mtask"), "the agent");
+        out.opens = [...opened];
+
+        // Left in the middle of an earlier conversation, at a position the
+        // present one has as well.
+        await mount(NOW); await climb();
+        const left = grid(MID).querySelectorAll(".feedrow")[2];
+        await scrollTo(box().scrollTop + left.getBoundingClientRect().top - edge());
+        await mount(NOW);
+        out.back = words([...box().querySelectorAll(".feedgrid:not([data-of]) .msg")]
+            .find((el) => el.getBoundingClientRect().bottom > edge() + 1));
+
+        const up = () => root.querySelector(".feedprevious");
+        const top = () => words([...box().querySelectorAll(".msg.me[data-human]")]
+            .find((el) => el.getBoundingClientRect().top >= edge() - 1) || box());
+        await mount(LONG); await scrollTo(box().scrollHeight);
+        out.walk = [];
+        for (const want of ["long question 21", "mid question 10", "old question 10"]) {
+            up().click(); await until(() => top() === want, want); await quiet();
+            out.walk.push(top());
+        }
+
+        // The place left is out of the tail: a window is read around it, and
+        // what stands above the start is above the window. Back at the end the
+        // start is not read yet, and the past waits for it without being lost.
+        await scrollTo(box().scrollTop + said().find((el) => words(el) === "long answer 1").getBoundingClientRect().top - edge() + 1);
+        await mount(LONG); await climb();
+        const end = root.querySelector(".feedaway");
+        out.around = { away: Boolean(end), runs: lines() };
+        end.click(); await quiet();
+        out.tail = { more: Boolean(box().querySelector(".mearlier")), runs: lines() };
+        await climb(); await climb();
+        out.again = { runs: lines(), reads: reads.filter((read) => read === MID).length };
+
+        // Another conversation takes the screen while the one above is read,
+        // and the piece comes when that one is open.
+        await mount(NOW);
+        let release;
+        gate = new Promise((resolve) => { release = resolve; });
+        box().scrollTop = 0; box().dispatchEvent(new Event("scroll"));
+        await until(() => held, "the read of the one above");
+        show(DENIED);
+        await until(() => order().includes("denied question 10") && asked.includes(DENIED), "the other conversation");
+        release(); gate = null; await quiet();
+        out.swapped = order();
+        out.swappedAsked = asked.filter((of) => of === DENIED).length;
+
+        await mount(FRESH);
+        const empty = box().querySelector(".empty");
+        out.fresh = {
+            lines: lines(), word: words(empty), failed: Boolean(box().querySelector(".hint.crit")),
+            under: Boolean(grid(MID).compareDocumentPosition(empty) & Node.DOCUMENT_POSITION_FOLLOWING),
+            inView: empty.getBoundingClientRect().bottom <= box().getBoundingClientRect().bottom + 1,
+            moved: await climb(),
+        };
+        // A picture that comes late grows the feed under the reader.
+        const stood = said()[0].getBoundingClientRect().top;
+        grid(MID).style.paddingBottom = "40px"; await quiet();
+        out.fresh.held = Math.round(Math.abs(said()[0].getBoundingClientRect().top - stood));
+
+        // A restart answers after its conversation is on screen: the first
+        // answer knows nothing of the one before it. The wait is cut short.
+        const real = window.setTimeout;
+        window.setTimeout = (fn, ms, ...rest) => real(fn, ms === 3000 ? 20 : ms, ...rest);
+        talk[YOUNG] = [{ role: "ai", pos: 10, at: new Date().toISOString(), text: "young answer 10." }];
+        await mount(YOUNG);
+        await until(() => lines().length, "the past of a young conversation"); await quiet();
+        out.young = lines();
+        window.setTimeout = real;
+
+        out.refused = {};
+        for (const [name, of] of [["previous", DENIED], ["feed", LOST]]) {
+            await mount(of); await climb();
+            out.refused[name] = { rows: box().querySelectorAll(".feedgrid:not([data-of]) .msg").length, runs: lines().length,
+                failed: Boolean(box().querySelector(".hint.crit, .hint.warn")), more: Boolean(box().querySelector(".mearlier")) };
+        }
+    } catch (error) { out.error = String(error.stack || error); }
+    window.done = out;
+})();
+</script>

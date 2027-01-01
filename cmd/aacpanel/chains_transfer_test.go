@@ -163,6 +163,23 @@ func assertTransferActs(t *testing.T, srv *Server, ids seededTransferActs, oldCo
 	}
 }
 
+// assertPrevious checks that a handover left its pair: the conversation before
+// the new one is the old one, with what replaced it.
+func assertPrevious(t *testing.T, srv *Server, oldConv, newConv, reason string) {
+	t.Helper()
+	hostID, err := srv.db.HostID(t.Context(), srv.hostName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := srv.db.Previous(t.Context(), hostID, newConv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got.Conversation != oldConv || got.Reason != reason || got.At.IsZero() {
+		t.Errorf("before %s stands %+v, want %s by %q", newConv, got, oldConv, reason)
+	}
+}
+
 func TestActsFollowSwitchesPG(t *testing.T) {
 	const peerConv = "44444444-4444-4444-8444-444444444444"
 	now := time.Now().UTC().Truncate(time.Second)
@@ -186,6 +203,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatalf("panel restart = %d %s", w.Code, w.Body.String())
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "restart")
+		assertPrevious(t, srv, oldConv, newConv, store.SwitchRestart)
 	})
 
 	t.Run("session_restart tool", func(t *testing.T) {
@@ -214,6 +232,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatalf("session_restart = %d %s", w.Code, w.Body.String())
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "restart")
+		assertPrevious(t, srv, oldConv, newConv, store.SwitchRestart)
 	})
 
 	t.Run("cap restart", func(t *testing.T) {
@@ -260,6 +279,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "restart")
+		assertPrevious(t, srv, oldConv, newConv, store.SwitchRestart)
 	})
 
 	t.Run("restart recovery", func(t *testing.T) {
@@ -290,6 +310,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatalf("recovery request = %+v", req)
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "restart")
+		assertPrevious(t, srv, oldConv, newConv, store.SwitchRestart)
 	})
 
 	t.Run("convert", func(t *testing.T) {
@@ -344,6 +365,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 		}
 		_ = asked(t, sc.fake, action.SessionConvert)
 		assertTransferActs(t, sc.srv, ids, oldConv, newConv, newName, "convert")
+		assertPrevious(t, sc.srv, oldConv, newConv, store.SwitchConvert)
 		// Conversion cycle must finish cleanly without leaking onto newConv.
 		if remaining, err := sc.srv.db.ConvertTargets(ctx); err != nil || len(remaining) != 0 {
 			t.Errorf("ConvertTargets not cleared: %+v %v", remaining, err)
@@ -394,6 +416,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "reset")
+		assertPrevious(t, srv, oldConv, newConv, store.SwitchReset)
 	})
 
 	t.Run("move", func(t *testing.T) {
@@ -433,6 +456,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatalf("session.move = %d %s", w.Code, w.Body.String())
 		}
 		assertTransferActs(t, sc.srv, ids, oldConv, newConv, "worker", "reset")
+		assertPrevious(t, sc.srv, oldConv, newConv, store.SwitchMove)
 	})
 
 	t.Run("clear", func(t *testing.T) {
@@ -458,6 +482,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatalf("/clear = %d %s", rec.Code, rec.Body.String())
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "reset")
+		assertPrevious(t, srv, oldConv, newConv, store.SwitchClear)
 	})
 
 	t.Run("heal", func(t *testing.T) {
@@ -500,6 +525,7 @@ func TestActsFollowSwitchesPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertTransferActs(t, srv, ids, oldConv, newConv, "aacpanel-2", "reset")
+		assertPrevious(t, srv, oldConv, newConv, "")
 	})
 }
 
@@ -516,6 +542,10 @@ func TestMovedActsServeNewSessionPG(t *testing.T) {
 	s, exec := newChainServer(t)
 	s.hostName = t.Name()
 	pool, err := s.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostID, err := s.db.HostID(t.Context(), s.hostName)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,7 +606,7 @@ func TestMovedActsServeNewSessionPG(t *testing.T) {
 	})
 
 	// Move acts via Store.MoveActs (the convert/restart path) with a renamed replacement.
-	if err := s.db.MoveActs(t.Context(), oldConv, newConv, newName, "convert", now); err != nil {
+	if err := s.db.MoveActs(t.Context(), hostID, oldConv, newConv, newName, store.SwitchConvert, now); err != nil {
 		t.Fatal(err)
 	}
 

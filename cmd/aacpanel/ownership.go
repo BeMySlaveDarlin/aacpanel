@@ -11,6 +11,18 @@ import (
 	"aacpanel/internal/store"
 )
 
+// switchReasons is what each action that hands a session to another
+// conversation is kept as. A recovery open finishes an interrupted restart, and
+// the only command that hands one over is /clear.
+var switchReasons = map[action.Kind]string{
+	action.SessionRestart: store.SwitchRestart,
+	action.SessionOpen:    store.SwitchRestart,
+	action.SessionConvert: store.SwitchConvert,
+	action.SessionReset:   store.SwitchReset,
+	action.SessionMove:    store.SwitchMove,
+	action.SessionCommand: store.SwitchClear,
+}
+
 // Restart holds the pause lock through this reply, so a waking child cannot
 // read its old opener after PassOwners has changed the host's opening record.
 func (s *Server) doAction(ctx context.Context, req action.Request) (action.Response, error) {
@@ -53,14 +65,12 @@ func (s *Server) doAction(ctx context.Context, req action.Request) (action.Respo
 		err = s.db.PassPauseOwners(save, host, passed.From, passed.Conversation, passed.Name, now)
 	}
 	if err == nil {
-		if req.Kind == action.SessionReset || req.Kind == action.SessionMove || clearCmd {
-			err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, now)
-		} else {
-			askReason := "restart"
-			if req.Kind == action.SessionConvert {
-				askReason = "convert"
-			}
-			err = s.db.MoveActs(save, passed.From, passed.Conversation, passed.Name, askReason, now)
+		reason := switchReasons[req.Kind]
+		switch req.Kind {
+		case action.SessionReset, action.SessionMove, action.SessionCommand:
+			err = s.db.MoveConversation(save, host, passed.From, passed.Conversation, passed.Name, reason, now)
+		default:
+			err = s.db.MoveActs(save, host, passed.From, passed.Conversation, passed.Name, reason, now)
 		}
 	}
 	if err != nil {

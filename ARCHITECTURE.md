@@ -1108,6 +1108,20 @@ anchor outside the fresh tail; a missing row uses the nearest surviving position
 so returning there follows everything that arrived while away. A row anchor
 costs the extra window read when the tail no longer contains it.
 
+**The feed goes on above the start of a conversation with the one the session
+ran before it.** A restart, a reset, a conversion or a move to another directory
+gives the session a new conversation, and the files and answers given before it
+stay in the old transcript. Once its own rows reach the start, the feed asks
+`GET /api/chat/previous` which conversation this one took over from, and a scroll
+up reads that one by the same pages, above a line that says what ended it and
+when, and so on up the chain. Positions are places in one transcript and repeat in another, so each
+earlier conversation is a list of its own, everything opened from it is asked by
+its id, and its rows carry no position: the search and the reading position see
+only the conversation on screen. An earlier conversation is only read — nothing in
+it is answered, edited or run — and none of it reaches the model. The price is
+that a feed left inside an earlier conversation comes back at the start of the
+present one, and that a handover the host did not name leaves no way up.
+
 A chain whose current human command is running, including a reserved terminal
 awaiting launch, carries `running` in the waiting summary. Its card, move pill
 and session state stay calm: Run hands the step to the command, so it is no
@@ -1814,9 +1828,14 @@ restart and the context cycle pass the panel's pause records to that UUID and
 name while holding the pause lock. Opener and visual parent move independently;
 deadlines and sleep state remain intact. Sleeping children require a census
 newer than the handover before waking, while awake pauses keep their turn
-barrier. A transfer already completed on the host remains in a failed reply
-when a later restart step fails. A database failure is reported as an action
-failure even though the replacement process can already be running.
+barrier. Every handover leaves its pair of conversations in `session_switches`
+with what made it, in the transaction that moves the acts; the feed reads the
+pair, and the census takes one it finds for a switch already handled. A switch
+the census heals has no reason until the action's own reply adds it. Claude and
+Gemini in tmux name no conversation at a fresh start, so their restart leaves no
+pair. A transfer already completed on the host remains in a failed reply when a
+later restart step fails. A database failure is reported as an action failure
+even though the replacement process can already be running.
 
 The record survives an executor restart; resuming a closed thread from the
 archive clears it. `turn/completed` queues one delivery attempt per thread and
