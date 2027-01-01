@@ -119,9 +119,6 @@ async function post(id, target, params, keepalive) {
     }
 
     if (response.status === 401) return { ok: false, error: "the session has ended", status: 401 };
-    if (response.status === 404 || response.status === 405) {
-        return { ok: false, error: "the executor is not connected yet", status: response.status };
-    }
     if (!response.ok) {
         const text = (await response.text()).trim();
         return { ok: false, error: explain(text, response.status), status: response.status };
@@ -135,18 +132,23 @@ async function post(id, target, params, keepalive) {
     }
 }
 
+// What the service's router says of an address it has no handler for: its
+// words name no reason, unlike those of a handler that refuses.
+const NO_ROUTE = /^(404 page not found|Method Not Allowed)$/;
+
 function explain(text, status) {
     try {
         const parsed = JSON.parse(text);
         if (parsed && parsed.error) return parsed.error;
     } catch (err) {
     }
-    if (!text || /^\s*</.test(text)) return byStatus(status);
+    if (!text || /^\s*</.test(text) || NO_ROUTE.test(text)) return byStatus(status);
     return text.length > 300 ? `${text.slice(0, 300)}…` : text;
 }
 
 function byStatus(status) {
     if (status === 413) return "too large: the proxy in front of the host rejected the whole request";
+    if (status === 404 || status === 405) return `the panel on the host does not know this action (${status})`;
     if (status >= 500) return `the host did not answer (${status})`;
     return `the server answered ${status}`;
 }

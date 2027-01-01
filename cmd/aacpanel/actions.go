@@ -44,7 +44,9 @@ func (s *Server) apiActions(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiRunAction runs actions on a listener; with term off, the actions on the
-// terminals of the panel are not there, as the terminal itself is not.
+// terminals of the panel are not there, as the terminal itself is not. A
+// command of a chain is: it runs in a terminal nobody types into, and its text
+// is the one the act keeps.
 func (s *Server) apiRunAction(term bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) { s.runAction(w, r, term) }
 }
@@ -228,7 +230,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request, term bool) {
 		return
 	}
 	if req.Kind == action.ActRun || req.Kind == action.ActStop {
-		s.runChainAction(w, r, req.Kind, req.Target, body.Params, term)
+		s.runChainAction(w, r, req.Kind, req.Target, body.Params)
 		return
 	}
 	// Cancel reads and closes a chain's terminals and starts none, so it is

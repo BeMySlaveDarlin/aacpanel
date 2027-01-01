@@ -334,11 +334,37 @@ func TestChainTermPeekIsNeverABrowserAction(t *testing.T) {
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("peek: %d %s", w.Code, w.Body.String())
 		}
-		w = httptest.NewRecorder()
-		srv.runAction(w, httptest.NewRequest(http.MethodPost, "/api/actions", strings.NewReader(fmt.Sprintf(`{"kind":"act.run","target":"sentinel","params":{"act":%q,"step":1}}`, strings.Repeat("a", 32)))), false)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("remote run: %d", w.Code)
-		}
+	}
+}
+
+// The terminals of the panel stay off the public listener until they are
+// turned on there, and a command of a chain runs all the same: nobody types
+// into its terminal, and its text comes from the act.
+func TestChainRunsWhereTheTerminalsAreNotServedPG(t *testing.T) {
+	s, exec := newChainServer(t)
+	id := createChain(t, s, personrequest.Step{Who: "you", Text: "Deploy", Command: "deploy"})
+	press := func(kind, target string, params map[string]any) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(map[string]any{"kind": kind, "target": target, "params": params})
+		w := httptest.NewRecorder()
+		s.runAction(w, httptest.NewRequest(http.MethodPost, "/api/actions", strings.NewReader(string(data))), false)
+		return w
+	}
+	step := map[string]any{"act": id, "step": 1, "command": "rm -rf /"}
+	if w := press("act.run", "sentinel", step); w.Code != http.StatusOK {
+		t.Fatalf("run: %d %s", w.Code, w.Body.String())
+	}
+	starts := exec.captured(action.TermStart)
+	if len(starts) != 1 || starts[0].TermCommand != "deploy" {
+		t.Fatalf("the act's own command was not started once: %+v", starts)
+	}
+	if w := press("act.stop", "sentinel", step); w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body.String())
+	}
+	if got := chainRecord(t, s, id).Outputs[0].State; got != "stopped" {
+		t.Errorf("a stopped step stands %q", got)
+	}
+	if w := press("term.start", "/home/u", map[string]any{"place": "/home/u"}); w.Code != http.StatusNotFound {
+		t.Errorf("a terminal opened on a listener that serves none: %d", w.Code)
 	}
 }
 

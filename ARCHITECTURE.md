@@ -901,8 +901,10 @@ terminals in the live conversation's cwd, including a worktree. Their output
 stays in the act, outside the conversation. Done applies only to a human step
 without a command; a successful command closes its step by exit status.
 
-`act.run` and `act.stop` pass the action gate on the listeners that serve
-terminals. The service takes the command from the act, locks its row and saves
+`act.run` and `act.stop` pass the action gate on every listener that signs a
+person in, the terminals served there or not: nobody types into the terminal of
+a step, and the command is the one the act keeps. The key of another machine
+and an outside participant have neither. The service takes the command from the act, locks its row and saves
 an assigned terminal before starting it. Retries use that terminal and the same
 executor request id, so a second press or a service restart cannot run a second
 command. The executor checks the real directory against home and project roots;

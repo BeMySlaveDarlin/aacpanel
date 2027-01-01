@@ -104,7 +104,7 @@ window.fetch = counted(async (input, options) => {
     if (u.pathname === "/api/actions") {
         const body = JSON.parse(options.body); sent.push(body);
         if (hold) { hold = false; await new Promise(resolve => { release = resolve; }); }
-        if (refuse) return json({ error: "The command could not start" }, 502);
+        if (refuse) return refuse();
         const targetAct = actsByID[body.params?.act] || (body.params?.act === req.id ? req : null);
         if (body.kind === "act.run" && targetAct) targetAct.outputs[targetAct.step - 1] = { ...running };
         if (body.kind === "act.stop" && targetAct) targetAct.outputs[targetAct.step - 1] = { ...running, state: "stopped", ended: new Date().toISOString() };
@@ -243,9 +243,18 @@ window.done = (async () => {
     await publish(); await until(() => !form()?.querySelector(".requeststate.crit"));
     out.noMarkdownRun = !form().querySelector(".mdrun") && form().textContent.includes("printf do-not-run") && Boolean(button("Run"));
     req.body.steps[0] = steps[0] = { ...steps[0], text: "Log in to Teleport. Open the SSO link and confirm with your security key." };
-    refuse = true; button("Run").click(); await quiet();
-    out.refused = Boolean(button("Run")) && !polls().length && document.querySelector(".toast")?.textContent.includes("could not start");
-    refuse = false; hold = true;
+    const refusal = async (answer, words) => {
+        refuse = answer; button("Run").click(); await quiet();
+        const said = [...document.querySelectorAll(".toast")].some(toast => toast.textContent.includes(words));
+        refuse = null;
+        return Boolean(button("Run")) && !polls().length && said;
+    };
+    out.refused = await refusal(() => json({ error: "The command could not start" }, 502), "could not start");
+    // A refusal is read in the words of the service whatever its status; an
+    // address it does not serve has none, and the panel says that.
+    out.refusedNotFound = await refusal(() => new Response("the session is closed here\n", { status: 404 }), "the session is closed here");
+    out.refusedNoRoute = await refusal(() => new Response("404 page not found\n", { status: 404 }), "does not know this action (404)");
+    hold = true;
     const before = sent.length;
     button("Run").click(); await until(() => release);
     button("Run").click();

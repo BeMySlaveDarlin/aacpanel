@@ -29,11 +29,7 @@ func chainStep(params map[string]any) int {
 
 // The command and directory come from the stored act and its live conversation,
 // never from the browser. The executor still checks the real directory.
-func (s *Server) runChainCommand(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any, term bool) {
-	if !term {
-		http.Error(w, "chain commands are not served on this listener", http.StatusNotFound)
-		return
-	}
+func (s *Server) runChainCommand(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any) {
 	if s.exec == nil {
 		http.Error(w, "the executor is unavailable", http.StatusServiceUnavailable)
 		return
@@ -626,12 +622,8 @@ func (s *Server) operateChain(w http.ResponseWriter, r *http.Request, caller hos
 	writeJSON(w, map[string]string{"id": input.ID, "message": message})
 }
 
-func (s *Server) runChainAction(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any, term bool) {
-	if !term {
-		http.Error(w, "chain commands are not served on this listener", http.StatusNotFound)
-		return
-	}
-	s.chainHumanAction(w, r, kind, target, params, func(out http.ResponseWriter) { s.runChainCommand(out, r, kind, target, params, term) })
+func (s *Server) runChainAction(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any) {
+	s.chainHumanAction(w, r, kind, target, params, func(out http.ResponseWriter) { s.runChainCommand(out, r, kind, target, params) })
 }
 
 func (s *Server) chainHumanAction(w http.ResponseWriter, r *http.Request, kind action.Kind, target string, params map[string]any, run func(http.ResponseWriter)) {
