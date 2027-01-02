@@ -148,7 +148,24 @@ func (s *Store) retainOnce(ctx context.Context) ([]dropped, error) {
 	if _, err := prunePeerOperations(ctx, conn.Conn(), PeerOperationsKeep); err != nil {
 		errs = append(errs, fmt.Errorf("peer_operations: %w", err))
 	}
+	if err := pruneActions(ctx, conn.Conn()); err != nil {
+		errs = append(errs, fmt.Errorf("actions: %w", err))
+	}
 	return out, errors.Join(errs...)
+}
+
+// pruneActions drops the records of the action journal older than a year. The
+// journal's own trigger names the same term and refuses the owner anything
+// younger, so the two are changed together.
+func pruneActions(ctx context.Context, conn *pgx.Conn) error {
+	tag, err := conn.Exec(ctx, `DELETE FROM actions WHERE ts < now() - interval '1 year'`)
+	if err != nil {
+		return err
+	}
+	if n := tag.RowsAffected(); n > 0 {
+		log.Printf("store: retention actions: %d records older than a year are deleted", n)
+	}
+	return nil
 }
 
 func declaredRollup(name string) bool {

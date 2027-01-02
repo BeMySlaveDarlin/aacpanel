@@ -17,6 +17,8 @@ import (
 	"aacpanel/internal/action"
 	"aacpanel/internal/notify"
 	personrequest "aacpanel/internal/request"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type chainExecutor struct {
@@ -25,6 +27,7 @@ type chainExecutor struct {
 	peek        action.TermPeekResult
 	refuse      bool
 	refuseClose bool
+	refusePeek  bool
 }
 
 func (e *chainExecutor) Execute(_ context.Context, req action.Request) (string, error) {
@@ -35,6 +38,9 @@ func (e *chainExecutor) Execute(_ context.Context, req action.Request) (string, 
 		return "", errors.New("the session is unavailable")
 	}
 	if req.Kind == action.TermClose && e.refuseClose {
+		return "", errors.New("tmux did not answer")
+	}
+	if req.Kind == action.TermPeek && e.refusePeek {
 		return "", errors.New("tmux did not answer")
 	}
 	if req.Kind == action.TermPeek {
@@ -402,6 +408,58 @@ func TestChainSavedPendingRunIsResumedOnceAfterServiceRestartPG(t *testing.T) {
 	starts := exec.captured(action.TermStart)
 	if len(starts) != 1 || starts[0].ID != "t-1234abcd-start" || starts[0].Target != "t-1234abcd" || chainRecord(t, s, id).Outputs[0].State != "running" {
 		t.Fatalf("resume: %+v", starts)
+	}
+}
+
+// A running step is read over and over: the reads that answered stay out of the
+// journal, a refused one is written there with its reason, and the start and
+// the end of the command are written as before.
+func TestChainJournalsOnlyARefusedReadOfItsTerminalPG(t *testing.T) {
+	s, exec := newChainServer(t)
+	id := createChain(t, s, personrequest.Step{Who: "you", Text: "Watch", Command: "watch"}, personrequest.Step{Who: "agent", Text: "Verify"})
+	if w := chainPress(t, s, "act.run", id, 1, ""); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	term := exec.captured(action.TermStart)[0].Target
+	pool, err := s.db.Pool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := func() []string {
+		t.Helper()
+		rows, err := pool.Query(t.Context(), `SELECT kind || ' ' || coalesce(result, '') || ' ' || coalesce(error, '') FROM actions
+			WHERE target = $1 AND device_name = 'request chain' AND params->>'act' = $2 ORDER BY id`, term, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	for range 3 {
+		chainPoll(t, s, id)
+	}
+	if peeks := exec.captured(action.TermPeek); len(peeks) != 3 || peeks[0].ID == "" || peeks[0].ID == peeks[1].ID {
+		t.Fatalf("reads: %+v", peeks)
+	}
+	if got := journal(); !slices.Equal(got, []string{"term.start ok "}) {
+		t.Fatalf("the journal after answered reads: %q", got)
+	}
+	exec.mu.Lock()
+	exec.refusePeek = true
+	exec.mu.Unlock()
+	if err := s.pollChain(t.Context(), id); err == nil {
+		t.Fatal("a refused read passed for an answer")
+	}
+	exec.mu.Lock()
+	exec.refusePeek = false
+	exec.mu.Unlock()
+	exec.setExit(true, 0, "seen")
+	chainPoll(t, s, id)
+	if got := journal(); !slices.Equal(got, []string{"term.start ok ", "term.peek failed tmux did not answer", "term.close ok "}) {
+		t.Fatalf("the journal at the end: %q", got)
 	}
 }
 

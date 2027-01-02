@@ -916,7 +916,8 @@ A human command step runs with its input on `/dev/null`: a prompt meets the end
 of input at once, and a program that asks only on a terminal does not ask, so
 a step never waits on a question nobody watches; a step that needs typed input
 is the person's without a command. The service polls running command steps every two seconds through its private
-`term.peek` action. Exit zero advances the chain. A nonzero exit pauses it in
+`term.peek` action. A read that answered is no action and is not journaled;
+a refused one is, with its reason. Exit zero advances the chain. A nonzero exit pauses it in
 `failed`, with its current step unchanged and no closing time. The agent can
 reopen that failed human step, withdraw the chain, or replace it. Can't declines
 the chain with the person's reason. The person cancels an open or failed chain
@@ -4003,7 +4004,9 @@ for good.
 
 **Two roles.** The service works under the application role: it has neither DDL
 nor `TRUNCATE`, and on the journal table only `INSERT`, `SELECT` and `UPDATE` of
-the outcome columns. The journal is kept immutable by triggers, but triggers do
+the outcome columns. The journal is kept immutable by triggers and for a year:
+retention deletes older records under the schema owner, and the trigger names
+the same term and refuses a younger one to everybody. Still, triggers do
 not hold the table owner — it will take them off with a single command. That is
 why DDL goes through a second connection under the schema owner, and user input
 never gets in there.

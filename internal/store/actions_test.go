@@ -3,9 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
+	"aacpanel/deploy/migrations"
+
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -176,6 +180,77 @@ func TestActionsAreImmutable(t *testing.T) {
 	if len(list) != 1 || list[0].Result != ActionOK || list[0].Target != "shop" {
 		t.Fatalf("the log changed after all: %+v", list)
 	}
+}
+
+// The term of the journal is named twice, in the retention and in the trigger:
+// a pass deletes what is past it and nothing else, and by hand nobody deletes
+// a record a day short of it.
+func TestActionsAreKeptForAYear(t *testing.T) {
+	s := newActionsStand(t)
+	ctx := t.Context()
+	for target, age := range map[string]string{"past": "1 year 1 day", "short": "1 year -1 day", "fresh": "0"} {
+		if _, err := s.pool.Exec(ctx, `INSERT INTO actions (ts, device_name, kind, target, result, finished_at)
+			VALUES (now() - $1::interval, 'test', 'container.stop', $2, 'ok', now())`, age, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM actions WHERE target = 'short'`); err == nil {
+		t.Fatal("a record younger than the term was deleted by hand")
+	}
+	if _, err := s.store.retainOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.targets(t, ctx, s.pool); !slices.Equal(got, []string{"fresh", "short"}) {
+		t.Fatalf("after the retention the journal holds %q", got)
+	}
+}
+
+// The reads of running steps written before go, and nothing of what people
+// did, nor a read that was refused; the journal is closed again behind it.
+func TestMigrationDropsAnsweredReadsFromTheJournal(t *testing.T) {
+	s := newActionsStand(t)
+	ctx := t.Context()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `INSERT INTO actions (device_name, kind, target, result, finished_at) VALUES
+		('request chain', 'term.peek', 'answered', 'ok', now()),
+		('request chain', 'term.peek', 'refused', 'failed', now()),
+		('request chain', 'term.peek', 'unfinished', NULL, NULL),
+		('request chain', 'term.start', 'started', 'ok', now()),
+		('a phone', 'session.send', 'sent', 'ok', now())`); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := migrations.FS.ReadFile("114_actions_term.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.targets(t, ctx, tx); !slices.Equal(got, []string{"refused", "sent", "started", "unfinished"}) {
+		t.Fatalf("after the migration the journal holds %q", got)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM actions WHERE target = 'sent'`); err == nil {
+		t.Fatal("the journal stayed open after the migration")
+	}
+}
+
+func (s *actionsStand) targets(t *testing.T, ctx context.Context, from interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}) []string {
+	t.Helper()
+	rows, err := from.Query(ctx, `SELECT target FROM actions ORDER BY target`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
 
 func TestUnfinishedActionAllowsOnlyOutcome(t *testing.T) {

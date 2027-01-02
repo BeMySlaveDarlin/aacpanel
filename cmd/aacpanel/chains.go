@@ -108,20 +108,54 @@ func (s *Server) runChainCommand(w http.ResponseWriter, r *http.Request, kind ac
 	writeJSON(w, map[string]any{"ok": true, "logged": true})
 }
 
-// Every host operation goes through the append-only journal. Peek's output
-// and command text stay in the act and its private log, outside that journal.
+// Every operation that changes the host goes through the append-only journal,
+// written before it is asked for. Command text stays in the act, outside it.
 func (s *Server) chainExec(ctx context.Context, req action.Request, params map[string]any) (action.Response, error) {
 	if s.exec == nil {
 		return action.Response{}, errors.New("the executor is unavailable")
 	}
-	r := automaticRequest(context.WithValue(ctx, automaticActionKey{}, "request chain"))
-	id, err := s.logActionAttempt(r, string(req.Kind), req.Target, params)
+	id, err := s.logChainAttempt(ctx, req, params)
 	if err != nil {
 		return action.Response{}, err
 	}
 	if req.ID == "" {
 		req.ID = requestID(id)
 	}
+	resp, outcome, err := s.askChainExec(ctx, req)
+	if save := s.db.LogResult(ctx, id, outcome); save != nil {
+		return resp, errors.Join(err, save)
+	}
+	return resp, err
+}
+
+// readChainTerm is a read of a step's terminal. A running step is read every
+// two seconds, for hours at times, and a journal of those reads would bury
+// what people and sessions did, so only a refused one is written there.
+func (s *Server) readChainTerm(ctx context.Context, req action.Request, params map[string]any) (action.Response, error) {
+	if s.exec == nil {
+		return action.Response{}, errors.New("the executor is unavailable")
+	}
+	req.ID = requestID(0)
+	resp, outcome, err := s.askChainExec(ctx, req)
+	if err == nil {
+		return resp, nil
+	}
+	id, save := s.logChainAttempt(ctx, req, params)
+	if save == nil {
+		save = s.db.LogResult(ctx, id, outcome)
+	}
+	if save != nil {
+		return resp, errors.Join(err, save)
+	}
+	return resp, err
+}
+
+func (s *Server) logChainAttempt(ctx context.Context, req action.Request, params map[string]any) (int64, error) {
+	r := automaticRequest(context.WithValue(ctx, automaticActionKey{}, "request chain"))
+	return s.logActionAttempt(r, string(req.Kind), req.Target, params)
+}
+
+func (s *Server) askChainExec(ctx context.Context, req action.Request) (action.Response, store.ActionOutcome, error) {
 	req.Device = "panel"
 	resp, err := s.doAction(ctx, req)
 	outcome := store.ActionOutcome{Result: store.ActionOK, Detail: resp.Detail, Duration: time.Duration(resp.DurationMs) * time.Millisecond}
@@ -131,10 +165,7 @@ func (s *Server) chainExec(ctx context.Context, req action.Request, params map[s
 		outcome.Result, outcome.Error = store.ActionFailed, resp.Error
 		err = errors.New(resp.Error)
 	}
-	if save := s.db.LogResult(ctx, id, outcome); save != nil {
-		return resp, errors.Join(err, save)
-	}
-	return resp, err
+	return resp, outcome, err
 }
 
 func (s *Server) startChainStep(ctx context.Context, id string) error {
@@ -165,7 +196,7 @@ func (s *Server) startChainStep(ctx context.Context, id string) error {
 
 func (s *Server) peekChainStep(ctx context.Context, row *act.Record) error {
 	out := row.Outputs[*row.Step-1]
-	resp, err := s.chainExec(ctx, action.Request{Kind: action.TermPeek, Target: out.Term, Capture: &action.ActLog{Act: row.ID, Step: *row.Step}}, map[string]any{"act": row.ID, "step": *row.Step})
+	resp, err := s.readChainTerm(ctx, action.Request{Kind: action.TermPeek, Target: out.Term, Capture: &action.ActLog{Act: row.ID, Step: *row.Step}}, map[string]any{"act": row.ID, "step": *row.Step})
 	if err != nil {
 		if resp.Code == action.TermNotFound {
 			code := -1
